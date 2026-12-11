@@ -32,7 +32,11 @@ migrate_legacy_data(app_logger)
 def main():
     if "--smoke-test" in sys.argv:
         from src.smoke_test import run_smoke_test
-        sys.exit(run_smoke_test())
+        out = ""
+        if "--smoke-out" in sys.argv:
+            i = sys.argv.index("--smoke-out")
+            out = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        sys.exit(run_smoke_test(out))
 
     from src.ui.main_window import launch_app
     app_logger.info("Starting AI Video Studio (Khmer TTS & Gemini Pipeline)...")

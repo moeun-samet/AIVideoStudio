@@ -2,7 +2,8 @@
 Headless self-check for source and frozen builds: `main.py --smoke-test` / `AIVideoStudio --smoke-test`.
 Imports every src module, resolves paths, creates the user dirs, runs `ffmpeg -version`
 and checks bundled fonts. Never opens a window. Prints a JSON summary (and writes it to
-LOGS_DIR/smoke_test.json, since windowed builds have no stdout). Returns 0 on success.
+LOGS_DIR/smoke_test.json, since windowed builds have no stdout; `--smoke-out FILE` writes
+another copy to FILE). Returns 0 on success.
 """
 import importlib
 import json
@@ -41,7 +42,7 @@ def _all_src_modules() -> List[str]:
     return sorted(names)
 
 
-def run_smoke_test() -> int:
+def run_smoke_test(out_path: str = "") -> int:
     report: Dict[str, Any] = {"ok": False, "errors": []}
     errors: List[str] = report["errors"]
     try:
@@ -133,4 +134,12 @@ def run_smoke_test() -> int:
         (LOGS_DIR / "smoke_test.json").write_text(text, encoding="utf-8")
     except Exception:
         pass
+    if out_path:
+        # Machine-readable copy for build scripts (stdout may also carry log lines)
+        try:
+            from pathlib import Path
+            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_path).write_text(text, encoding="utf-8")
+        except Exception:
+            pass
     return 0 if report["ok"] else 1

@@ -88,7 +88,7 @@ if [[ -n "$LEAKS" ]]; then
 fi
 
 echo "==> Smoke test (frozen)"
-"$BIN" --smoke-test > build/smoke_test.json || { cat build/smoke_test.json; echo "Smoke test FAILED" >&2; exit 1; }
+"$BIN" --smoke-test --smoke-out "$ROOT/build/smoke_test.json" > /dev/null || { cat build/smoke_test.json; echo "Smoke test FAILED" >&2; exit 1; }
 "$VPY" - <<'PY'
 import json
 r = json.load(open("build/smoke_test.json"))
@@ -100,7 +100,7 @@ PY
 # Sign the app (ad-hoc unless MAC_CODESIGN_IDENTITY is set; notarizes when Apple creds exist),
 # re-run the smoke test on the signed app, then build the DMG (SKIP_DMG=1 to stop here).
 bash packaging/macos/sign_and_notarize.sh "$APP"
-"$BIN" --smoke-test > build/smoke_test_signed.json || { cat build/smoke_test_signed.json; echo "Smoke test FAILED after signing" >&2; exit 1; }
+"$BIN" --smoke-test --smoke-out "$ROOT/build/smoke_test_signed.json" > /dev/null || { cat build/smoke_test_signed.json; echo "Smoke test FAILED after signing" >&2; exit 1; }
 echo "==> Smoke test after signing: ok"
 
 SIZE="$(du -sh "$APP" | cut -f1)"

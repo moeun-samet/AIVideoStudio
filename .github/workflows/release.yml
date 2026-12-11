@@ -128,7 +128,7 @@ jobs:
       fail-fast: false
       matrix:
         # Apple Silicon always; Intel only when requested on a manual run.
-        runner: ${{ fromJSON(github.event.inputs.build_intel == 'true' && '["macos-14","macos-15-intel"]' || '["macos-14"]') }}
+        runner: ${{ fromJSON(github.event.inputs.build_intel == 'true' && '["macos-15","macos-15-intel"]' || '["macos-15"]') }}
     runs-on: ${{ matrix.runner }}
     env:
       MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}

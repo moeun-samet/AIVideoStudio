@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime entitlements for AI Video Studio (PyInstaller onedir app).
+
+  com.apple.security.cs.disable-library-validation
+    The bundled Python loads its extension modules (.so) and dylibs at runtime. With
+    ad-hoc signatures (no Team ID) library validation would reject them; with a
+    Developer ID it keeps third-party wheels that ship pre-signed binaries loadable.
+
+  Deliberately NOT included (tested 2026-12: the frozen app passes --smoke-test and runs
+  its GUI under the hardened runtime without them):
+    com.apple.security.cs.allow-unsigned-executable-memory
+    com.apple.security.cs.allow-jit
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>

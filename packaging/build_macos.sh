@@ -8,6 +8,8 @@
 #                                 else `uv python find --system 3.12`, else python3.12 on PATH)
 #   BUILD_VENV=.venv-build       where the clean build venv is created
 #   SKIP_VENV=1                  reuse BUILD_VENV as-is (faster local rebuilds)
+#   SKIP_DMG=1                   stop after the signed .app
+#   MAC_CODESIGN_IDENTITY, APPLE_* see packaging/macos/sign_and_notarize.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -91,5 +93,15 @@ print(f"    ok={r['ok']} version={r['version']} frozen={r['frozen']} modules={r[
 print(f"    ffmpeg={r['ffmpeg']['path']}")
 PY
 
+# Sign the app (ad-hoc unless MAC_CODESIGN_IDENTITY is set; notarizes when Apple creds exist),
+# re-run the smoke test on the signed app, then build the DMG (SKIP_DMG=1 to stop here).
+bash packaging/macos/sign_and_notarize.sh "$APP"
+"$BIN" --smoke-test > build/smoke_test_signed.json || { cat build/smoke_test_signed.json; echo "Smoke test FAILED after signing" >&2; exit 1; }
+echo "==> Smoke test after signing: ok"
+
 SIZE="$(du -sh "$APP" | cut -f1)"
-echo "==> Done: $APP ($SIZE)"
+echo "==> App: $APP ($SIZE)"
+
+if [[ "${SKIP_DMG:-0}" != "1" ]]; then
+  bash packaging/macos/make_dmg.sh "$APP"
+fi

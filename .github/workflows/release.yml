@@ -11,6 +11,16 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Build + install-test both installers on PRs that touch the app or packaging
+  # (the publish job below only runs for tags).
+  pull_request:
+    paths:
+      - "src/**"
+      - "assets/**"
+      - "main.py"
+      - "requirements*.txt"
+      - "packaging/**"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
       build_intel:

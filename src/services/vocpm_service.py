@@ -288,7 +288,10 @@ class VoCPMTTSService:
         # Local VoxCPM paths
         self.voxcpm_dir = ROOT_DIR / "VoxCPM"
         self.local_worker = self.voxcpm_dir / "voxcpm_worker.py"
-        self.local_python = self.voxcpm_dir / ".venv" / "Scripts" / "python.exe"
+        if sys.platform == "win32":
+            self.local_python = self.voxcpm_dir / ".venv" / "Scripts" / "python.exe"
+        else:
+            self.local_python = self.voxcpm_dir / ".venv" / "bin" / "python"
 
     def has_local_voxcpm(self) -> bool:
         """Check if local VoxCPM environment exists."""

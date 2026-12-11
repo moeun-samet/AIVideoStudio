@@ -2824,7 +2824,7 @@ class StudioTab(ctk.CTkFrame):
 
                 self.after(0, _apply_ui)
             except Exception as err:
-                def _on_err():
+                def _on_err(err=err):
                     self.lbl_dz_icon.configure(image=IconRegistry.get_image("upload", size=36))
                     self.lbl_dz_title.configure(text="ចុចទីនេះដើម្បីបញ្ចូលវីដេអូ (Import Video)", text_color=TEXT_TITLE)
                     self.lbl_dz_sub.configure(text="MP4, MOV, MKV, WebM, AVI • ចុច Space ដើម្បីចាក់/ផ្អាក")

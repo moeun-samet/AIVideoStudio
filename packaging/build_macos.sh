@@ -31,6 +31,10 @@ if [[ -z "${PYTHON:-}" ]]; then
     PYTHON="$(command -v python3.12 || true)"
   fi
 fi
+# Accept bare command names (PYTHON=python3) as well as paths
+if [[ -n "$PYTHON" && "$PYTHON" != */* ]]; then
+  PYTHON="$(command -v "$PYTHON" || true)"
+fi
 if [[ -z "$PYTHON" || ! -x "$PYTHON" ]]; then
   echo "No Python 3.12 found. Install python.org Python 3.12 (universal2) or set PYTHON=..." >&2
   exit 1

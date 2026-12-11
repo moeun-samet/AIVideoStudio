@@ -38,3 +38,7 @@ VoxCPM/.pytest_cache/
 VoxCPM/.git_backup/
 VoxCPM/output/
 VoxCPM/test_error.txt
+
+# Packaging outputs
+packaging/icons/
+.venv-build/

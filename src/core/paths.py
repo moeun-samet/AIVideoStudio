@@ -25,8 +25,7 @@ from typing import List, Optional
 
 import platformdirs
 
-APP_ID = "AIVideoStudio"
-APP_DISPLAY_NAME = "AI Video Studio"
+from src.__version__ import APP_ID, APP_NAME as APP_DISPLAY_NAME  # noqa: E402
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 PORTABLE_FLAG_NAME = "portable.flag"
 

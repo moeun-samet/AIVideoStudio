@@ -1,0 +1,182 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""
+Cross-platform PyInstaller spec (onedir). Build from the project root:
+
+    pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/AIVideoStudio.spec
+
+Windows -> dist/AIVideoStudio/AIVideoStudio.exe
+macOS   -> dist/AI Video Studio.app
+All paths are relative to this file, so it builds on any machine.
+"""
+import os
+import re
+import sys
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
+
+ROOT = Path(SPECPATH).resolve().parent
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+
+meta = {}
+exec((ROOT / "src" / "__version__.py").read_text(encoding="utf-8"), meta)
+VERSION = meta["__version__"]
+APP_NAME = meta["APP_NAME"]
+APP_ID = meta["APP_ID"]
+BUNDLE_ID = meta["BUNDLE_ID"]
+PUBLISHER = meta["PUBLISHER"]
+
+# ---------------------------------------------------------------- data files
+# Only assets/ (read-only resources). Never config.json, voice_profiles.json, data/, logs/.
+SKIP_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+SKIP_DIRS = {".ref_cache", "__pycache__"}
+datas = []
+for dirpath, dirnames, filenames in os.walk(ROOT / "assets"):
+    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    rel = Path(dirpath).relative_to(ROOT)
+    for fn in filenames:
+        if fn not in SKIP_NAMES:
+            datas.append((str(Path(dirpath) / fn), str(rel)))
+
+binaries = []
+hiddenimports = ["PIL._tkinter_finder", "tkinter.colorchooser"]
+if IS_WIN:
+    hiddenimports.append("winsound")
+
+for pkg in ("customtkinter", "edge_tts", "certifi"):
+    d, b, h = collect_all(pkg)
+    datas += d
+    binaries += b
+    hiddenimports += h
+
+# imageio-ffmpeg ships ffmpeg as package data; move it to binaries so it is
+# placed/signed as an executable (required for macOS notarization).
+d, b, h = collect_all("imageio_ffmpeg")
+ffmpeg_files = [(src, dst) for (src, dst) in d if re.search(r"[/\\]binaries[/\\]ffmpeg", src)]
+datas += [x for x in d if x not in ffmpeg_files]
+binaries += b + ffmpeg_files
+hiddenimports += h
+if not ffmpeg_files:
+    raise SystemExit("imageio-ffmpeg binary not found: pip install imageio-ffmpeg in the build env")
+
+datas += collect_data_files("google.genai")
+datas += copy_metadata("google.genai")
+hiddenimports += collect_submodules("google.genai")
+hiddenimports += collect_submodules("src")
+
+EXCLUDES = [
+    # Heavy ML stacks belong to the optional VoxCPM engine, never to the main app
+    "torch", "torchvision", "torchaudio", "voxcpm", "VoxCPM",
+    "scipy", "sklearn", "matplotlib", "onnxruntime", "tensorflow", "numba",
+    "pandas", "IPython", "jupyter", "notebook", "funasr", "modelscope",
+    "pytest", "PyInstaller",
+]
+
+a = Analysis(
+    [str(ROOT / "main.py")],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=EXCLUDES,
+    noarchive=False,
+    optimize=0,
+)
+pyz = PYZ(a.pure)
+
+# ---------------------------------------------------------------- Windows version resource
+version_file = None
+if IS_WIN:
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+    )
+    nums = tuple((list(int(x) for x in re.findall(r"\d+", VERSION)) + [0, 0, 0, 0])[:4])
+    vinfo = VSVersionInfo(
+        ffi=FixedFileInfo(filevers=nums, prodvers=nums),
+        kids=[
+            StringFileInfo([StringTable("040904B0", [
+                StringStruct("CompanyName", PUBLISHER),
+                StringStruct("FileDescription", APP_NAME),
+                StringStruct("FileVersion", VERSION),
+                StringStruct("InternalName", APP_ID),
+                StringStruct("OriginalFilename", f"{APP_ID}.exe"),
+                StringStruct("ProductName", APP_NAME),
+                StringStruct("ProductVersion", VERSION),
+                StringStruct("LegalCopyright", f"(c) {PUBLISHER}"),
+            ])]),
+            VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+        ],
+    )
+    version_file = str(Path(workpath) / "version_info.txt")
+    Path(workpath).mkdir(parents=True, exist_ok=True)
+    Path(version_file).write_text(str(vinfo), encoding="utf-8")
+
+if IS_WIN:
+    icon = str(ROOT / "assets" / "icons" / "app.ico")
+elif IS_MAC:
+    icns = ROOT / "packaging" / "icons" / "app.icns"
+    icon = str(icns) if icns.exists() else None
+else:
+    icon = None
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name=APP_ID,
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,  # UPX raises AV false positives and breaks macOS code signing
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,  # signing happens in packaging/macos/sign_and_notarize.sh
+    entitlements_file=None,
+    icon=icon,
+    version=version_file,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name=APP_ID,
+)
+
+if IS_MAC:
+    usage_km_en = (
+        "AI Video Studio ត្រូវការចូលប្រើឯកសារវីដេអូ និងសំឡេងដែលអ្នកជ្រើសរើស ដើម្បីបង្កើតសំឡេងអត្ថាធិប្បាយ និងរក្សាទុកវីដេអូ។ "
+        "AI Video Studio needs access to the video and audio files you choose, to create narration and save your videos."
+    )
+    app = BUNDLE(
+        coll,
+        name=f"{APP_NAME}.app",
+        icon=icon,
+        bundle_identifier=BUNDLE_ID,
+        version=VERSION,
+        info_plist={
+            "CFBundleName": APP_NAME,
+            "CFBundleDisplayName": APP_NAME,
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": VERSION,
+            "NSHighResolutionCapable": True,
+            "NSRequiresAquaSystemAppearance": False,
+            "LSMinimumSystemVersion": "12.0",
+            "LSApplicationCategoryType": "public.app-category.video",
+            "NSHumanReadableCopyright": f"© {PUBLISHER}",
+            "NSDesktopFolderUsageDescription": usage_km_en,
+            "NSDocumentsFolderUsageDescription": usage_km_en,
+            "NSDownloadsFolderUsageDescription": usage_km_en,
+            "NSRemovableVolumesUsageDescription": usage_km_en,
+        },
+    )

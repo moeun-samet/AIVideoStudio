@@ -8,6 +8,7 @@ from src.ui.components.studio_tab import StudioTab
 from src.ui.khmer_ime import enable_khmer_typing_on_root, attach_khmer_typing_recursive
 from src.utils.ffmpeg_utils import detect_hardware_encoder
 from src.utils.platform_utils import install_quit_handler, set_window_icon
+from src.__version__ import __version__
 
 
 class MainWindow(ctk.CTk):
@@ -16,7 +17,7 @@ class MainWindow(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("AI Video Studio — Khmer Narration & Voiceover Suite")
+        self.title(f"AI Video Studio — Khmer Narration & Voiceover Suite  ·  v{__version__}")
         self.geometry("1360x820")
         self.minsize(1080, 680)
         self.configure(fg_color=BG_ROOT)

@@ -13,9 +13,9 @@ $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $Root
 $BuildVenv = if ($env:BUILD_VENV) { $env:BUILD_VENV } else { ".venv-build" }
 
-function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
-    & $Exe @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE): $Exe $($Arguments -join ' ')" }
+function Invoke-Checked([string]$Program, [string[]]$Arguments) {
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE): $Program $($Arguments -join ' ')" }
 }
 
 # ------------------------------------------------------------------ interpreter
@@ -54,6 +54,31 @@ $AppDir = Join-Path $Root "dist\AIVideoStudio"
 $Exe = Join-Path $AppDir "AIVideoStudio.exe"
 if (-not (Test-Path $Exe)) { throw "Build failed: $Exe not found" }
 
+# ------------------------------------------------------------------ optional code signing
+# SIGNTOOL_PFX + SIGNTOOL_PASSWORD -> signtool with SHA-256 + RFC3161 timestamp
+# WIN_SIGN_CMD                     -> any command; "{file}" is replaced with the path
+function Invoke-Sign([string]$File) {
+    if ($env:SIGNTOOL_PFX -and $env:SIGNTOOL_PASSWORD) {
+        $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+        if (-not $signtool) {
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+        }
+        if (-not $signtool) { throw "SIGNTOOL_PFX is set but signtool.exe was not found" }
+        Write-Host "    signing $File"
+        Invoke-Checked $signtool @("sign", "/f", $env:SIGNTOOL_PFX, "/p", $env:SIGNTOOL_PASSWORD,
+            "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256", $File)
+    } elseif ($env:WIN_SIGN_CMD) {
+        Write-Host "    signing $File (WIN_SIGN_CMD)"
+        $cmd = $env:WIN_SIGN_CMD.Replace("{file}", "`"$File`"")
+        & cmd.exe /c $cmd
+        if ($LASTEXITCODE -ne 0) { throw "WIN_SIGN_CMD failed for $File" }
+    }
+}
+$Signing = [bool](($env:SIGNTOOL_PFX -and $env:SIGNTOOL_PASSWORD) -or $env:WIN_SIGN_CMD)
+if ($Signing) { Write-Host "==> Signing app executable"; Invoke-Sign $Exe }
+else { Write-Host "==> Signing skipped (no SIGNTOOL_PFX/SIGNTOOL_PASSWORD or WIN_SIGN_CMD)" }
+
 Write-Host "==> Secrets check"
 $leaks = Get-ChildItem -Path dist -Recurse -File -Force |
     Where-Object { $_.Name -in @("config.json", "voice_profiles.json", "projects.json") -or $_.Name -like ".env*" }
@@ -75,4 +100,26 @@ Write-Host "    ok=$($r.ok) version=$($r.version) frozen=$($r.frozen) modules=$(
 Write-Host "    ffmpeg=$($r.ffmpeg.path)"
 
 $sizeMB = [math]::Round(((Get-ChildItem $AppDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
-Write-Host "==> Done: $Exe (folder $sizeMB MB)"
+Write-Host "==> App folder: $AppDir ($sizeMB MB)"
+
+# ------------------------------------------------------------------ Inno Setup installer
+$Version = & $VPy -c "exec(open('src/__version__.py', encoding='utf-8').read()); print(__version__)"
+$Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+if (-not $Iscc) {
+    foreach ($c in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+                     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")) {
+        if (Test-Path $c) { $Iscc = $c; break }
+    }
+}
+if (-not $Iscc) {
+    Write-Host "==> Inno Setup 6 not found: installer NOT built."
+    Write-Host "    Install it (https://jrsoftware.org/isdl.php or 'choco install innosetup') and re-run."
+    exit 0
+}
+Write-Host "==> Inno Setup: $Iscc (version $Version)"
+Invoke-Checked $Iscc @("/Qp", "/DAppVersion=$Version", "packaging\windows\AIVideoStudio.iss")
+$Setup = Join-Path $Root "dist\AIVideoStudio-Setup-$Version-x64.exe"
+if (-not (Test-Path $Setup)) { throw "Installer not produced: $Setup" }
+if ($Signing) { Write-Host "==> Signing installer"; Invoke-Sign $Setup }
+$setupMB = [math]::Round((Get-Item $Setup).Length / 1MB, 1)
+Write-Host "==> Done: $Setup ($setupMB MB)"

@@ -224,11 +224,29 @@ def _migrate(legacy_root: Path, layout: Layout, log: logging.Logger) -> List[str
     return done
 
 
+def legacy_roots() -> List[Path]:
+    """Folders that may hold pre-1.0 data, most specific first: the folder next to this
+    executable / project root, then (Windows) where the old setup wizard installed the app."""
+    roots = [LEGACY_ROOT_DIR]
+    if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "AIVideoStudio")
+    seen, out = set(), []
+    for r in roots:
+        key = os.path.normcase(str(r))
+        if key not in seen and r.is_dir():
+            seen.add(key)
+            out.append(r)
+    return out
+
+
 def migrate_legacy_data(log: Optional[logging.Logger] = None) -> List[str]:
-    """Run once at startup, before config/voice/project managers load."""
+    """Run once at startup, before config/voice/project managers load. Each legacy root
+    only fills in files that are still missing, so the first root with data wins."""
     log = log or logging.getLogger(APP_ID)
-    try:
-        return _migrate(LEGACY_ROOT_DIR, LAYOUT, log)
-    except Exception as exc:
-        log.error(f"Legacy data migration failed (app continues with defaults): {exc}")
-        return []
+    done: List[str] = []
+    for root in legacy_roots():
+        try:
+            done += _migrate(root, LAYOUT, log)
+        except Exception as exc:
+            log.error(f"Legacy data migration from {root} failed (app continues): {exc}")
+    return done

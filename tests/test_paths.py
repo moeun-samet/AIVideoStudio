@@ -164,3 +164,30 @@ def test_env_var_enables_portable(monkeypatch, tmp_path):
     assert not paths._is_portable(tmp_path)
     (tmp_path / "portable.flag").write_text("")
     assert paths._is_portable(tmp_path)
+
+
+def test_second_legacy_root_only_fills_gaps(tmp_path):
+    """Project-folder data wins; an old wizard install only supplies what is still missing."""
+    first = tmp_path / "first"
+    first.mkdir()
+    (first / "config.json").write_text(json.dumps({"gemini_model": "from-first"}), encoding="utf-8")
+    second = tmp_path / "second"
+    _make_legacy_root(second)
+    lay = _layout(tmp_path)
+
+    paths._migrate(first, lay, LOG)
+    paths._migrate(second, lay, LOG)
+
+    assert json.loads(lay.config_file.read_text(encoding="utf-8"))["gemini_model"] == "from-first"
+    assert lay.projects_file.is_file()
+    assert lay.voice_profiles_file.is_file()
+
+
+def test_legacy_roots_only_lists_existing_dirs(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "LEGACY_ROOT_DIR", tmp_path)
+    monkeypatch.setattr(paths.sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    assert paths.legacy_roots() == [tmp_path]
+    old = tmp_path / "LocalAppData" / "Programs" / "AIVideoStudio"
+    old.mkdir(parents=True)
+    assert paths.legacy_roots() == [tmp_path, old]

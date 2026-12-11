@@ -1,0 +1,22 @@
+# Runtime dependencies of the AI Video Studio Voice Clone engine (voxcpm_worker.py --daemon).
+# Only what VoxCPM inference imports; training/web-UI extras (gradio, funasr, modelscope,
+# datasets, ...) are deliberately excluded. Versions are from a known-good macOS arm64 env.
+#
+# torch/torchaudio are ranged, not pinned: the installer passes `--torch-backend auto` on
+# Windows/Linux so uv picks the CUDA build matching the NVIDIA driver (or CPU wheels).
+torch>=2.5,<3
+torchaudio>=2.5,<3
+transformers==5.23.0
+safetensors==0.8.0
+huggingface_hub==2.4.0
+tokenizers==0.23.3
+einops==0.8.2
+numpy==2.4.6
+soundfile==0.14.0
+librosa==0.11.0
+inflect==7.6.0
+wetext==0.2.1
+contractions==0.1.73
+regex==2026.11.19
+pydantic==2.14.3
+tqdm==4.70.1

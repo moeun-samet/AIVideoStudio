@@ -20,7 +20,7 @@ REQUIRED_MODULES = [
     "src.core.paths", "src.core.constants", "src.core.config", "src.core.logger",
     "src.core.voice_manager", "src.core.project_manager",
     "src.services.gemini_service", "src.services.groq_service",
-    "src.services.vocpm_service", "src.services.video_processor",
+    "src.services.vocpm_service", "src.services.voxcpm_engine_installer", "src.services.video_processor",
     "src.utils.ffmpeg_utils", "src.utils.platform_utils", "src.utils.file_utils", "src.utils.script_utils",
     "src.ui.theme", "src.ui.icons", "src.ui.ui_utils", "src.ui.khmer_ime", "src.ui.liquid_glass",
     "src.ui.main_window",
@@ -114,6 +114,25 @@ def run_smoke_test(out_path: str = "") -> int:
             errors.append(f"ffmpeg -version failed (rc={res.returncode})")
         enc = detect_hardware_encoder()
         report["encoder"] = {"codec": enc.get("codec"), "label": enc.get("label")}
+
+        # Voice Clone add-on: the build must ship the engine source and the uv installer tool
+        from src.services.voxcpm_engine_installer import bundled_engine_source, find_uv, resolve_engine
+        src_dir, uv_bin, engine = bundled_engine_source(), find_uv(), resolve_engine()
+        report["voice_engine"] = {
+            "source": str(src_dir) if src_dir else None,
+            "uv": uv_bin,
+            "installed": engine.kind if engine else None,
+        }
+        if paths.IS_FROZEN and not src_dir:
+            errors.append("bundled VoxCPM engine source missing")
+        if paths.IS_FROZEN and not uv_bin:
+            errors.append("bundled uv missing")
+        if uv_bin:
+            r = subprocess.run([uv_bin, "--version"], capture_output=True, text=True, timeout=30,
+                               creationflags=no_window_flags())
+            report["voice_engine"]["uv_version"] = (r.stdout or "").strip()
+            if r.returncode != 0:
+                errors.append("bundled uv does not run")
 
         # TLS bundle (frozen builds point HTTPS at certifi)
         import certifi

@@ -523,7 +523,7 @@ class CloneTab(ctk.CTkFrame):
     def _prewarm_gpu_daemon(self):
         svc = VoCPMTTSService()
         if not svc.has_local_voxcpm():
-            messagebox.showinfo("ព័ត៌មាន", "ម៉ាស៊ីននេះមិនទាន់ដំឡើង Local VoxCPM Engine ទេ។")
+            messagebox.showinfo("ព័ត៌មាន", "ម៉ាស៊ីននេះមិនទាន់ដំឡើង Voice Clone Engine (VoxCPM) ទេ។\n\nសូមចូលទៅកាន់ ការកំណត់ (Settings) → សំឡេង & ល្បឿន → ម៉ាស៊ីន Voice Clone ដើម្បីដំឡើង។")
             return
         if svc.is_clone_daemon_ready():
             self.btn_prewarm_gpu.configure(text=" GPU Ready", text_color="#34d399")

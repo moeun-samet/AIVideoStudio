@@ -20,6 +20,19 @@ try:
 except Exception:
     pass
 
+def select_device() -> str:
+    """cuda -> mps (Apple Silicon) -> cpu. AIVS_VOXCPM_DEVICE=cpu|mps|cuda overrides."""
+    forced = os.environ.get("AIVS_VOXCPM_DEVICE", "").strip().lower()
+    if forced:
+        return forced
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 if torch.cuda.is_available():
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
@@ -118,8 +131,9 @@ def run_daemon(args):
             hf_model_id=args.model_id,
             load_denoiser=False,
             optimize=False,
+            device=select_device(),
         )
-    print(f"[VoxCPM Daemon] Model ready in memory.", file=sys.stderr)
+    print(f"[VoxCPM Daemon] Model ready in memory (device={select_device()}).", file=sys.stderr)
 
     prompt_cache_map = {}  # (ref_path, mtime_ns, prompt_txt) -> prompt_cache dict
     text_normalizer = None
@@ -241,6 +255,7 @@ def run_oneshot(args):
             hf_model_id=args.model_id,
             load_denoiser=False,
             optimize=False,
+            device=select_device(),
         )
 
     ref_audio = args.reference_audio if args.reference_audio and os.path.exists(args.reference_audio) else None

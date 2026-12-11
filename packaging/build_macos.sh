@@ -70,6 +70,9 @@ echo "==> Unit tests"
 echo "==> Icons"
 "$VPY" packaging/make_icons.py
 
+echo "==> uv (Voice Clone engine installer)"
+"$VPY" packaging/fetch_uv.py
+
 echo "==> PyInstaller"
 rm -rf build dist
 "$VPY" -m PyInstaller --noconfirm --clean --log-level WARN \

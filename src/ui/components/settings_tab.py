@@ -663,6 +663,9 @@ class SettingsTab(ctk.CTkFrame):
                 pass
         threading.Thread(target=_detect_hw_ui, daemon=True).start()
 
+        # SECTION 3b: VOICE CLONE ENGINE (optional VoxCPM add-on)
+        self._build_voice_engine_section()
+
         # SECTION 4: OUTPUT DIRECTORY
         self.sec_video_subs = ctk.CTkFrame(self.scroll_frame, fg_color=BG_CARD, border_width=1, border_color=BORDER_DEFAULT, corner_radius=16)
         self.sec_video_subs.pack(fill="x", pady=(0, 14))
@@ -974,6 +977,185 @@ class SettingsTab(ctk.CTkFrame):
         )
         self.btn_save_all.grid(row=0, column=1, sticky="e", padx=10, pady=7)
 
+    # ------------------------------------------------------------------
+    # Voice Clone engine (optional VoxCPM add-on)
+    # ------------------------------------------------------------------
+    def _build_voice_engine_section(self):
+        self.sec_voice_engine = ctk.CTkFrame(self.scroll_frame, fg_color=BG_CARD, border_width=1, border_color=BORDER_DEFAULT, corner_radius=16)
+        self.sec_voice_engine.pack(fill="x", pady=(0, 14))
+        add_glass_sheen(self.sec_voice_engine, relwidth=0.90)
+        bind_glass_hover(self.sec_voice_engine, normal_border=BORDER_DEFAULT, hover_border=BORDER_ACTIVE)
+
+        hdr = ctk.CTkFrame(self.sec_voice_engine, fg_color="transparent")
+        hdr.pack(fill="x", padx=18, pady=(14, 8))
+        ctk.CTkLabel(
+            hdr,
+            text=" ម៉ាស៊ីន Voice Clone (VoxCPM Engine)",
+            image=IconRegistry.get_image("clone", size=16),
+            compound="left",
+            font=ctk.CTkFont(family=FONT_FAMILY_KM, size=13, weight="bold"),
+            text_color=TEXT_TITLE
+        ).pack(side="left")
+        self.lbl_engine_badge = ctk.CTkLabel(
+            hdr, text="", font=ctk.CTkFont(family=FONT_FAMILY_MONO, size=10, weight="bold"), text_color=TEXT_MUTED
+        )
+        self.lbl_engine_badge.pack(side="right")
+
+        ctk.CTkFrame(self.sec_voice_engine, height=1, fg_color=BORDER_DEFAULT).pack(fill="x", padx=18, pady=(0, 12))
+
+        self.lbl_engine_status = ctk.CTkLabel(
+            self.sec_voice_engine, text="", justify="left", anchor="w", wraplength=760,
+            font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11), text_color=TEXT_BODY
+        )
+        self.lbl_engine_status.pack(fill="x", padx=18, pady=(0, 8))
+
+        self.engine_progress_row = ctk.CTkFrame(self.sec_voice_engine, fg_color="transparent")
+        self.engine_progress = ctk.CTkProgressBar(self.engine_progress_row, height=8, progress_color="#10b981")
+        self.engine_progress.set(0)
+        self.engine_progress.pack(fill="x", pady=(0, 4))
+        self.lbl_engine_progress = ctk.CTkLabel(
+            self.engine_progress_row, text="", anchor="w",
+            font=ctk.CTkFont(family=FONT_FAMILY_KM, size=10), text_color=TEXT_MUTED
+        )
+        self.lbl_engine_progress.pack(fill="x")
+
+        btn_row = ctk.CTkFrame(self.sec_voice_engine, fg_color="transparent")
+        btn_row.pack(fill="x", padx=18, pady=(4, 16))
+        self.btn_engine_install = ctk.CTkButton(
+            btn_row, text=" ដំឡើង Voice Clone Engine", image=IconRegistry.get_image("download_light", size=13),
+            compound="left", font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
+            fg_color=COLOR_BLUE_BTN, hover_color=COLOR_BLUE_BTN_HOVER, height=36, corner_radius=8, command=self._on_engine_install
+        )
+        self.btn_engine_cancel = ctk.CTkButton(
+            btn_row, text=" បោះបង់ (Cancel)", font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
+            fg_color=BTN_DARK, hover_color=BTN_DARK_HOVER, height=36, corner_radius=8, command=self._on_engine_cancel
+        )
+        self.btn_engine_uninstall = ctk.CTkButton(
+            btn_row, text=" លុប Engine ចេញ", image=IconRegistry.get_image("trash_light", size=13),
+            compound="left", font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
+            fg_color=COLOR_RED_BTN, hover_color=COLOR_RED_BTN_HOVER, height=36, corner_radius=8,
+            command=self._on_engine_uninstall
+        )
+        self._engine_installer = None
+        self._refresh_engine_status()
+
+    def _engine_log(self, msg: str, level: str = "INFO"):
+        if self.on_log:
+            try:
+                self.after(0, lambda m=msg, l=level: self.on_log(m, l))
+            except Exception:
+                pass
+
+    def _refresh_engine_status(self):
+        from src.services.voxcpm_engine_installer import resolve_engine, read_manifest
+        busy = self._engine_installer is not None
+        loc = resolve_engine()
+        for b in (self.btn_engine_install, self.btn_engine_cancel, self.btn_engine_uninstall):
+            b.pack_forget()
+        if busy:
+            self.btn_engine_cancel.pack(side="left")
+            return
+        if loc is not None and loc.kind == "installed":
+            m = read_manifest() or {}
+            self.lbl_engine_badge.configure(text=f"READY · {str(m.get('device', '')).upper()}", text_color="#34d399")
+            self.lbl_engine_status.configure(text=(
+                f"បានដំឡើងរួចរាល់ — PyTorch {m.get('torch', '?')} ដំណើរការលើ {str(m.get('device', '?')).upper()}។ "
+                "Model VoxCPM2 (~2.5 GB) នឹងត្រូវទាញយកនៅពេលប្រើ Voice Clone លើកដំបូង។"
+            ))
+            self.btn_engine_uninstall.pack(side="left")
+        elif loc is not None and loc.kind == "legacy":
+            self.lbl_engine_badge.configure(text="DEV · VoxCPM/.venv", text_color="#38bdf8")
+            self.lbl_engine_status.configure(text=(
+                "កំពុងប្រើ VoxCPM/.venv ក្នុង Folder គម្រោង (Developer)។ "
+                "អ្នកអាចដំឡើង Engine ផ្លូវការ ដើម្បីប្រើជំនួសវិញ។"
+            ))
+            self.btn_engine_install.pack(side="left")
+        else:
+            self.lbl_engine_badge.configure(text="NOT INSTALLED", text_color=TEXT_MUTED)
+            self.lbl_engine_status.configure(text=(
+                "Voice Clone (VoxCPM) ជាផ្នែកបន្ថែមស្រេចចិត្ត។ សំឡេងស្តង់ដារ (ពិសិដ្ឋ/ស្រីមុំ) ដំណើរការបានដោយមិនចាំបាច់ដំឡើងទេ។ "
+                "ការដំឡើងនឹងទាញយក PyTorch & Libraries ប្រហែល 1–3.5 GB និង Model ~2.5 GB នៅពេលប្រើលើកដំបូង។"
+            ))
+            self.btn_engine_install.pack(side="left")
+
+    def _set_engine_progress(self, fraction: float, msg: str):
+        def _upd():
+            if self.engine_progress.winfo_exists():
+                self.engine_progress.set(max(0.0, min(1.0, fraction)))
+                self.lbl_engine_progress.configure(text=f"{int(fraction * 100)}%  ·  {msg}")
+        try:
+            self.after(0, _upd)
+        except Exception:
+            pass
+
+    def _on_engine_install(self):
+        from src.services.voxcpm_engine_installer import (
+            VoxCPMEngineInstaller, estimated_download_gb, MODEL_SIZE_GB, MIN_FREE_GB,
+        )
+        gb = estimated_download_gb()
+        if not messagebox.askyesno(
+            "ដំឡើង Voice Clone Engine",
+            f"ការដំឡើងនឹងទាញយកប្រហែល {gb:.1f} GB (Python, PyTorch & Libraries)។\n"
+            f"Model VoxCPM2 (~{MODEL_SIZE_GB:.1f} GB) នឹងទាញយកនៅពេលប្រើ Voice Clone លើកដំបូង។\n"
+            f"ត្រូវការទំហំទំនេរយ៉ាងហោចណាស់ {MIN_FREE_GB:.0f} GB។\n\n"
+            f"This downloads about {gb:.1f} GB now, plus the ~{MODEL_SIZE_GB:.1f} GB model on first use. Continue?"
+        ):
+            return
+        self._engine_installer = VoxCPMEngineInstaller(on_progress=self._set_engine_progress, on_log=self._engine_log)
+        self.engine_progress.set(0)
+        self.lbl_engine_progress.configure(text="0%  ·  កំពុងចាប់ផ្តើម...")
+        self.engine_progress_row.pack(fill="x", padx=18, pady=(0, 6), before=self.btn_engine_install.master)
+        self._refresh_engine_status()
+        self._engine_log("កំពុងដំឡើង Voice Clone Engine (VoxCPM)...", "INFO")
+
+        def _worker():
+            ok = self._engine_installer.install()
+            def _done():
+                self._engine_installer = None
+                if not self.winfo_exists():
+                    return
+                if not ok:
+                    self.engine_progress_row.pack_forget()
+                self._refresh_engine_status()
+                if ok:
+                    self._engine_log("Voice Clone Engine ត្រូវបានដំឡើងដោយជោគជ័យ!", "SUCCESS")
+                else:
+                    self._engine_log("ការដំឡើង Voice Clone Engine មិនបានបញ្ចប់ទេ (មើល Log ខាងលើ)។", "WARNING")
+            try:
+                self.after(0, _done)
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_engine_cancel(self):
+        if self._engine_installer is not None:
+            self.btn_engine_cancel.configure(state="disabled", text=" កំពុងបោះបង់...")
+            self._engine_installer.cancel()
+
+    def _on_engine_uninstall(self):
+        from src.services.voxcpm_engine_installer import VoxCPMEngineInstaller, ENGINE_DIR
+        if not messagebox.askyesno(
+            "លុប Voice Clone Engine",
+            "តើចង់លុប Voice Clone Engine (PyTorch & Libraries) ចេញពីកុំព្យូទ័រមែនទេ?\n"
+            "សំឡេងគំរូ និងការកំណត់របស់អ្នកមិនត្រូវបានលុបទេ។\n\n"
+            f"{ENGINE_DIR}"
+        ):
+            return
+        self.btn_engine_uninstall.configure(state="disabled", text=" កំពុងលុប...")
+
+        def _worker():
+            VoxCPMEngineInstaller(on_log=self._engine_log).uninstall()
+            def _done():
+                if self.winfo_exists():
+                    self.btn_engine_uninstall.configure(state="normal", text=" លុប Engine ចេញ")
+                    self.engine_progress_row.pack_forget()
+                    self._refresh_engine_status()
+            try:
+                self.after(0, _done)
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _filter_sections(self):
         cat = self.active_category
         sections = [
@@ -981,6 +1163,7 @@ class SettingsTab(ctk.CTkFrame):
             ("api_keys", self.sec_api_keys),
             ("ai_studio", self.sec_ai_studio),
             ("voice_audio", self.sec_voice_audio),
+            ("voice_audio", self.sec_voice_engine),
             ("video_subs", self.sec_video_subs),
             ("system", self.sec_system),
         ]

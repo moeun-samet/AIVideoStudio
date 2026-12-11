@@ -45,6 +45,9 @@ Invoke-Checked $VPy @("-m", "pytest", "-q", "tests")
 Write-Host "==> Icons"
 Invoke-Checked $VPy @("packaging\make_icons.py", "--no-icns")
 
+Write-Host "==> uv (Voice Clone engine installer)"
+Invoke-Checked $VPy @("packaging\fetch_uv.py")
+
 Write-Host "==> PyInstaller"
 foreach ($d in @("build", "dist")) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
 Invoke-Checked $VPy @("-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",

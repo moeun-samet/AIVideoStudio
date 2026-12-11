@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import Optional, Callable, Dict, Any
 
 from src.utils.platform_utils import no_window_flags
+from src.services.voxcpm_engine_installer import ENGINE_DIR, resolve_engine, venv_python
 from src.core.logger import app_logger
 from src.core.config import config_manager
 from src.core.exceptions import VoCPMTTSError
-from src.core.constants import ROOT_DIR, APP_CACHE_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICES
+from src.core.constants import APP_CACHE_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICES
 from src.utils.ffmpeg_utils import get_ffmpeg_binary
 
 
@@ -29,6 +30,23 @@ class _PersistentVoxCPMDaemon:
     def __init__(self):
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
+
+    def shutdown(self) -> None:
+        """Stop the daemon (e.g. before the engine folder is removed)."""
+        with self._lock:
+            proc, self._proc = self._proc, None
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.write(json.dumps({"cmd": "exit"}) + "\n")
+                proc.stdin.flush()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
 
     def _ensure_started(self, python_exe: Path, worker_py: Path, cwd: Path, notify: Callable[[str], None]):
         if self._proc is not None and self._proc.poll() is None:
@@ -139,6 +157,11 @@ _EDGE_WS_SEM = threading.Semaphore(3)
 _HTTP_LOCAL = threading.local()
 _PREWARM_LOCK = threading.Lock()
 _PREWARM_RUNNING = False
+
+
+def shutdown_clone_daemon() -> None:
+    """Stop the persistent VoxCPM daemon if it is running."""
+    _VOXCPM_DAEMON.shutdown()
 
 
 def _tts_cache_dir() -> Path:
@@ -285,16 +308,19 @@ class VoCPMTTSService:
         self.api_url = api_url.strip() if api_url else DEFAULT_VOCPM_API_URL
         self.mode = mode  # "local", "cloud", or "auto"
 
-        # Local VoxCPM paths
-        self.voxcpm_dir = ROOT_DIR / "VoxCPM"
-        self.local_worker = self.voxcpm_dir / "voxcpm_worker.py"
-        if sys.platform == "win32":
-            self.local_python = self.voxcpm_dir / ".venv" / "Scripts" / "python.exe"
+        # Local VoxCPM engine: installed add-on (DATA_DIR/engines/voxcpm) -> developer
+        # VoxCPM/.venv checkout -> not installed. See voxcpm_engine_installer.resolve_engine.
+        engine = resolve_engine()
+        self.engine_kind = engine.kind if engine else None
+        if engine:
+            self.voxcpm_dir, self.local_worker, self.local_python = engine.cwd, engine.worker, engine.python
         else:
-            self.local_python = self.voxcpm_dir / ".venv" / "bin" / "python"
+            self.voxcpm_dir = ENGINE_DIR
+            self.local_worker = ENGINE_DIR / "voxcpm_worker.py"
+            self.local_python = venv_python(ENGINE_DIR / ".venv")
 
     def has_local_voxcpm(self) -> bool:
-        """Check if local VoxCPM environment exists."""
+        """Check if a local VoxCPM engine (add-on or developer checkout) is available."""
         return self.local_worker.exists() and self.local_python.exists()
 
     def is_clone_daemon_ready(self) -> bool:

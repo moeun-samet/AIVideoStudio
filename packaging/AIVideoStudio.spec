@@ -39,7 +39,25 @@ for dirpath, dirnames, filenames in os.walk(ROOT / "assets"):
         if fn not in SKIP_NAMES:
             datas.append((str(Path(dirpath) / fn), str(rel)))
 
+# Voice Clone engine source: copied into the user's data dir by the in-app installer
+# (src/services/voxcpm_engine_installer.py). Data only; never imported by the app.
+VOX = ROOT / "VoxCPM"
+for dirpath, dirnames, filenames in os.walk(VOX / "src" / "voxcpm"):
+    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    rel = Path("engines") / "voxcpm" / Path(dirpath).relative_to(VOX)
+    for fn in filenames:
+        if fn not in SKIP_NAMES and not fn.endswith((".pyc", ".pyo")):
+            datas.append((str(Path(dirpath) / fn), str(rel)))
+for fn in ("voxcpm_worker.py", "engine-requirements.txt", "LICENSE"):
+    datas.append((str(VOX / fn), str(Path("engines") / "voxcpm")))
+
 binaries = []
+# Pinned, checksum-verified uv (packaging/fetch_uv.py) used to build the engine's Python env
+UV_BIN = ROOT / "packaging" / "vendor" / "uv" / ("uv.exe" if IS_WIN else "uv")
+if not UV_BIN.is_file():
+    raise SystemExit(f"{UV_BIN} missing: run `python packaging/fetch_uv.py` first")
+binaries.append((str(UV_BIN), "tools"))
+
 hiddenimports = ["PIL._tkinter_finder", "tkinter.colorchooser"]
 if IS_WIN:
     hiddenimports.append("winsound")

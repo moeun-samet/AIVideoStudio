@@ -42,3 +42,4 @@ VoxCPM/test_error.txt
 # Packaging outputs
 packaging/icons/
 .venv-build/
+packaging/vendor/

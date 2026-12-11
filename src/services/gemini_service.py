@@ -1,0 +1,248 @@
+import os
+import sys
+import time
+import json
+import re
+import tempfile
+import subprocess
+import threading
+from typing import Dict, Any, Optional, Callable
+from google import genai
+from google.genai import types
+
+from src.core.logger import app_logger
+from src.core.exceptions import GeminiServiceError, ConfigurationError
+from src.utils.script_utils import build_khmer_script_prompts, polish_script_data
+
+class GeminiVideoAnalyzer:
+    """Service to upload video to Gemini, analyze content, and generate Khmer voiceover scripts."""
+
+    def __init__(self, api_key: str, model_name: str = "gemini-3.5-flash"):
+        if not api_key:
+            raise ConfigurationError("Gemini API Key ត្រូវបានទាមទារ! សូមកំណត់ក្នុង Settings ជាមុនសិន។")
+        self.api_key = api_key
+        self.model_name = model_name
+        self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=180000))
+
+    def analyze_and_generate(
+        self,
+        video_path: str,
+        user_goal: str,
+        tone: str = "បង្រៀន / អប់រំ (Educational & Step-by-Step)",
+        voice_gender: str = "neutral",
+        progress_cb: Optional[Callable[[str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None
+    ) -> Dict[str, Any]:
+        
+        def notify(msg: str):
+            app_logger.info(msg)
+            if progress_cb:
+                progress_cb(msg)
+
+        if cancel_check and cancel_check():
+            raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
+
+        from src.utils.ffmpeg_utils import probe_video, get_ffmpeg_binary, detect_hardware_encoder
+        meta = probe_video(video_path)
+        v_dur = float(meta.get("duration", 60.0))
+
+        # Compress videos >3MB to crisp 540p proxy (using NVENC GPU if available) for rapid upload
+        upload_path = video_path
+        temp_proxy = None
+        try:
+            if os.path.getsize(video_path) > 3 * 1024 * 1024:
+                notify("កំពុងបង្រួមទំហំវីដេអូបណ្ដោះអាសន្ន ដើម្បី Upload លឿន...")
+                ffmpeg_bin = get_ffmpeg_binary()
+                hw = detect_hardware_encoder()
+                vcodec_args = (
+                    ["-c:v", "h264_nvenc", "-preset", "p1", "-cq", "28"]
+                    if hw.get("codec") == "h264_nvenc"
+                    else ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "27"]
+                )
+                fd, temp_proxy = tempfile.mkstemp(suffix=".mp4", prefix="gemini_fast_")
+                os.close(fd)
+                flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                res = subprocess.run(
+                    [
+                        ffmpeg_bin, "-y", "-i", video_path,
+                        "-vf", "scale=-2:480", "-r", "1",
+                        *vcodec_args,
+                        "-an", temp_proxy
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=flags,
+                    timeout=60
+                )
+                if (res.returncode != 0 or not os.path.exists(temp_proxy)) and hw.get("codec") == "h264_nvenc":
+                    res = subprocess.run(
+                        [
+                            ffmpeg_bin, "-y", "-i", video_path,
+                            "-vf", "scale=-2:480", "-r", "1",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                            "-an", temp_proxy
+                        ],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, timeout=60
+                    )
+                if res.returncode == 0 and os.path.exists(temp_proxy) and os.path.getsize(temp_proxy) > 1024:
+                    if os.path.getsize(temp_proxy) < os.path.getsize(video_path):
+                        upload_path = temp_proxy
+        except Exception as comp_err:
+            app_logger.debug(f"Fast proxy compression skipped: {comp_err}")
+
+        notify(f"កំពុង Upload វីដេអូទៅកាន់ Gemini Cloud File API...")
+        uploaded_file = None
+        try:
+            uploaded_file = self.client.files.upload(file=upload_path)
+            notify(f"Upload បានជោគជ័យ (File ID: {uploaded_file.name})")
+
+            if cancel_check and cancel_check():
+                raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
+
+            notify("កំពុងរង់ចាំ Gemini វិភាគ និងដំណើរការស៊ុមរូបភាពនៃវីដេអូ (Processing frames)...")
+            # Fast polling (0.8s) with cancellation support
+            poll_count = 0
+            while uploaded_file.state.name == "PROCESSING":
+                time.sleep(0.8)
+                if cancel_check and cancel_check():
+                    raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
+                poll_count += 1
+                uploaded_file = self.client.files.get(name=uploaded_file.name)
+                if poll_count % 5 == 0:
+                    notify("Gemini កំពុងបន្តដំណើរការវីដេអូ...")
+
+            if uploaded_file.state.name == "FAILED":
+                raise GeminiServiceError("ដំណើរការវីដេអូនៅ Gemini បរាជ័យ (Video processing failed).")
+
+            if cancel_check and cancel_check():
+                raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
+
+            notify("វីដេអូរួចរាល់! Gemini កំពុងយល់សកម្មភាព និងរៀបរៀង Script តាមទម្រង់សំឡេង...")
+
+            system_instruction, prompt = build_khmer_script_prompts(
+                user_goal=user_goal,
+                video_duration_sec=v_dur,
+                tone=tone,
+                voice_gender=voice_gender,
+                has_video=True,
+            )
+
+            # Use proven low-latency Flash models first (skip high-503 candidates unless needed)
+            priority_models = [
+                "gemini-3.5-flash",
+                "gemini-3.5-flash-lite",
+                self.model_name,
+                "gemini-3.6-flash",
+            ]
+            candidate_gemini_models = []
+            for pm in priority_models:
+                if pm and pm not in candidate_gemini_models:
+                    candidate_gemini_models.append(pm)
+
+            data = None
+            last_gem_err = None
+
+            def _try_generate(model_id: str) -> Optional[Dict[str, Any]]:
+                nonlocal last_gem_err
+                notify(f"Gemini កំពុងរៀបរៀង Script ជាមួយ Model: {model_id}...")
+                try:
+                    cfg = types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        response_mime_type="application/json",
+                        temperature=0.72,
+                        media_resolution=types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
+                        thinking_config=types.ThinkingConfig(thinking_budget=160),
+                    )
+                    response = self.client.models.generate_content(
+                        model=model_id,
+                        contents=[uploaded_file, prompt],
+                        config=cfg,
+                    )
+                except Exception as cfg_err:
+                    # Fallback if a specific model rejects thinking_config or media_resolution
+                    err_s = str(cfg_err).lower()
+                    if any(k in err_s for k in ("thinking", "media_resolution", "invalid_argument")):
+                        response = self.client.models.generate_content(
+                            model=model_id,
+                            contents=[uploaded_file, prompt],
+                            config=types.GenerateContentConfig(
+                                system_instruction=system_instruction,
+                                response_mime_type="application/json",
+                                temperature=0.72,
+                            ),
+                        )
+                    else:
+                        raise cfg_err
+
+                notify("Gemini បានឆ្លើយតប និងបង្កើត Script រួចរាល់!")
+                raw_text = response.text.strip()
+                try:
+                    parsed = json.loads(raw_text)
+                except Exception:
+                    cleaned = re.sub(r"^```(?:json)?\s*", "", raw_text, flags=re.MULTILINE)
+                    cleaned = re.sub(r"\s*```$", "", cleaned, flags=re.MULTILINE)
+                    parsed = json.loads(cleaned)
+                return polish_script_data(parsed, v_dur)
+
+            for current_model in candidate_gemini_models:
+                if cancel_check and cancel_check():
+                    raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
+                try:
+                    data = _try_generate(current_model)
+                    if data:
+                        break
+                except Exception as model_err:
+                    app_logger.warning(f"Gemini model '{current_model}' failed: {model_err}. Trying fallback...")
+                    last_gem_err = str(model_err)
+
+            # Lazy fallback: only query models.list() if all fast priority models failed
+            if not data:
+                try:
+                    for m in self.client.models.list():
+                        if cancel_check and cancel_check():
+                            raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
+                        clean_name = getattr(m, "name", "").replace("models/", "")
+                        if clean_name and clean_name not in candidate_gemini_models and any(x in clean_name for x in ["flash", "pro"]):
+                            if not any(x in clean_name for x in ["tts", "image", "audio", "banana"]):
+                                try:
+                                    data = _try_generate(clean_name)
+                                    if data:
+                                        break
+                                except Exception as model_err:
+                                    last_gem_err = str(model_err)
+                except InterruptedError:
+                    raise
+                except Exception as d_err:
+                    app_logger.debug(f"Dynamic Gemini model list note: {d_err}")
+
+            # Non-blocking remote file cleanup so UI receives script immediately
+            if uploaded_file:
+                fname = uploaded_file.name
+                def _bg_cleanup():
+                    try:
+                        self.client.files.delete(name=fname)
+                    except Exception as e:
+                        app_logger.debug(f"Cloud file delete note: {e}")
+                threading.Thread(target=_bg_cleanup, daemon=True).start()
+
+            if not data:
+                raise GeminiServiceError(f"Gemini មិនអាចបង្កើត Script បានទេ: {last_gem_err}")
+
+            return data
+
+        except InterruptedError:
+            try:
+                if uploaded_file:
+                    self.client.files.delete(name=uploaded_file.name)
+            except Exception:
+                pass
+            raise
+        except Exception as e:
+            app_logger.error(f"Gemini Analysis Error: {e}", exc_info=True)
+            raise GeminiServiceError(f"កំហុសក្នុងការហៅ Gemini API: {e}")
+        finally:
+            if temp_proxy and os.path.exists(temp_proxy):
+                try:
+                    os.remove(temp_proxy)
+                except Exception:
+                    pass

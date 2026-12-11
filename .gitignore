@@ -1,0 +1,39 @@
+# Secrets & local runtime state
+config.json
+voice_profiles.json
+.env
+.env.*
+data/
+
+# Executables & PyInstaller artifacts
+*.exe
+build/
+dist/
+
+# Logs, caches & generated media
+logs/
+output/
+scratch/
+__pycache__/
+*.py[cod]
+*$py.class
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.mp3
+*.wav
+!VoxCPM/examples/*.wav
+
+# Temporary debug images
+app_screenshot_*.png
+font_compare.png
+test_font_render.png
+
+# VoxCPM local environment & artifacts
+VoxCPM/.venv/
+VoxCPM/.pytest_cache/
+VoxCPM/.git_backup/
+VoxCPM/output/
+VoxCPM/test_error.txt

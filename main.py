@@ -1,0 +1,31 @@
+import sys
+import os
+
+# Suppress any child console/terminal windows globally on Windows GUI mode
+if sys.platform == "win32":
+    import subprocess
+    _orig_popen = subprocess.Popen
+    class _NoWindowPopen(_orig_popen):
+        def __init__(self, *args, **kwargs):
+            kwargs["creationflags"] = kwargs.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW
+            super().__init__(*args, **kwargs)
+    subprocess.Popen = _NoWindowPopen
+
+# Ensure the root directory is on sys.path
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from src.core.logger import app_logger
+from src.ui.main_window import launch_app
+
+def main():
+    app_logger.info("Starting AI Video Studio (Khmer TTS & Gemini Pipeline)...")
+    try:
+        launch_app()
+    except Exception as e:
+        app_logger.critical(f"Unhandled Application Exception: {e}", exc_info=True)
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()

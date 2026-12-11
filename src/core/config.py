@@ -1,0 +1,88 @@
+import json
+import os
+from typing import Dict, Any
+from src.core.constants import CONFIG_FILE_PATH, OUTPUT_DIR, DEFAULT_GEMINI_MODEL, DEFAULT_VOCPM_API_URL
+from src.core.logger import app_logger
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "gemini_api_key": "",
+    "gemini_model": DEFAULT_GEMINI_MODEL,
+    "vocpm_api_key": "",
+    "vocpm_api_url": DEFAULT_VOCPM_API_URL,
+    "default_voice": "piseth",  # "piseth" or "sreymom"
+    "speech_speed": 1.06,
+    "bg_audio_volume": 0.15,
+    "keep_original_audio": True,
+    "hw_accel": "auto",         # "auto" (NVENC/QSV/AMF -> CPU) or "cpu"
+    "voxcpm_steps": 8,          # 6=Fast, 8=Balanced, 12=High Quality
+    "tts_cache_enabled": True,
+    "ui_theme_preset": "Liquid Glass Sapphire",
+    "ui_custom_colors": {},
+    "sidebar_collapsed": False,
+    "studio_pane_mode": "balance",
+    "studio_voice_mode": "សំឡេងស្តង់ដារ (ពិសិដ្ឋ & ស្រីមុំ)",
+    "studio_std_voice": "ពិសិដ្ឋ (Piseth - ប្រុស)",
+    "studio_clone_voice": "",
+    "studio_tone": "",
+    "studio_burn_sub": True,
+    "studio_export_srt": False,
+    "studio_sub_box": False,
+    "studio_karaoke_sub": True,
+    "studio_sub_color": "ពណ៌លឿង (Yellow Highlight)",
+    "studio_sub_size": "មធ្យម (36px)",
+    "studio_sub_pos": "ខាងក្រោម (Bottom)",
+    "studio_vdo_quality": "ច្បាស់ដើម (Original)",
+    "studio_aspect_ratio": "រក្សាទំហំដើម (Original)",
+    "studio_voice_boost": "ធម្មតា (100%)",
+    "studio_monitor_expanded": False,
+    "studio_card2_open": True,
+    "studio_card3_open": True,
+    "studio_card4_open": True,
+    "last_export_dir": "",
+    "output_dir": str(OUTPUT_DIR.resolve())
+}
+
+class ConfigManager:
+    """Manages application configuration, reading and writing to config.json."""
+    
+    def __init__(self):
+        self._config: Dict[str, Any] = DEFAULT_CONFIG.copy()
+        self.load()
+
+    def load(self) -> Dict[str, Any]:
+        if CONFIG_FILE_PATH.exists():
+            try:
+                with open(CONFIG_FILE_PATH, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                    self._config.update(loaded)
+                app_logger.debug("Configuration loaded successfully from config.json")
+            except Exception as e:
+                app_logger.error(f"Failed to load config.json: {e}. Using defaults.")
+        else:
+            self.save()
+        return self._config
+
+    def save(self, new_data: Dict[str, Any] = None) -> bool:
+        if new_data:
+            self._config.update(new_data)
+        try:
+            CONFIG_FILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with open(CONFIG_FILE_PATH, "w", encoding="utf-8") as f:
+                json.dump(self._config, f, indent=4, ensure_ascii=False)
+            app_logger.info("Configuration saved successfully.")
+            return True
+        except Exception as e:
+            app_logger.error(f"Failed to save configuration: {e}")
+            return False
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._config.get(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self._config[key] = value
+
+    @property
+    def config(self) -> Dict[str, Any]:
+        return self._config
+
+config_manager = ConfigManager()

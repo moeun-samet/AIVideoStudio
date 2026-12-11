@@ -1,0 +1,144 @@
+import json
+import os
+import uuid
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import List, Dict, Any, Optional
+
+from src.core.constants import ROOT_DIR
+from src.utils.ffmpeg_utils import probe_video
+
+VOICE_PROFILES_FILE = ROOT_DIR / "voice_profiles.json"
+VOICES_STORAGE_DIR = ROOT_DIR / "assets" / "voices"
+
+
+class VoiceManager:
+    """Manages persistent custom voice profiles for VoxCPM Voice Cloning."""
+
+    def __init__(self):
+        VOICES_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+        self.profiles: List[Dict[str, Any]] = []
+        self.version: int = 0
+        self.load()
+
+    def load(self):
+        if VOICE_PROFILES_FILE.exists():
+            try:
+                with open(VOICE_PROFILES_FILE, "r", encoding="utf-8") as f:
+                    self.profiles = json.load(f)
+            except Exception:
+                self.profiles = []
+        else:
+            self._seed_default_voices()
+        self.version += 1
+
+    def _seed_default_voices(self):
+        self.profiles = []
+        self.save()
+
+    def save(self):
+        self.version += 1
+        try:
+            with open(VOICE_PROFILES_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.profiles, f, indent=4, ensure_ascii=False)
+        except Exception as e:
+            print(f"Error saving voice profiles: {e}")
+
+    def get_all(self, query: str = "", sort_by: str = "Recently Added") -> List[Dict[str, Any]]:
+        res = list(self.profiles)
+        if query and query.strip():
+            q = query.lower().strip()
+            res = [v for v in res if q in v.get("name", "").lower() or q in v.get("gender", "").lower()]
+        if "Name" in sort_by:
+            res.sort(key=lambda v: v.get("name", "").lower())
+        elif "Default" in sort_by:
+            res.sort(key=lambda v: (not bool(v.get("is_default", False)), v.get("name", "").lower()))
+        return res
+
+    def add_voice(
+        self,
+        name: str,
+        source_file_path: str,
+        gender: str = "ប្រុស (Male)",
+        prompt_text: str = ""
+    ) -> Dict[str, Any]:
+        src_path = Path(source_file_path)
+        if not src_path.exists():
+            raise FileNotFoundError(f"រកមិនឃើញឯកសារសំឡេង: {source_file_path}")
+
+        voice_id = f"voice_{uuid.uuid4().hex[:8]}"
+        dest_filename = f"{voice_id}_{src_path.name}"
+        dest_path = VOICES_STORAGE_DIR / dest_filename
+        shutil.copy2(src_path, dest_path)
+
+        meta = probe_video(str(dest_path))
+        dur_sec = float(meta.get("duration", 0.0) or 0.0)
+        dur_str = f"{dur_sec:.1f}s"
+        meta_str = f"Khmer Voice | {dur_str}"
+
+        new_profile = {
+            "id": voice_id,
+            "name": name.strip() or f"Voice {len(self.profiles) + 1}",
+            "file_path": str(dest_path.resolve()),
+            "gender": gender,
+            "prompt_text": prompt_text.strip(),
+            "duration": dur_str,
+            "meta": meta_str,
+            "is_default": len(self.profiles) == 0,
+            "date_added": datetime.now().strftime("%Y-%m-%d")
+        }
+
+        self.profiles.insert(0, new_profile)
+        self.save()
+        return new_profile
+
+    def delete_voice(self, voice_id: str) -> bool:
+        target = next((v for v in self.profiles if v.get("id") == voice_id), None)
+        if not target:
+            return False
+        self.profiles = [v for v in self.profiles if v.get("id") != voice_id]
+        if target.get("is_default") and self.profiles:
+            self.profiles[0]["is_default"] = True
+
+        # Clean up managed file if no other profile references it
+        fpath = target.get("file_path", "")
+        if fpath:
+            still_used = any(v.get("file_path") == fpath for v in self.profiles)
+            try:
+                p = Path(fpath).resolve()
+                if not still_used and p.exists() and VOICES_STORAGE_DIR.resolve() in p.parents:
+                    p.unlink()
+            except Exception:
+                pass
+
+        self.save()
+        return True
+
+    def rename_voice(self, voice_id: str, new_name: str) -> bool:
+        for v in self.profiles:
+            if v.get("id") == voice_id:
+                v["name"] = new_name.strip()
+                self.save()
+                return True
+        return False
+
+    def set_default(self, voice_id: str) -> bool:
+        found = False
+        for v in self.profiles:
+            is_target = (v.get("id") == voice_id)
+            v["is_default"] = is_target
+            if is_target:
+                found = True
+        if found:
+            self.save()
+        return found
+
+    def get_default(self) -> Optional[Dict[str, Any]]:
+        for v in self.profiles:
+            if v.get("is_default"):
+                return v
+        return self.profiles[0] if self.profiles else None
+
+
+voice_manager = VoiceManager()

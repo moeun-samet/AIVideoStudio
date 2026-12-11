@@ -1,0 +1,807 @@
+import os
+import sys
+import json
+import time
+import shutil
+import socket
+import ssl
+import asyncio
+import hashlib
+import base64
+import subprocess
+import threading
+import requests
+from xml.sax.saxutils import escape
+from pathlib import Path
+from typing import Optional, Callable, Dict, Any
+
+from src.core.logger import app_logger
+from src.core.config import config_manager
+from src.core.exceptions import VoCPMTTSError
+from src.core.constants import ROOT_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICES
+from src.utils.ffmpeg_utils import get_ffmpeg_binary
+
+
+class _PersistentVoxCPMDaemon:
+    """Keeps VoxCPM2 loaded in memory/VRAM across all segments for 5x-10x faster cloning."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen] = None
+
+    def _ensure_started(self, python_exe: Path, worker_py: Path, cwd: Path, notify: Callable[[str], None]):
+        if self._proc is not None and self._proc.poll() is None:
+            return
+
+        # Check if model is cached locally; warn user if 2.5GB download is needed
+        snapshots_dir = Path.home() / ".cache" / "huggingface" / "hub" / "models--openbmb--VoxCPM2" / "snapshots"
+        has_local_weights = snapshots_dir.exists() and any(
+            (sub / "model.safetensors").exists() for sub in snapshots_dir.iterdir() if sub.is_dir()
+        )
+        if has_local_weights:
+            notify("កំពុងផ្ទុក VoxCPM Model ចូល GPU/Memory តែម្ដងគត់ (Persistent Daemon)...")
+        else:
+            notify("កំពុងទាញយក VoxCPM2 Model (~2.5GB) លើកដំបូងពី HuggingFace... សូមរង់ចាំ (ឬប្រើសំឡេង ពិសិដ្ឋ/ស្រីមុំ)...")
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        self._stderr_tail = []
+        self._proc = subprocess.Popen(
+            [str(python_exe), str(worker_py), "--daemon"],
+            cwd=str(cwd),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            creationflags=flags,
+        )
+
+        # Drain stderr continuously in background thread to prevent pipe buffer deadlock
+        proc_ref = self._proc
+        tail_ref = self._stderr_tail
+        def _drain_stderr():
+            try:
+                assert proc_ref.stderr is not None
+                for err_line in proc_ref.stderr:
+                    tail_ref.append(err_line.rstrip())
+                    if len(tail_ref) > 20:
+                        tail_ref.pop(0)
+            except Exception:
+                pass
+        threading.Thread(target=_drain_stderr, daemon=True).start()
+
+        # Wait for {"status": "READY"}
+        while True:
+            line = self._proc.stdout.readline()
+            if not line:
+                err_out = "\n".join(self._stderr_tail[-10:])
+                self._proc = None
+                raise VoCPMTTSError(f"VoxCPM Daemon មិនអាចចាប់ផ្ដើមបាន: {err_out[-300:]}")
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+                if msg.get("status") == "READY":
+                    break
+            except Exception:
+                continue
+
+    def synthesize(
+        self,
+        python_exe: Path,
+        worker_py: Path,
+        cwd: Path,
+        payload: Dict[str, Any],
+        notify: Callable[[str], None],
+    ) -> str:
+        with self._lock:
+            for attempt in range(2):
+                try:
+                    self._ensure_started(python_exe, worker_py, cwd, notify)
+                    assert self._proc is not None and self._proc.stdin and self._proc.stdout
+                    self._proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                    self._proc.stdin.flush()
+
+                    while True:
+                        resp_line = self._proc.stdout.readline()
+                        if not resp_line:
+                            raise RuntimeError("VoxCPM Daemon closed unexpectedly")
+                        resp_line = resp_line.strip()
+                        if not resp_line:
+                            continue
+                        try:
+                            resp = json.loads(resp_line)
+                        except Exception:
+                            continue
+                        if resp.get("status") == "ok":
+                            return str(resp.get("output", payload["output"]))
+                        raise VoCPMTTSError(resp.get("error", "Unknown VoxCPM daemon error"))
+                except VoCPMTTSError:
+                    raise
+                except Exception as exc:
+                    app_logger.warning(f"VoxCPM daemon attempt {attempt + 1} note: {exc}")
+                    try:
+                        if self._proc and self._proc.poll() is None:
+                            self._proc.kill()
+                    except Exception:
+                        pass
+                    self._proc = None
+                    if attempt == 1:
+                        raise VoCPMTTSError(f"VoxCPM Daemon បរាជ័យ: {exc}")
+        raise VoCPMTTSError("VoxCPM Daemon បរាជ័យ")
+
+
+_VOXCPM_DAEMON = _PersistentVoxCPMDaemon()
+_EDGE_WS_SEM = threading.Semaphore(3)
+_HTTP_LOCAL = threading.local()
+_PREWARM_LOCK = threading.Lock()
+_PREWARM_RUNNING = False
+
+
+def _tts_cache_dir() -> Path:
+    from src.core.constants import APP_CACHE_DIR
+    d = APP_CACHE_DIR / "tts_cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _prepare_clean_clone_reference(ref_audio: str) -> str:
+    """
+    Convert clone sample once into a cached crisp 16kHz mono PCM WAV capped at 12s.
+    Prevents RTX 4050 6GB VRAM overflow on long 30s+ OGG/MP3 clips and speeds up Voice Clone.
+    """
+    src = Path(ref_audio)
+    if not src.exists():
+        return ref_audio
+    try:
+        st = src.stat()
+        key = hashlib.sha256(f"{src.resolve()}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:16]
+        cache_dir = ROOT_DIR / "assets" / "voices" / ".ref_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cached_wav = cache_dir / f"ref16k_{key}.wav"
+        if cached_wav.exists() and cached_wav.stat().st_size > 8000:
+            return str(cached_wav)
+
+        ff = get_ffmpeg_binary()
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        tmp_wav = cache_dir / f"tmp_{key}_{os.getpid()}.wav"
+        # First pass: trim leading silence, clean rumble <80Hz, cap at 12s, level loudness gently
+        subprocess.run(
+            [
+                ff, "-y", "-i", str(src),
+                "-af", "highpass=f=80,silenceremove=start_periods=1:start_threshold=-42dB:detection=peak,atrim=0:12,dynaudnorm=f=150:g=9",
+                "-ac", "1", "-ar", "16000", "-sample_fmt", "s16", str(tmp_wav)
+            ],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, check=True, timeout=15
+        )
+        # Ensure we didn't trim everything if clip was quiet (>1.5s = 48KB @ 16kHz s16 mono)
+        if tmp_wav.exists() and tmp_wav.stat().st_size >= 48000:
+            os.replace(tmp_wav, cached_wav)
+            return str(cached_wav)
+        # Fallback: direct clean 0..12s 16kHz mono conversion
+        subprocess.run(
+            [
+                ff, "-y", "-t", "12", "-i", str(src),
+                "-af", "highpass=f=80,dynaudnorm=f=150:g=9",
+                "-ac", "1", "-ar", "16000", "-sample_fmt", "s16", str(tmp_wav)
+            ],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, check=True, timeout=15
+        )
+        if tmp_wav.exists() and tmp_wav.stat().st_size > 4000:
+            os.replace(tmp_wav, cached_wav)
+            return str(cached_wav)
+    except Exception as exc:
+        app_logger.debug(f"Clone reference pre-optimizer fallback to raw file: {exc}")
+    return ref_audio
+
+
+def _get_http_session() -> requests.Session:
+    """Return a thread-local persistent requests.Session for fast keep-alive Standard TTS."""
+    sess = getattr(_HTTP_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        sess.headers.update({
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
+        })
+        _HTTP_LOCAL.session = sess
+    return sess
+
+
+def _clean_tts_text(raw_text: str) -> str:
+    """Sanitize text to prevent SSML parsing failures on Edge-TTS."""
+    if not raw_text:
+        return ""
+    import re
+    t = str(raw_text).strip()
+    # Replace single quotes, backticks and curly quotes that break SSML attributes
+    t = t.replace("'", " ").replace("`", " ").replace("’", " ").replace("‘", " ")
+    # Replace XML special characters
+    t = t.replace("&", " និង ")
+    t = t.replace("<", " ").replace(">", " ")
+    t = t.replace('"', ' ')
+    t = re.sub(r'\s+', ' ', t).strip()
+    return t
+
+
+def _split_tts_chunks(text: str, max_chars: int = 160) -> list[str]:
+    """Split text cleanly into <=max_chars chunks without breaking Khmer combining marks."""
+    import re
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return []
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+
+    parts = [p.strip() for p in re.split(r"(?<=[។.!?\n])\s*", cleaned) if p.strip()]
+    chunks: list[str] = []
+    cur = ""
+    for part in parts:
+        if cur and len(cur) + 1 + len(part) <= max_chars:
+            cur = f"{cur} {part}"
+            continue
+        if cur:
+            chunks.append(cur)
+            cur = ""
+        if len(part) <= max_chars:
+            cur = part
+            continue
+        # Sub-split long single sentence by spaces, then by safe Khmer grapheme boundary
+        start = 0
+        while start < len(part):
+            if len(part) - start <= max_chars:
+                chunks.append(part[start:].strip())
+                break
+            end = start + max_chars
+            sp = part.rfind(" ", start + 20, end)
+            if sp != -1:
+                chunks.append(part[start:sp].strip())
+                start = sp + 1
+                continue
+            # Avoid cutting inside Khmer dependent vowels / signs / coeng (U+17B6..U+17DD)
+            while end > start + 20 and 0x17B6 <= ord(part[end - 1]) <= 0x17DD:
+                end -= 1
+            while end > start + 20 and (0x17B6 <= ord(part[end]) <= 0x17DD or ord(part[end - 1]) == 0x17D2):
+                end -= 1
+            chunks.append(part[start:end].strip())
+            start = end
+    if cur:
+        chunks.append(cur)
+    return [c for c in chunks if c]
+
+class VoCPMTTSService:
+    r"""
+    Unified Khmer TTS Engine supporting:
+    1. Local VoxCPM Engine (running in d:\project_pos\tools\suport\VoxCPM)
+    2. Remote VoCPM / Cloud Khmer TTS API
+    """
+
+    def __init__(self, api_key: str = "", api_url: str = DEFAULT_VOCPM_API_URL, mode: str = "auto"):
+        self.api_key = api_key.strip() if api_key else ""
+        self.api_url = api_url.strip() if api_url else DEFAULT_VOCPM_API_URL
+        self.mode = mode  # "local", "cloud", or "auto"
+
+        # Local VoxCPM paths
+        self.voxcpm_dir = ROOT_DIR / "VoxCPM"
+        self.local_worker = self.voxcpm_dir / "voxcpm_worker.py"
+        self.local_python = self.voxcpm_dir / ".venv" / "Scripts" / "python.exe"
+
+    def has_local_voxcpm(self) -> bool:
+        """Check if local VoxCPM environment exists."""
+        return self.local_worker.exists() and self.local_python.exists()
+
+    def is_clone_daemon_ready(self) -> bool:
+        """Return True when VoxCPM Persistent Daemon is already loaded in memory."""
+        return _VOXCPM_DAEMON._proc is not None and _VOXCPM_DAEMON._proc.poll() is None
+
+    def prewarm_clone_daemon(self, progress_cb: Optional[Callable[[str], None]] = None) -> bool:
+        """Pre-load VoxCPM2 into GPU VRAM in background ONLY when user chooses Voice Clone."""
+        global _PREWARM_RUNNING
+        if not self.has_local_voxcpm():
+            return False
+        if self.is_clone_daemon_ready():
+            if progress_cb:
+                progress_cb("GPU VoxCPM រួចរាល់ក្នុង Memory ហើយ!")
+            return True
+        with _PREWARM_LOCK:
+            if _PREWARM_RUNNING:
+                return False
+            _PREWARM_RUNNING = True
+        try:
+            def _notify(m: str):
+                app_logger.info(m)
+                if progress_cb:
+                    progress_cb(m)
+            with _VOXCPM_DAEMON._lock:
+                _VOXCPM_DAEMON._ensure_started(self.local_python, self.local_worker, self.voxcpm_dir, _notify)
+            if progress_cb:
+                progress_cb("GPU VoxCPM រួចរាល់ក្នុង Memory!")
+            return True
+        except Exception as exc:
+            app_logger.debug(f"Background VoxCPM prewarm note: {exc}")
+            return False
+        finally:
+            with _PREWARM_LOCK:
+                _PREWARM_RUNNING = False
+
+    def _compute_cache_key(
+        self,
+        is_cloning: bool,
+        voice_tag: str,
+        text: str,
+        speed: float,
+        pitch: str,
+        ref_path: Optional[str] = None,
+        prompt_text: Optional[str] = None,
+        steps: int = 8,
+    ) -> Optional[Path]:
+        if not config_manager.get("tts_cache_enabled", True):
+            return None
+        try:
+            ref_sig = ""
+            if is_cloning and ref_path and os.path.exists(str(ref_path)):
+                st = os.stat(str(ref_path))
+                ref_sig = f"{os.path.basename(str(ref_path))}|{st.st_mtime_ns}|{st.st_size}"
+            raw_key = f"{'clone' if is_cloning else 'std_v4_edge'}|{voice_tag}|{text.strip()}|{round(float(speed or 1.0), 2)}|{pitch}|{ref_sig}|{str(prompt_text or '').strip()}|{steps if is_cloning else 0}"
+            digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:24]
+            return _tts_cache_dir() / f"tts_{digest}.wav"
+        except Exception:
+            return None
+
+    def _save_to_cache(self, cache_file: Optional[Path], produced_path: str):
+        if cache_file is None or not produced_path or not os.path.exists(produced_path):
+            return
+        try:
+            shutil.copy2(produced_path, cache_file)
+            # Prune cache safely if >180 items
+            cdir = cache_file.parent
+            items = sorted(cdir.glob("tts_*.wav"), key=lambda p: p.stat().st_mtime)
+            if len(items) > 180:
+                for old in items[: len(items) - 150]:
+                    try:
+                        old.unlink()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def synthesize(
+        self,
+        text: str,
+        output_file_path: str,
+        voice: str = "piseth",
+        speed: float = 1.0,
+        progress_cb: Optional[Callable[[str], None]] = None,
+        reference_audio: Optional[str] = None,
+        prompt_text: Optional[str] = None,
+        control_instruction: Optional[str] = None,
+        pitch: str = "+0Hz"
+    ) -> str:
+        
+        def notify(msg: str):
+            app_logger.info(msg)
+            if progress_cb:
+                progress_cb(msg)
+
+        if not text or not text.strip():
+            raise VoCPMTTSError("គ្មានអត្ថបទសម្រាប់បម្លែងជាសំឡេងឡើយ។")
+
+        out_path = Path(output_file_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Strict separation between:
+        # 1. Voice Cloning (VoxCPM) -> Strictly requires custom clone selection / reference audio
+        # 2. Standard Khmer Voices (Piseth / Sreymom) -> Pure lightweight Standard TTS (NEVER falls back to VoxCPM)
+        voice_lower = (voice or "").lower()
+        is_named_standard = ("piseth" in voice_lower or "ពិសិដ្ឋ" in (voice or "") or
+                             "sreymom" in voice_lower or "ស្រីមុំ" in (voice or ""))
+        is_cloning = ((voice == "custom") or bool(reference_audio and os.path.exists(str(reference_audio)))) and not is_named_standard
+
+        if is_cloning:
+            notify("កំពុងផលិតសំឡេងតាមប្រព័ន្ធ AI Voice Cloning (VoxCPM)...")
+            if not reference_audio or not os.path.exists(str(reference_audio)):
+                raise VoCPMTTSError("Voice Clone (VoxCPM) ត្រូវការឯកសារសំឡេងគំរូ (Reference Audio) ជាមុនសិន!")
+            steps = int(config_manager.get("voxcpm_steps", 8) or 8)
+            cache_file = self._compute_cache_key(
+                True, "custom", text, speed, pitch, reference_audio, prompt_text, steps=steps
+            )
+            if cache_file and cache_file.exists() and cache_file.stat().st_size > 1000:
+                shutil.copy2(cache_file, out_path)
+                notify("ទាញយកសំឡេង Clone ពី Cache លឿន (0.01s)!")
+                return str(out_path)
+            if self.has_local_voxcpm():
+                res = self._synthesize_local(
+                    text, str(out_path), voice, speed, notify,
+                    reference_audio=reference_audio,
+                    prompt_text=prompt_text,
+                    control_instruction=control_instruction
+                )
+                self._save_to_cache(cache_file, res)
+                return res
+            else:
+                raise VoCPMTTSError(
+                    "មិនទាន់មានប្រព័ន្ធ VoxCPM លើកុំព្យូទ័រនេះទេ! "
+                    "សូមជ្រើសរើសសំឡេងដើម (ពិសិដ្ឋ ឬ ស្រីមុំ) ដែលដំណើរការលឿន និងមិនប្រើប្រាស់ម៉ាស៊ីន។"
+                )
+        else:
+            # Standard voices: ពិសិដ្ឋ (Piseth) or ស្រីមុំ (Sreymom)
+            v_clean = "sreymom" if ("ស្រីមុំ" in (voice or "") or "sreymom" in voice_lower) else "piseth"
+            cache_file = self._compute_cache_key(False, v_clean, text, speed, pitch)
+            if cache_file and cache_file.exists() and cache_file.stat().st_size > 1000:
+                shutil.copy2(cache_file, out_path)
+                notify(f"ផលិតសំឡេងស្តង់ដារ {'ពិសិដ្ឋ' if v_clean == 'piseth' else 'ស្រីមុំ'} ពី Cache លឿន!")
+                return str(out_path)
+            res, is_authentic = self._synthesize_standard_tts(text, str(out_path), v_clean, speed, notify, pitch=pitch)
+            if is_authentic:
+                self._save_to_cache(cache_file, res)
+            return res
+
+    def _convert_mp3_to_wav(
+        self,
+        mp3_path: str,
+        output_path: str,
+        eff_speed: float,
+        male_shift: bool = False,
+        boost_clarity: bool = True,
+    ) -> str:
+        """Convert MP3 to 24kHz mono WAV with warm vocal EQ, speed, and crisp loudness."""
+        ffmpeg_bin = get_ffmpeg_binary()
+        eff_speed = max(0.5, min(2.0, float(eff_speed or 1.0)))
+        filters = ["highpass=f=55" if boost_clarity else "highpass=f=80"]
+        if male_shift:
+            pitch_ratio = 0.86
+            comp_tempo = max(0.5, min(2.5, eff_speed / pitch_ratio))
+            filters.append(f"aresample=24000,asetrate={int(round(24000 * pitch_ratio))},aresample=24000")
+            if abs(comp_tempo - 1.0) >= 0.02:
+                filters.append(f"atempo={comp_tempo:.3f}")
+        else:
+            if abs(eff_speed - 1.0) >= 0.02:
+                filters.append(f"atempo={eff_speed:.3f}")
+            if boost_clarity:
+                # Edge Neural streams arrive slightly quiet (~55% peak); lift cleanly without clipping
+                filters.append("volume=1.38,alimiter=limit=0.92")
+        filters.append("afade=t=in:d=0.012")
+
+        cmd = [ffmpeg_bin, "-y", "-i", mp3_path, "-ac", "1", "-ar", "24000", "-filter:a", ",".join(filters), output_path]
+
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        subprocess.run(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+            check=True,
+        )
+        return output_path
+
+    def _synthesize_fast_google_tts(
+        self,
+        cleaned_text: str,
+        output_path: str,
+        voice: str,
+        speed: float,
+    ) -> str:
+        """Ultra-fast pure online Standard Khmer TTS (no VoxCPM fallback)."""
+        import urllib.parse
+
+        chunks = _split_tts_chunks(cleaned_text, max_chars=160)
+        if not chunks:
+            raise VoCPMTTSError("គ្មានអត្ថបទសម្រាប់បង្កើតសំឡេង Standard TTS ទេ។")
+
+        sess = _get_http_session()
+        mp3_parts = []
+        for chunk in chunks:
+            url = (
+                "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=km&q="
+                + urllib.parse.quote(chunk)
+            )
+            resp = sess.get(url, timeout=6.0)
+            resp.raise_for_status()
+            if not resp.content or len(resp.content) < 200:
+                raise VoCPMTTSError("Standard Khmer TTS បានត្រឡប់ទិន្នន័យសំឡេងទទេ។")
+            mp3_parts.append(resp.content)
+
+        temp_mp3 = str(Path(output_path).with_suffix(".gtts.mp3"))
+        try:
+            with open(temp_mp3, "wb") as f:
+                f.write(b"".join(mp3_parts))
+            return self._convert_mp3_to_wav(
+                temp_mp3,
+                output_path,
+                eff_speed=speed,
+                male_shift=(voice == "piseth"),
+                boost_clarity=False,
+            )
+        finally:
+            try:
+                if os.path.exists(temp_mp3):
+                    os.remove(temp_mp3)
+            except Exception:
+                pass
+
+    def _fetch_edge_neural_mp3(
+        self,
+        cleaned_text: str,
+        neural_voice: str,
+        rate_str: str,
+        temp_mp3: str,
+        pitch: str = "+0Hz",
+    ) -> None:
+        """
+        Fetch authentic Microsoft Edge Neural audio (`km-KH-PisethNeural` / `km-KH-SreymomNeural`)
+        using explicit `xml:lang='km-KH'` SSML, IPv4-forced aiohttp WebSocket, semaphore-capped
+        concurrency, and fast clean retries so Piseth/Sreymom succeed reliably without falling back
+        to surrogate voices.
+        """
+        import aiohttp
+        import certifi
+        from edge_tts.constants import WSS_URL, WSS_HEADERS, SEC_MS_GEC_VERSION
+        from edge_tts.drm import DRM
+        from edge_tts.communicate import connect_id, date_to_string, ssml_headers_plus_data
+
+        pitch_attr = f" pitch='{pitch}'" if (pitch and pitch.strip() and pitch.strip() != "+0Hz") else ""
+        ssml_body = (
+            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='km-KH'>"
+            f"<voice name='{neural_voice}'><prosody{pitch_attr} rate='{rate_str}'>{escape(cleaned_text)}</prosody></voice></speak>"
+        )
+        speech_cfg = (
+            f"X-Timestamp:{date_to_string()}\r\n"
+            "Content-Type:application/json; charset=utf-8\r\n"
+            "Path:speech.config\r\n\r\n"
+            '{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"true","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n'
+        )
+
+        is_long = len(cleaned_text) > 260
+
+        async def _single_attempt(session: aiohttp.ClientSession) -> bytes:
+            audio = bytearray()
+            ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+            url = (
+                f"{WSS_URL}&ConnectionId={connect_id()}"
+                f"&Sec-MS-GEC={DRM.generate_sec_ms_gec()}"
+                f"&Sec-MS-GEC-Version={SEC_MS_GEC_VERSION}"
+            )
+            ws_kwargs: Dict[str, Any] = {
+                "compress": 0,
+                "headers": DRM.headers_with_muid(WSS_HEADERS),
+                "ssl": ssl_ctx,
+            }
+            if hasattr(aiohttp, "ClientWSTimeout"):
+                ws_kwargs["timeout"] = aiohttp.ClientWSTimeout(
+                    ws_receive=8.5 if is_long else 6.5,
+                    ws_close=5.0,
+                )
+            async with session.ws_connect(url, **ws_kwargs) as ws:
+                await ws.send_str(speech_cfg)
+                await ws.send_str(ssml_headers_plus_data(connect_id(), date_to_string(), ssml_body))
+                async for msg in ws:
+                    if msg.type == aiohttp.WSMsgType.BINARY and len(msg.data) >= 2:
+                        hlen = int.from_bytes(msg.data[:2], "big")
+                        if b"Path:audio" in msg.data[2:hlen + 2]:
+                            audio.extend(msg.data[hlen + 2:])
+                    elif msg.type == aiohttp.WSMsgType.TEXT and "Path:turn.end" in msg.data:
+                        break
+            if len(audio) < 200:
+                raise RuntimeError(f"Empty Edge Neural stream (len={len(audio)})")
+            return bytes(audio)
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        last_err: Optional[Exception] = None
+        try:
+            async def _run_once() -> bytes:
+                # Fresh IPv4 TCP connection per attempt avoids stale keep-alive reuse after WS 1006 drops
+                conn = aiohttp.TCPConnector(family=socket.AF_INET, force_close=True, limit=3)
+                timeout = aiohttp.ClientTimeout(
+                    total=14.0 if is_long else 10.0,
+                    sock_connect=5.0,
+                    sock_read=10.0 if is_long else 7.0,
+                )
+                async with aiohttp.ClientSession(connector=conn, timeout=timeout, trust_env=True) as sess:
+                    return await _single_attempt(sess)
+
+            for attempt in range(7):
+                if attempt > 0:
+                    time.sleep(min(0.45, 0.08 * attempt))
+                with _EDGE_WS_SEM:
+                    try:
+                        mp3_bytes = loop.run_until_complete(_run_once())
+                        with open(temp_mp3, "wb") as f:
+                            f.write(mp3_bytes)
+                        return
+                    except Exception as exc:
+                        last_err = exc
+                        app_logger.debug(f"Edge Neural attempt {attempt + 1}/7 ({neural_voice}): {exc}")
+        finally:
+            try:
+                loop.close()
+            except Exception:
+                pass
+            asyncio.set_event_loop(None)
+
+        raise RuntimeError(f"Edge Neural unavailable after 7 attempts ({neural_voice}): {last_err}")
+
+    def _synthesize_standard_tts(
+        self,
+        text: str,
+        output_path: str,
+        voice: str,
+        speed: float,
+        notify: Callable[[str], None],
+        pitch: str = "+0Hz"
+    ) -> tuple[str, bool]:
+        neural_voice = "km-KH-PisethNeural" if voice == "piseth" else "km-KH-SreymomNeural"
+        voice_label = "ពិសិដ្ឋ (Piseth - ប្រុស)" if voice == "piseth" else "ស្រីមុំ (Sreymom - ស្រី)"
+
+        cleaned_text = _clean_tts_text(text) or text.strip()
+        notify(f"កំពុងផលិតសំឡេងស្តង់ដារ {voice_label} (Fast Neural TTS - ០% GPU/VoxCPM)...")
+
+        # Apply lively speaking rate natively in Edge Neural SSML (up to +32%),
+        # leaving only any overflow to pitch-preserving FFmpeg atempo.
+        req_speed = max(0.65, min(1.80, float(speed or 1.0)))
+        native_ratio = max(0.75, min(1.32, req_speed))
+        rate_pct = int(round((native_ratio - 1.0) * 100))
+        rate_str = f"{rate_pct:+d}%"
+        residual_speed = req_speed / native_ratio
+
+        temp_mp3 = str(Path(output_path).with_suffix(".edge.mp3"))
+        try:
+            self._fetch_edge_neural_mp3(cleaned_text, neural_voice, rate_str, temp_mp3, pitch=pitch)
+            if os.path.exists(temp_mp3) and os.path.getsize(temp_mp3) > 200:
+                try:
+                    self._convert_mp3_to_wav(temp_mp3, output_path, eff_speed=residual_speed, male_shift=False)
+                    notify(f"ផលិតសំឡេងដើម {voice_label} ជោគជ័យ!")
+                    return output_path, True
+                finally:
+                    try:
+                        if os.path.exists(temp_mp3):
+                            os.remove(temp_mp3)
+                    except Exception:
+                        pass
+        except Exception as tts_err:
+            app_logger.warning(f"Edge Neural ({neural_voice}) fallback triggered: {tts_err}")
+            try:
+                if os.path.exists(temp_mp3):
+                    os.remove(temp_mp3)
+            except Exception:
+                pass
+
+        # Offline/network-restricted fallback only (never cached under authentic Edge key)
+        try:
+            res = self._synthesize_fast_google_tts(cleaned_text, output_path, voice, req_speed)
+            if os.path.exists(res) and os.path.getsize(res) > 100:
+                notify(f"ផលិតសំឡេងស្តង់ដារ {voice_label} (Fallback) ជោគជ័យ!")
+                return res, False
+        except Exception as fast_err:
+            app_logger.error(f"Fast Standard Khmer TTS failed: {fast_err}")
+            raise VoCPMTTSError(
+                f"មិនអាចបង្កើតសំឡេងស្តង់ដារ {voice_label} បានទេ: {fast_err}។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត!"
+            )
+
+        raise VoCPMTTSError(f"មិនអាចបង្កើតសំឡេងស្តង់ដារ {voice_label} បានទេ។")
+
+    def _synthesize_local(
+        self,
+        text: str,
+        output_path: str,
+        voice: str,
+        speed: float,
+        notify: Callable[[str], None],
+        reference_audio: Optional[str] = None,
+        prompt_text: Optional[str] = None,
+        control_instruction: Optional[str] = None
+    ) -> str:
+        notify(f"កំពុងដំណើរការសំឡេងខ្មែរតាមរយៈ Local VoxCPM...")
+
+        # Strict Voice Cloning (VoxCPM) — requires reference audio sample
+        if not reference_audio or not os.path.exists(str(reference_audio)):
+            raise VoCPMTTSError("Voice Clone (VoxCPM) ត្រូវការឯកសារសំឡេងគំរូ (Reference Audio) ជាមុនសិន!")
+        ref_path = Path(reference_audio)
+        clean_ref = _prepare_clean_clone_reference(str(ref_path))
+        steps = max(4, min(20, int(config_manager.get("voxcpm_steps", 8) or 8)))
+        notify(f"កំពុងប្រើប្រាស់សំឡេង Clone ({ref_path.name} | {steps} steps)...")
+
+        payload = {
+            "text": text.strip(),
+            "output": output_path,
+            "reference_audio": clean_ref if os.path.exists(clean_ref) else str(ref_path),
+            "prompt_text": str(prompt_text).strip() if (prompt_text and str(prompt_text).strip()) else "",
+            "timesteps": steps,
+        }
+
+        notify("VoxCPM Daemon កំពុងសំយោគសំឡេងលឿន (In-Memory GPU/CPU)...")
+        try:
+            res_out = _VOXCPM_DAEMON.synthesize(
+                self.local_python,
+                self.local_worker,
+                self.voxcpm_dir,
+                payload,
+                notify,
+            )
+            if os.path.exists(res_out) and os.path.getsize(res_out) > 1000:
+                # Apply natural speaking speed (e.g. 1.10x - 1.20x) without altering pitch
+                eff_speed = max(0.5, min(2.0, float(speed or 1.0)))
+                if abs(eff_speed - 1.0) >= 0.03:
+                    try:
+                        ffmpeg_bin = get_ffmpeg_binary()
+                        tmp_fast = str(Path(res_out).with_suffix(".fast.wav"))
+                        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                        subprocess.run(
+                            [ffmpeg_bin, "-y", "-i", res_out, "-filter:a", f"atempo={eff_speed:.2f}", tmp_fast],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=flags,
+                            check=True,
+                        )
+                        if os.path.exists(tmp_fast) and os.path.getsize(tmp_fast) > 1000:
+                            os.replace(tmp_fast, res_out)
+                    except Exception as sp_err:
+                        app_logger.debug(f"Tempo adjustment skipped: {sp_err}")
+                notify("Local VoxCPM បានបង្កើតសំឡេងខ្មែរដោយជោគជ័យ!")
+                return res_out
+            raise VoCPMTTSError("ដំណើរការ VoxCPM មិនបានបង្កើតឯកសារសំឡេងទេ")
+        except Exception as e:
+            app_logger.warning(f"Local VoxCPM execution failed: {e}")
+            raise VoCPMTTSError(f"ការសំយោគសំឡេង Voice Clone (VoxCPM) បរាជ័យ: {e}")
+
+    def _synthesize_cloud(self, text: str, output_path: str, voice: str, speed: float, notify: Callable[[str], None]) -> str:
+        notify(f"កំពុងហៅ VoCPM Cloud API ({self.api_url}) សម្រាប់សំឡេង: {'ពិសិដ្ឋ' if voice == 'piseth' else 'ស្រីមុំ'}...")
+
+        headers = {
+            "User-Agent": "AIVideoStudio/1.0",
+            "Content-Type": "application/json"
+        }
+
+        if self.api_key:
+            auth_val = f"Bearer {self.api_key}" if not self.api_key.lower().startswith("bearer ") else self.api_key
+            headers["Authorization"] = auth_val
+            headers["x-api-key"] = self.api_key
+
+        payload = {
+            "text": text.strip(),
+            "voice": voice.lower(),
+            "speed": float(speed)
+        }
+
+        try:
+            resp = requests.post(self.api_url, json=payload, headers=headers, timeout=90)
+            if resp.status_code == 200:
+                ct = resp.headers.get("Content-Type", "").lower()
+                if any(t in ct for t in ["audio", "octet-stream", "wav", "mpeg"]):
+                    with open(output_path, "wb") as f:
+                        f.write(resp.content)
+                    notify("ទាញយកឯកសារសំឡេងបានជោគជ័យ!")
+                    return output_path
+
+                try:
+                    data = resp.json()
+                    b64 = data.get("audio") or data.get("audio_base64") or data.get("data")
+                    if b64:
+                        with open(output_path, "wb") as f:
+                            f.write(base64.b64decode(b64))
+                        notify("បានទាញយកសំឡេងខ្មែរ (Base64) ជោគជ័យ!")
+                        return output_path
+
+                    url = data.get("url") or data.get("audio_url")
+                    if url:
+                        dl = requests.get(url, timeout=60)
+                        with open(output_path, "wb") as f:
+                            f.write(dl.content)
+                        notify("ទាញយកសំឡេងពី Server ជោគជ័យ!")
+                        return output_path
+                except Exception:
+                    pass
+
+                with open(output_path, "wb") as f:
+                    f.write(resp.content)
+                return output_path
+            else:
+                raise VoCPMTTSError(f"VoCPM Cloud Error ({resp.status_code}): {resp.text[:200]}")
+
+        except Exception as e:
+            app_logger.warning(f"VoCPM Cloud Synthesis failed: {e}")
+            raise VoCPMTTSError(f"ការសំយោគសំឡេងតាម VoCPM Cloud បរាជ័យ: {e}")

@@ -177,7 +177,7 @@ class MainWindow(ctk.CTk):
                 self.after_cancel(job)
             except Exception:
                 pass
-        self._resize_repaint_job = self.after(55, lambda: force_clean_repaint(self))
+        self._resize_repaint_job = self.after(110, lambda: force_clean_repaint(self))
 
     def _handle_sidebar_toggle(self, is_collapsed: bool):
         width = 68 if is_collapsed else 250

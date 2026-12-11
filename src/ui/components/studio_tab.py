@@ -23,7 +23,7 @@ from src.services.gemini_service import GeminiVideoAnalyzer
 from src.services.groq_service import GroqScriptGenerator
 from src.services.vocpm_service import VoCPMTTSService
 from src.services.video_processor import VideoAudioProcessor, generate_ass_file, generate_srt_file
-from PIL import Image
+from PIL import Image, ImageTk
 import cv2
 from src.utils.ffmpeg_utils import probe_video, extract_video_thumbnail, get_ffmpeg_binary, detect_hardware_encoder
 from src.utils.script_utils import get_tone_preset, parse_timecode_sec, format_sec_timecode
@@ -90,6 +90,8 @@ class StudioTab(ctk.CTkFrame):
         self.seg_audio_player = AudioPreviewPlayer()
         self.active_player_video = ""
         self.current_preview_ctk = None
+        self._preview_tk_img = None
+        self._preview_tk_size = None
         self._last_scrub_ts = 0.0
         self._pending_scrub_job = None
         self._pending_scrub_sec = 0.0
@@ -1174,7 +1176,14 @@ class StudioTab(ctk.CTkFrame):
                 "studio_card3_open": bool(getattr(self, "_card3_open", True)),
                 "studio_card4_open": bool(getattr(self, "_card4_open", True)),
             }
-            config_manager.save(prefs)
+            config_manager.config.update(prefs)
+            prev_job = getattr(self, "_prefs_save_job", None)
+            if prev_job is not None:
+                try:
+                    self.after_cancel(prev_job)
+                except Exception:
+                    pass
+            self._prefs_save_job = self.after(150, lambda: config_manager.save())
         except Exception:
             pass
 
@@ -2091,6 +2100,7 @@ class StudioTab(ctk.CTkFrame):
             seg["start"] = format_sec_timecode(cur)
             seg["end"] = format_sec_timecode(max(cur + 1.0, end_t))
             cur = end_t
+        btn_play_font = ctk.CTkFont(family=FONT_FAMILY_KM, size=10, weight="bold")
         for idx, seg in enumerate(self.segments_data):
             if idx < len(self.segment_row_tc_labels) and self.segment_row_tc_labels[idx].winfo_exists():
                 self.segment_row_tc_labels[idx].configure(text=f"{seg['start']} - {seg['end']}")
@@ -2182,6 +2192,7 @@ class StudioTab(ctk.CTkFrame):
         idx_font = ctk.CTkFont(family=FONT_FAMILY_MONO, size=10, weight="bold")
         play_ico = IconRegistry.get_image("sound", size=12)
 
+        btn_play_font = ctk.CTkFont(family=FONT_FAMILY_KM, size=10, weight="bold")
         for idx, seg in enumerate(self.segments_data):
             row_f = ctk.CTkFrame(
                 self.segments_scroll,
@@ -2245,7 +2256,7 @@ class StudioTab(ctk.CTkFrame):
                 hover_color=BTN_DARK_HOVER,
                 text_color=TEXT_BODY,
                 corner_radius=6,
-                font=ctk.CTkFont(family=FONT_FAMILY_KM, size=10, weight="bold"),
+                font=btn_play_font,
                 command=lambda i=idx: self._preview_segment_by_index(i)
             )
             btn_play_seg.grid(row=0, column=3, padx=(2, 6), pady=6)
@@ -2332,13 +2343,24 @@ class StudioTab(ctk.CTkFrame):
                     text_color=TEXT_TITLE if new_text else TEXT_MUTED
                 )
 
-            try:
-                full_text = self._get_full_script_text()
-                self.txt_full_script.delete("1.0", "end")
-                self.txt_full_script.insert("1.0", full_text)
-            except Exception:
-                pass
-            self._update_pacing_indicator()
+            sync_job = getattr(self, "_seg_edit_sync_job", None)
+            if sync_job is not None:
+                try:
+                    self.after_cancel(sync_job)
+                except Exception:
+                    pass
+            def _sync_full_script():
+                self._seg_edit_sync_job = None
+                try:
+                    if not self.winfo_exists():
+                        return
+                    full_text = self._get_full_script_text()
+                    self.txt_full_script.delete("1.0", "end")
+                    self.txt_full_script.insert("1.0", full_text)
+                except Exception:
+                    pass
+                self._update_pacing_indicator()
+            self._seg_edit_sync_job = self.after(120, _sync_full_script)
 
     def _prev_segment(self):
         if self.segments_data and self.active_segment_index > 0:
@@ -2381,13 +2403,24 @@ class StudioTab(ctk.CTkFrame):
     def _update_segment_text(self, index: int, new_text: str):
         if 0 <= index < len(self.segments_data):
             self.segments_data[index]["text"] = new_text
-            try:
-                full_text = self._get_full_script_text()
-                self.txt_full_script.delete("1.0", "end")
-                self.txt_full_script.insert("1.0", full_text)
-            except Exception:
-                pass
-            self._update_pacing_indicator()
+            sync_job = getattr(self, "_seg_edit_sync_job", None)
+            if sync_job is not None:
+                try:
+                    self.after_cancel(sync_job)
+                except Exception:
+                    pass
+            def _sync_full_script():
+                self._seg_edit_sync_job = None
+                try:
+                    if not self.winfo_exists():
+                        return
+                    full_text = self._get_full_script_text()
+                    self.txt_full_script.delete("1.0", "end")
+                    self.txt_full_script.insert("1.0", full_text)
+                except Exception:
+                    pass
+                self._update_pacing_indicator()
+            self._seg_edit_sync_job = self.after(120, _sync_full_script)
 
     def _stop_segment_audio_preview(self):
         self._preview_gen_token += 1
@@ -2484,7 +2517,6 @@ class StudioTab(ctk.CTkFrame):
                 self.vcap.release()
             except Exception:
                 pass
-
         self.vcap = cv2.VideoCapture(video_path)
         if not self.vcap.isOpened():
             app_logger.warning(f"Could not open video with cv2: {video_path}")
@@ -2553,8 +2585,17 @@ class StudioTab(ctk.CTkFrame):
                 rgb = cv2.copyMakeBorder(rgb, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(0, 0, 0))
 
             canvas_img = Image.fromarray(rgb)
-            self.current_preview_ctk = ctk.CTkImage(light_image=canvas_img, dark_image=canvas_img, size=(target_w, target_h))
-            self.lbl_video_preview.configure(image=self.current_preview_ctk)
+            inner_lbl = getattr(self.lbl_video_preview, "_label", None)
+            if inner_lbl is not None and inner_lbl.winfo_exists():
+                if self._preview_tk_img is not None and self._preview_tk_size == (target_w, target_h):
+                    self._preview_tk_img.paste(canvas_img)
+                else:
+                    self._preview_tk_img = ImageTk.PhotoImage(canvas_img)
+                    self._preview_tk_size = (target_w, target_h)
+                    inner_lbl.configure(image=self._preview_tk_img)
+            else:
+                self.current_preview_ctk = ctk.CTkImage(light_image=canvas_img, dark_image=canvas_img, size=(target_w, target_h))
+                self.lbl_video_preview.configure(image=self.current_preview_ctk)
         except Exception as e:
             app_logger.debug(f"Frame render note: {e}")
 
@@ -2603,6 +2644,7 @@ class StudioTab(ctk.CTkFrame):
             return
 
         target_frame = int(curr_sec * self.v_fps) if self.v_fps > 0 else 0
+        t_frame_start = time.perf_counter()
         cur_frame = int(self.vcap.get(cv2.CAP_PROP_POS_FRAMES))
         diff = target_frame - cur_frame
 
@@ -2611,8 +2653,6 @@ class StudioTab(ctk.CTkFrame):
         elif diff > 1:
             for _ in range(diff - 1):
                 self.vcap.grab()
-
-        t_frame_start = time.perf_counter()
         ret, frame = self.vcap.read()
         if ret:
             self._display_cv2_frame(frame)

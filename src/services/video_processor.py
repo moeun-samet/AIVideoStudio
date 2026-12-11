@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional, Callable, List, Dict, Any
 
+from src.utils.platform_utils import no_window_flags
 from src.core.logger import app_logger
 from src.core.config import config_manager
 from src.core.constants import ASSETS_DIR
@@ -330,7 +331,7 @@ class VideoAudioProcessor:
         percent_cb: Optional[Callable[[float, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> tuple[int, str]:
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         # Inject real-time progress reporting to stdout without polluting stderr errors
         full_cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
         proc = subprocess.Popen(

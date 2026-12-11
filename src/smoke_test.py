@@ -1,0 +1,136 @@
+"""
+Headless self-check for source and frozen builds: `main.py --smoke-test` / `AIVideoStudio --smoke-test`.
+Imports every src module, resolves paths, creates the user dirs, runs `ffmpeg -version`
+and checks bundled fonts. Never opens a window. Prints a JSON summary (and writes it to
+LOGS_DIR/smoke_test.json, since windowed builds have no stdout). Returns 0 on success.
+"""
+import importlib
+import json
+import pkgutil
+import platform
+import subprocess
+import sys
+import traceback
+from typing import Any, Dict, List
+
+# Modules that must import on every platform (explicit list, so a frozen build that dropped
+# one fails loudly even if package walking is incomplete).
+REQUIRED_MODULES = [
+    "src.core.paths", "src.core.constants", "src.core.config", "src.core.logger",
+    "src.core.voice_manager", "src.core.project_manager",
+    "src.services.gemini_service", "src.services.groq_service",
+    "src.services.vocpm_service", "src.services.video_processor",
+    "src.utils.ffmpeg_utils", "src.utils.platform_utils", "src.utils.file_utils", "src.utils.script_utils",
+    "src.ui.theme", "src.ui.icons", "src.ui.ui_utils", "src.ui.khmer_ime", "src.ui.liquid_glass",
+    "src.ui.main_window",
+    "src.ui.components.sidebar", "src.ui.components.studio_tab", "src.ui.components.clone_tab",
+    "src.ui.components.library_tab", "src.ui.components.settings_tab", "src.ui.components.guide_tab",
+    "src.ui.components.log_viewer",
+]
+
+
+def _all_src_modules() -> List[str]:
+    names = set(REQUIRED_MODULES)
+    try:
+        import src
+        for info in pkgutil.walk_packages(src.__path__, "src."):
+            names.add(info.name)
+    except Exception:
+        pass
+    names.discard("src.smoke_test")
+    return sorted(names)
+
+
+def run_smoke_test() -> int:
+    report: Dict[str, Any] = {"ok": False, "errors": []}
+    errors: List[str] = report["errors"]
+    try:
+        from src.core import paths
+        try:
+            from src.__version__ import __version__ as version
+        except Exception:
+            version = "dev"
+        report.update({
+            "version": version,
+            "frozen": paths.IS_FROZEN,
+            "portable": paths.IS_PORTABLE,
+            "platform": f"{sys.platform} {platform.machine()}",
+            "python": sys.version.split()[0],
+        })
+        paths.ensure_dirs()
+        report["paths"] = {
+            "bundle_dir": str(paths.BUNDLE_DIR),
+            "assets_dir": str(paths.ASSETS_DIR),
+            "data_dir": str(paths.DATA_DIR),
+            "logs_dir": str(paths.LOGS_DIR),
+            "cache_dir": str(paths.CACHE_DIR),
+            "config_file": str(paths.CONFIG_FILE),
+            "default_output_dir": str(paths.DEFAULT_OUTPUT_DIR),
+        }
+        for d in (paths.DATA_DIR, paths.LOGS_DIR, paths.CACHE_DIR, paths.USER_VOICES_DIR):
+            if not d.is_dir():
+                errors.append(f"dir not created: {d}")
+
+        # Bundled resources
+        fonts = {
+            name: (paths.ASSETS_DIR / "fonts" / name).is_file()
+            for name in ("KhmerOSBattambang.ttf", "KantumruyPro-Regular.ttf")
+        }
+        report["fonts"] = fonts
+        for name, ok in fonts.items():
+            if not ok:
+                errors.append(f"missing bundled font: {name}")
+        for icon in ("app_logo.png", "app.ico"):
+            if not (paths.ASSETS_DIR / "icons" / icon).is_file():
+                errors.append(f"missing bundled icon: {icon}")
+
+        # Import every module
+        failed: Dict[str, str] = {}
+        modules = _all_src_modules()
+        for name in modules:
+            try:
+                importlib.import_module(name)
+            except Exception as exc:
+                failed[name] = f"{type(exc).__name__}: {exc}"
+        report["modules"] = {"checked": len(modules), "failed": failed}
+        if failed:
+            errors.append(f"{len(failed)} module(s) failed to import")
+
+        # Fonts actually chosen for the UI
+        from src.ui import theme
+        report["ui_font"] = theme.FONT_FAMILY_UI
+        report["mono_font"] = theme.FONT_FAMILY_MONO
+
+        # FFmpeg
+        from src.utils.ffmpeg_utils import get_ffmpeg_binary, detect_hardware_encoder
+        from src.utils.platform_utils import no_window_flags
+        ff = get_ffmpeg_binary()
+        res = subprocess.run([ff, "-version"], capture_output=True, text=True, timeout=30,
+                             creationflags=no_window_flags())
+        first = (res.stdout or "").splitlines()[0] if res.stdout else ""
+        report["ffmpeg"] = {"path": ff, "version": first}
+        if res.returncode != 0 or not first.startswith("ffmpeg version"):
+            errors.append(f"ffmpeg -version failed (rc={res.returncode})")
+        enc = detect_hardware_encoder()
+        report["encoder"] = {"codec": enc.get("codec"), "label": enc.get("label")}
+
+        # TLS bundle (frozen builds point HTTPS at certifi)
+        import certifi
+        report["ca_bundle"] = certifi.where()
+    except Exception as exc:
+        errors.append(f"{type(exc).__name__}: {exc}")
+        report["traceback"] = traceback.format_exc()
+
+    report["ok"] = not errors
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    if sys.stdout is not None:
+        try:
+            print(text)
+        except Exception:
+            pass
+    try:
+        from src.core.paths import LOGS_DIR
+        (LOGS_DIR / "smoke_test.json").write_text(text, encoding="utf-8")
+    except Exception:
+        pass
+    return 0 if report["ok"] else 1

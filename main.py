@@ -16,6 +16,11 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from src.utils.platform_utils import configure_tls_for_frozen
+
+# Frozen builds: point HTTPS (requests, aiohttp, google-genai) at the bundled CA certificates
+configure_tls_for_frozen()
+
 from src.core.logger import app_logger
 from src.core.paths import migrate_legacy_data
 
@@ -23,9 +28,13 @@ from src.core.paths import migrate_legacy_data
 # per-user data folder. Must run before config/voice/project managers are imported.
 migrate_legacy_data(app_logger)
 
-from src.ui.main_window import launch_app  # noqa: E402
 
 def main():
+    if "--smoke-test" in sys.argv:
+        from src.smoke_test import run_smoke_test
+        sys.exit(run_smoke_test())
+
+    from src.ui.main_window import launch_app
     app_logger.info("Starting AI Video Studio (Khmer TTS & Gemini Pipeline)...")
     try:
         launch_app()

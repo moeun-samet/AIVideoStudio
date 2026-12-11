@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +8,7 @@ from typing import Optional
 
 from src.core.logger import app_logger
 from src.utils.ffmpeg_utils import get_ffmpeg_binary
+from src.utils.platform_utils import audio_player_command, no_window_flags
 
 
 def _widget_in_subtree(widget, ancestor_set: tuple) -> bool:
@@ -273,7 +273,7 @@ def enable_smooth_scroll(scroll_frame) -> None:
 
 
 class AudioPreviewPlayer:
-    """Cross-platform seekable audio playback helper using winsound/ffmpeg on Windows."""
+    """Seekable audio preview: ffmpeg trims to a temp WAV, then winsound (Windows) or afplay/paplay plays it."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -306,6 +306,37 @@ class AudioPreviewPlayer:
                 pass
         self._temp_wav = None
 
+    def _make_preview_wav(self, media_path: str, start_sec: float, my_token: int) -> Optional[str]:
+        """Trim/convert to a temp 24 kHz mono WAV with ffmpeg. Returns its path, or None."""
+        fd, tmp_wav = tempfile.mkstemp(suffix=".wav", prefix="prev_aud_")
+        os.close(fd)
+        ff = get_ffmpeg_binary()
+        cmd = [ff, "-y"]
+        if start_sec > 0.05:
+            cmd.extend(["-ss", f"{start_sec:.2f}"])
+        cmd.extend(["-i", media_path, "-vn", "-ac", "1", "-ar", "24000", tmp_wav])
+        res = subprocess.run(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=no_window_flags(),
+        )
+        if res.returncode != 0 or not os.path.exists(tmp_wav) or os.path.getsize(tmp_wav) <= 44:
+            try:
+                os.remove(tmp_wav)
+            except Exception:
+                pass
+            return None
+        with self._lock:
+            if my_token != self._token:
+                try:
+                    os.remove(tmp_wav)
+                except Exception:
+                    pass
+                return None
+            self._temp_wav = tmp_wav
+        return tmp_wav
+
     def play(self, media_path: str, start_sec: float = 0.0) -> bool:
         """Start asynchronous playback of an audio/video file from start_sec."""
         if not media_path or not os.path.exists(media_path):
@@ -316,54 +347,26 @@ class AudioPreviewPlayer:
             my_token = self._token
 
         try:
+            play_path = media_path
+            needs_trim = start_sec > 0.05 or not media_path.lower().endswith(".wav")
+            if needs_trim:
+                play_path = self._make_preview_wav(media_path, start_sec, my_token)
+                if not play_path:
+                    return False
+
             if sys.platform == "win32":
                 import winsound
-
-                play_path = media_path
-                needs_trim = start_sec > 0.05 or not media_path.lower().endswith(".wav")
-                if needs_trim:
-                    fd, tmp_wav = tempfile.mkstemp(suffix=".wav", prefix="prev_aud_")
-                    os.close(fd)
-                    ff = get_ffmpeg_binary()
-                    flags = subprocess.CREATE_NO_WINDOW
-                    cmd = [ff, "-y"]
-                    if start_sec > 0.05:
-                        cmd.extend(["-ss", f"{start_sec:.2f}"])
-                    cmd.extend(["-i", media_path, "-vn", "-ac", "1", "-ar", "24000", tmp_wav])
-                    res = subprocess.run(
-                        cmd,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        creationflags=flags,
-                    )
-                    if res.returncode != 0 or not os.path.exists(tmp_wav) or os.path.getsize(tmp_wav) <= 44:
-                        try:
-                            os.remove(tmp_wav)
-                        except Exception:
-                            pass
-                        return False
-                    play_path = tmp_wav
-                    with self._lock:
-                        if my_token != self._token:
-                            try:
-                                os.remove(tmp_wav)
-                            except Exception:
-                                pass
-                            return False
-                        self._temp_wav = tmp_wav
-
                 winsound.PlaySound(play_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
                 return True
 
-            ffplay_bin = shutil.which("ffplay")
-            if not ffplay_bin:
+            cmd = audio_player_command(play_path)
+            if not cmd:
                 return False
-            proc = subprocess.Popen(
-                [ffplay_bin, "-nodisp", "-autoexit", "-loglevel", "quiet", "-ss", f"{start_sec:.2f}", media_path],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             with self._lock:
+                if my_token != self._token:
+                    proc.terminate()
+                    return False
                 self._proc = proc
             return True
         except Exception as exc:

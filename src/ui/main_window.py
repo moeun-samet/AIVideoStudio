@@ -7,6 +7,7 @@ from src.ui.components.sidebar import Sidebar
 from src.ui.components.studio_tab import StudioTab
 from src.ui.khmer_ime import enable_khmer_typing_on_root, attach_khmer_typing_recursive
 from src.utils.ffmpeg_utils import detect_hardware_encoder
+from src.utils.platform_utils import install_quit_handler, set_window_icon
 
 
 class MainWindow(ctk.CTk):
@@ -19,13 +20,8 @@ class MainWindow(ctk.CTk):
         self.geometry("1360x820")
         self.minsize(1080, 680)
         self.configure(fg_color=BG_ROOT)
-        try:
-            from src.core.constants import ICONS_DIR
-            ico_file = ICONS_DIR / "app.ico"
-            if ico_file.exists():
-                self.iconbitmap(str(ico_file))
-        except Exception:
-            pass
+        from src.core.constants import ICONS_DIR
+        set_window_icon(self, ICONS_DIR)
 
         ctk.set_appearance_mode("Light" if is_light_hex(BG_ROOT) else "Dark")
         ctk.set_default_color_theme("dark-blue")
@@ -77,6 +73,7 @@ class MainWindow(ctk.CTk):
         threading.Thread(target=detect_hardware_encoder, daemon=True).start()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        install_quit_handler(self, self._on_close)
 
     def _bind_global_shortcuts(self):
         """Bind Ctrl+1..5 tab switching and Ctrl+N new project without interfering with text inputs."""

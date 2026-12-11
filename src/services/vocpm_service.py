@@ -15,6 +15,7 @@ from xml.sax.saxutils import escape
 from pathlib import Path
 from typing import Optional, Callable, Dict, Any
 
+from src.utils.platform_utils import no_window_flags
 from src.core.logger import app_logger
 from src.core.config import config_manager
 from src.core.exceptions import VoCPMTTSError
@@ -42,7 +43,7 @@ class _PersistentVoxCPMDaemon:
             notify("កំពុងផ្ទុក VoxCPM Model ចូល GPU/Memory តែម្ដងគត់ (Persistent Daemon)...")
         else:
             notify("កំពុងទាញយក VoxCPM2 Model (~2.5GB) លើកដំបូងពី HuggingFace... សូមរង់ចាំ (ឬប្រើសំឡេង ពិសិដ្ឋ/ស្រីមុំ)...")
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         self._stderr_tail = []
         self._proc = subprocess.Popen(
             [str(python_exe), str(worker_py), "--daemon"],
@@ -164,7 +165,7 @@ def _prepare_clean_clone_reference(ref_audio: str) -> str:
             return str(cached_wav)
 
         ff = get_ffmpeg_binary()
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         tmp_wav = cache_dir / f"tmp_{key}_{os.getpid()}.wav"
         # First pass: trim leading silence, clean rumble <80Hz, cap at 12s, level loudness gently
         subprocess.run(
@@ -470,7 +471,7 @@ class VoCPMTTSService:
 
         cmd = [ffmpeg_bin, "-y", "-i", mp3_path, "-ac", "1", "-ar", "24000", "-filter:a", ",".join(filters), output_path]
 
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         subprocess.run(
             cmd,
             stdout=subprocess.DEVNULL,
@@ -731,7 +732,7 @@ class VoCPMTTSService:
                     try:
                         ffmpeg_bin = get_ffmpeg_binary()
                         tmp_fast = str(Path(res_out).with_suffix(".fast.wav"))
-                        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                        flags = no_window_flags()
                         subprocess.run(
                             [ffmpeg_bin, "-y", "-i", res_out, "-filter:a", f"atempo={eff_speed:.2f}", tmp_fast],
                             stdout=subprocess.DEVNULL,

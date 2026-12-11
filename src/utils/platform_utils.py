@@ -145,10 +145,11 @@ def available_font_families() -> Set[str]:
 
 
 def pick_ui_font_family(candidates: Sequence[str]) -> str:
-    """First candidate that Tk can render. On Windows the first candidate is returned
-    unchanged (the app's original behavior); elsewhere availability is checked."""
-    if IS_WINDOWS or not candidates:
-        return candidates[0] if candidates else "TkDefaultFont"
+    """First candidate that Tk can render, checked on every OS. (Windows used to request
+    "Khmer OS Battambang" unconditionally, but the bundled file's family is "Battambang",
+    so PCs without the Khmer OS fonts silently fell back to a non-Khmer UI font.)"""
+    if not candidates:
+        return "TkDefaultFont"
     families = available_font_families()
     if not families:
         return candidates[0]

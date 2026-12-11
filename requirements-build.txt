@@ -1,0 +1,5 @@
+# Build-time tools (installed on top of requirements.txt by packaging/build_*.{sh,ps1} and CI)
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+platformdirs==4.14.10
+pytest==9.2.0

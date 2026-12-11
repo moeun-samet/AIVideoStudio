@@ -10,6 +10,7 @@ from PIL import Image
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
+from src.utils.platform_utils import open_path
 from src.ui.theme import (
     BG_ROOT, BG_CARD, BG_CARD_ELEVATED, BG_INPUT, BORDER_DEFAULT, BORDER_SUBTLE, BORDER_ACTIVE,
     TEXT_TITLE, TEXT_BODY, TEXT_MUTED, TEXT_CAPTION, TEXT_DISABLED,
@@ -560,10 +561,7 @@ class LibraryTab(ctk.CTkFrame):
 
     def _open_file_native(self, path: str):
         if path and os.path.exists(path):
-            if os.name == "nt":
-                os.startfile(path)
-            else:
-                subprocess.Popen(["xdg-open", path])
+            open_path(path)
 
     def _on_edit_click(self, proj_dict: Dict[str, Any]):
         if self.on_edit_project:

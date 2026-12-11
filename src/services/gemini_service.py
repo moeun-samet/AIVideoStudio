@@ -10,6 +10,7 @@ from typing import Dict, Any, Optional, Callable
 from google import genai
 from google.genai import types
 
+from src.utils.platform_utils import no_window_flags
 from src.core.logger import app_logger
 from src.core.exceptions import GeminiServiceError, ConfigurationError
 from src.utils.script_utils import build_khmer_script_prompts, polish_script_data
@@ -61,7 +62,7 @@ class GeminiVideoAnalyzer:
                 )
                 fd, temp_proxy = tempfile.mkstemp(suffix=".mp4", prefix="gemini_fast_")
                 os.close(fd)
-                flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                flags = no_window_flags()
                 res = subprocess.run(
                     [
                         ffmpeg_bin, "-y", "-i", video_path,

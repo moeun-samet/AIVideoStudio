@@ -15,10 +15,12 @@ from xml.sax.saxutils import escape
 from pathlib import Path
 from typing import Optional, Callable, Dict, Any
 
+from src.utils.platform_utils import no_window_flags
+from src.services.voxcpm_engine_installer import ENGINE_DIR, resolve_engine, venv_python
 from src.core.logger import app_logger
 from src.core.config import config_manager
 from src.core.exceptions import VoCPMTTSError
-from src.core.constants import ROOT_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICES
+from src.core.constants import APP_CACHE_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICES
 from src.utils.ffmpeg_utils import get_ffmpeg_binary
 
 
@@ -28,6 +30,23 @@ class _PersistentVoxCPMDaemon:
     def __init__(self):
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
+
+    def shutdown(self) -> None:
+        """Stop the daemon (e.g. before the engine folder is removed)."""
+        with self._lock:
+            proc, self._proc = self._proc, None
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.write(json.dumps({"cmd": "exit"}) + "\n")
+                proc.stdin.flush()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
 
     def _ensure_started(self, python_exe: Path, worker_py: Path, cwd: Path, notify: Callable[[str], None]):
         if self._proc is not None and self._proc.poll() is None:
@@ -42,7 +61,7 @@ class _PersistentVoxCPMDaemon:
             notify("កំពុងផ្ទុក VoxCPM Model ចូល GPU/Memory តែម្ដងគត់ (Persistent Daemon)...")
         else:
             notify("កំពុងទាញយក VoxCPM2 Model (~2.5GB) លើកដំបូងពី HuggingFace... សូមរង់ចាំ (ឬប្រើសំឡេង ពិសិដ្ឋ/ស្រីមុំ)...")
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         self._stderr_tail = []
         self._proc = subprocess.Popen(
             [str(python_exe), str(worker_py), "--daemon"],
@@ -140,8 +159,12 @@ _PREWARM_LOCK = threading.Lock()
 _PREWARM_RUNNING = False
 
 
+def shutdown_clone_daemon() -> None:
+    """Stop the persistent VoxCPM daemon if it is running."""
+    _VOXCPM_DAEMON.shutdown()
+
+
 def _tts_cache_dir() -> Path:
-    from src.core.constants import APP_CACHE_DIR
     d = APP_CACHE_DIR / "tts_cache"
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -158,14 +181,14 @@ def _prepare_clean_clone_reference(ref_audio: str) -> str:
     try:
         st = src.stat()
         key = hashlib.sha256(f"{src.resolve()}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:16]
-        cache_dir = ROOT_DIR / "assets" / "voices" / ".ref_cache"
+        cache_dir = APP_CACHE_DIR / "ref_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         cached_wav = cache_dir / f"ref16k_{key}.wav"
         if cached_wav.exists() and cached_wav.stat().st_size > 8000:
             return str(cached_wav)
 
         ff = get_ffmpeg_binary()
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         tmp_wav = cache_dir / f"tmp_{key}_{os.getpid()}.wav"
         # First pass: trim leading silence, clean rumble <80Hz, cap at 12s, level loudness gently
         subprocess.run(
@@ -285,13 +308,19 @@ class VoCPMTTSService:
         self.api_url = api_url.strip() if api_url else DEFAULT_VOCPM_API_URL
         self.mode = mode  # "local", "cloud", or "auto"
 
-        # Local VoxCPM paths
-        self.voxcpm_dir = ROOT_DIR / "VoxCPM"
-        self.local_worker = self.voxcpm_dir / "voxcpm_worker.py"
-        self.local_python = self.voxcpm_dir / ".venv" / "Scripts" / "python.exe"
+        # Local VoxCPM engine: installed add-on (DATA_DIR/engines/voxcpm) -> developer
+        # VoxCPM/.venv checkout -> not installed. See voxcpm_engine_installer.resolve_engine.
+        engine = resolve_engine()
+        self.engine_kind = engine.kind if engine else None
+        if engine:
+            self.voxcpm_dir, self.local_worker, self.local_python = engine.cwd, engine.worker, engine.python
+        else:
+            self.voxcpm_dir = ENGINE_DIR
+            self.local_worker = ENGINE_DIR / "voxcpm_worker.py"
+            self.local_python = venv_python(ENGINE_DIR / ".venv")
 
     def has_local_voxcpm(self) -> bool:
-        """Check if local VoxCPM environment exists."""
+        """Check if a local VoxCPM engine (add-on or developer checkout) is available."""
         return self.local_worker.exists() and self.local_python.exists()
 
     def is_clone_daemon_ready(self) -> bool:
@@ -468,7 +497,7 @@ class VoCPMTTSService:
 
         cmd = [ffmpeg_bin, "-y", "-i", mp3_path, "-ac", "1", "-ar", "24000", "-filter:a", ",".join(filters), output_path]
 
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         subprocess.run(
             cmd,
             stdout=subprocess.DEVNULL,
@@ -729,7 +758,7 @@ class VoCPMTTSService:
                     try:
                         ffmpeg_bin = get_ffmpeg_binary()
                         tmp_fast = str(Path(res_out).with_suffix(".fast.wav"))
-                        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                        flags = no_window_flags()
                         subprocess.run(
                             [ffmpeg_bin, "-y", "-i", res_out, "-filter:a", f"atempo={eff_speed:.2f}", tmp_fast],
                             stdout=subprocess.DEVNULL,

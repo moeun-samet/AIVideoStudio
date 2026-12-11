@@ -8,17 +8,40 @@ from typing import Dict, Any, Optional
 from src.core.logger import app_logger
 from src.core.constants import ROOT_DIR
 from src.core.exceptions import VideoProcessingError
+from src.utils.platform_utils import IS_MAC, IS_WINDOWS, ensure_executable, extra_ffmpeg_locations, no_window_flags
 
 _FFMPEG_BIN_CACHE: Optional[str] = None
 _PROBE_CACHE: Dict[tuple, Dict[str, Any]] = {}
 _HW_ENCODER_CACHE: Optional[Dict[str, Any]] = None
 
 
+def _bundled_imageio_ffmpeg() -> Optional[str]:
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and os.path.isfile(exe):
+            return ensure_executable(exe)
+    except Exception:
+        pass
+    return None
+
+
 def get_ffmpeg_binary() -> str:
-    """Finds ffmpeg executable on system PATH, frozen EXE dir, project-local venv/assets, or common Windows paths."""
+    """Finds ffmpeg. Search order:
+    - frozen macOS/Linux build: the bundled imageio-ffmpeg binary first (a Finder-launched .app
+      has a minimal PATH, and the bundled build is the one we tested);
+    - PATH, then Homebrew / common install locations;
+    - project-local and common Windows paths (original Windows order, unchanged);
+    - the imageio-ffmpeg binary as last resort."""
     global _FFMPEG_BIN_CACHE
     if _FFMPEG_BIN_CACHE and os.path.isfile(_FFMPEG_BIN_CACHE):
         return _FFMPEG_BIN_CACHE
+
+    if getattr(sys, "frozen", False) and not IS_WINDOWS:
+        exe = _bundled_imageio_ffmpeg()
+        if exe:
+            _FFMPEG_BIN_CACHE = exe
+            return exe
 
     bin_path = shutil.which("ffmpeg")
     if bin_path:
@@ -31,7 +54,7 @@ def get_ffmpeg_binary() -> str:
         search_roots.append(Path(sys.executable).resolve().parent)
     search_roots.append(Path(__file__).resolve().parent.parent.parent)
 
-    candidates = []
+    candidates = list(extra_ffmpeg_locations())
     for base in search_roots:
         candidates.extend([
             base / "VoxCPM" / ".venv" / "Scripts" / "ffmpeg.exe",
@@ -48,31 +71,34 @@ def get_ffmpeg_binary() -> str:
             _FFMPEG_BIN_CACHE = str(candidate)
             return _FFMPEG_BIN_CACHE
 
-    try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and os.path.isfile(exe):
-            _FFMPEG_BIN_CACHE = exe
-            return exe
-    except Exception:
-        pass
+    exe = _bundled_imageio_ffmpeg()
+    if exe:
+        _FFMPEG_BIN_CACHE = exe
+        return exe
 
     raise VideoProcessingError("រកមិនឃើញកម្មវិធី FFmpeg លើកុំព្យូទ័រឡើយ! សូមដំឡើង FFmpeg ជាមុនសិន។")
 
 
 def detect_hardware_encoder(force_refresh: bool = False) -> Dict[str, Any]:
-    """Probe and cache the fastest working H.264 encoder (NVENC / QSV / AMF -> CPU libx264)."""
+    """Probe and cache the fastest working H.264 encoder (NVENC / QSV / AMF, or VideoToolbox on macOS -> CPU libx264)."""
     global _HW_ENCODER_CACHE
     if _HW_ENCODER_CACHE is not None and not force_refresh:
         return _HW_ENCODER_CACHE
 
     ffmpeg_bin = get_ffmpeg_binary()
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    hw_candidates = [
-        ("h264_nvenc", "NVIDIA NVENC GPU", ["-preset", "p4", "-rc", "vbr", "-cq", "21", "-b:v", "0"]),
-        ("h264_qsv", "Intel QuickSync GPU", ["-preset", "veryfast", "-global_quality", "22"]),
-        ("h264_amf", "AMD AMF GPU", ["-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "22"]),
-    ]
+    flags = no_window_flags()
+    if IS_MAC:
+        # Apple Silicon supports constant-quality (-q:v); Intel Macs fall through to bitrate mode.
+        hw_candidates = [
+            ("h264_videotoolbox", "Apple VideoToolbox GPU", ["-q:v", "65"]),
+            ("h264_videotoolbox", "Apple VideoToolbox GPU", ["-b:v", "8M"]),
+        ]
+    else:
+        hw_candidates = [
+            ("h264_nvenc", "NVIDIA NVENC GPU", ["-preset", "p4", "-rc", "vbr", "-cq", "21", "-b:v", "0"]),
+            ("h264_qsv", "Intel QuickSync GPU", ["-preset", "veryfast", "-global_quality", "22"]),
+            ("h264_amf", "AMD AMF GPU", ["-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "22"]),
+        ]
     for codec, label, extra_args in hw_candidates:
         try:
             cmd = [
@@ -113,7 +139,7 @@ def probe_video(video_path: str) -> Dict[str, Any]:
     cmd = [ffmpeg_bin, "-hide_banner", "-analyzeduration", "1500000", "-probesize", "1500000", "-i", video_path]
     
     try:
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         res = subprocess.run(
             cmd,
             stdout=subprocess.PIPE,
@@ -175,7 +201,7 @@ def extract_video_thumbnail(video_path: str, output_thumb_path: str, time_offset
             "-q:v", "3",
             output_thumb_path
         ]
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         res = subprocess.run(
             cmd,
             stdout=subprocess.PIPE,

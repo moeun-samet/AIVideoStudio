@@ -6,11 +6,27 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
-from src.core.constants import ROOT_DIR
+from src.core.paths import BUNDLED_VOICES_DIR, USER_VOICES_DIR, VOICE_PROFILES_FILE
 from src.utils.ffmpeg_utils import probe_video
 
-VOICE_PROFILES_FILE = ROOT_DIR / "voice_profiles.json"
-VOICES_STORAGE_DIR = ROOT_DIR / "assets" / "voices"
+# User-added voice samples (writable). Bundled samples in BUNDLED_VOICES_DIR are read-only.
+VOICES_STORAGE_DIR = USER_VOICES_DIR
+
+
+def _resolve_voice_file(file_path: str) -> str:
+    """Return a usable path for a stored voice sample. If the stored absolute path is gone
+    (app moved, data migrated, other machine), look the file name up in the user voices dir,
+    then in the bundled read-only voices dir."""
+    if not file_path:
+        return file_path
+    p = Path(file_path)
+    if p.is_file():
+        return file_path
+    for base in (VOICES_STORAGE_DIR, BUNDLED_VOICES_DIR):
+        candidate = base / p.name
+        if candidate.is_file():
+            return str(candidate.resolve())
+    return file_path
 
 
 class VoiceManager:
@@ -29,6 +45,9 @@ class VoiceManager:
                     self.profiles = json.load(f)
             except Exception:
                 self.profiles = []
+            for prof in self.profiles:
+                if isinstance(prof, dict) and prof.get("file_path"):
+                    prof["file_path"] = _resolve_voice_file(prof["file_path"])
         else:
             self._seed_default_voices()
         self.version += 1
@@ -40,6 +59,7 @@ class VoiceManager:
     def save(self):
         self.version += 1
         try:
+            VOICE_PROFILES_FILE.parent.mkdir(parents=True, exist_ok=True)
             with open(VOICE_PROFILES_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.profiles, f, indent=4, ensure_ascii=False)
         except Exception as e:

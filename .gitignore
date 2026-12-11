@@ -4,6 +4,7 @@ voice_profiles.json
 .env
 .env.*
 data/
+portable.flag
 
 # Executables & PyInstaller artifacts
 *.exe
@@ -32,8 +33,13 @@ font_compare.png
 test_font_render.png
 
 # VoxCPM local environment & artifacts
-VoxCPM/.venv/
+VoxCPM/.venv
 VoxCPM/.pytest_cache/
 VoxCPM/.git_backup/
 VoxCPM/output/
 VoxCPM/test_error.txt
+
+# Packaging outputs
+packaging/icons/
+.venv-build/
+packaging/vendor/

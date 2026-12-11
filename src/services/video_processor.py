@@ -5,9 +5,10 @@ import subprocess
 from pathlib import Path
 from typing import Optional, Callable, List, Dict, Any
 
+from src.utils.platform_utils import no_window_flags
 from src.core.logger import app_logger
 from src.core.config import config_manager
-from src.core.constants import ROOT_DIR
+from src.core.constants import ASSETS_DIR
 from src.core.exceptions import VideoProcessingError
 from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video, detect_hardware_encoder
 
@@ -330,7 +331,7 @@ class VideoAudioProcessor:
         percent_cb: Optional[Callable[[float, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> tuple[int, str]:
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        flags = no_window_flags()
         # Inject real-time progress reporting to stdout without polluting stderr errors
         full_cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
         proc = subprocess.Popen(
@@ -459,7 +460,7 @@ class VideoAudioProcessor:
 
         if subtitles_ass_path and os.path.exists(subtitles_ass_path):
             ass_esc = str(Path(subtitles_ass_path).resolve()).replace('\\', '/').replace(':', '\\:')
-            font_dir = str((ROOT_DIR / "assets" / "fonts").resolve()).replace('\\', '/').replace(':', '\\:')
+            font_dir = str((ASSETS_DIR / "fonts").resolve()).replace('\\', '/').replace(':', '\\:')
             post_vf.append(f"ass='{ass_esc}':fontsdir='{font_dir}':shaping=complex")
             notify("បានភ្ជាប់ Subtitle អក្សរខ្មែរ (Kantumruy Pro + Complex Shaping)...")
 

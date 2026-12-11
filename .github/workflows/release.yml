@@ -1,0 +1,214 @@
+name: Release
+
+# Builds the Windows installer and macOS DMG on tag v*, tests them, and attaches
+# both (plus SHA256SUMS.txt) to a GitHub Release. Manual runs build without releasing.
+#
+# Optional secrets (signing is skipped when absent; unsigned builds still succeed):
+#   Windows: WIN_CERT_PFX_BASE64, WIN_CERT_PASSWORD   (or WIN_SIGN_CMD with "{file}")
+#   macOS:   MAC_CERT_P12_BASE64, MAC_CERT_PASSWORD, MAC_CODESIGN_IDENTITY,
+#            APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD
+
+on:
+  push:
+    tags: ["v*"]
+  # Build + install-test both installers on PRs that touch the app or packaging
+  # (the publish job below only runs for tags).
+  pull_request:
+    paths:
+      - "src/**"
+      - "assets/**"
+      - "main.py"
+      - "requirements*.txt"
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+    inputs:
+      build_intel:
+        description: "Also build the macOS Intel (x86_64) DMG"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Read version and check it matches the tag
+        run: |
+          VERSION="$(python3 -c "exec(open('src/__version__.py').read()); print(__version__)")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match src/__version__.py ($VERSION)"
+            exit 1
+          fi
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+      SIGNTOOL_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+      WIN_SIGN_CMD: ${{ secrets.WIN_SIGN_CMD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Decode signing certificate
+        if: env.WIN_CERT_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CERT_PFX_BASE64))
+          "SIGNTOOL_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build app + installer
+        shell: pwsh
+        env:
+          PYTHON: python
+        run: ./packaging/build_windows.ps1
+
+      - name: Silent install, smoke test, silent uninstall
+        shell: pwsh
+        run: |
+          $v = "${{ needs.version.outputs.version }}"
+          $setup = "dist\AIVideoStudio-Setup-$v-x64.exe"
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/LOG=install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log; throw "Install failed ($($p.ExitCode))" }
+
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\AI Video Studio"
+          $exe = Join-Path $dir "AIVideoStudio.exe"
+          if (-not (Test-Path $exe)) { throw "Not installed at $exe" }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{5B0628FE-47DC-47FC-8C9A-FB33E28924A0}_is1'
+          if (-not (Test-Path $key)) { throw "Installed-apps entry missing: $key" }
+          Write-Host "Installed: $((Get-ItemProperty $key).DisplayName) $((Get-ItemProperty $key).DisplayVersion)"
+
+          $report = Join-Path $env:LOCALAPPDATA "AIVideoStudio\Logs\smoke_test.json"
+          if (Test-Path $report) { Remove-Item $report }
+          $s = Start-Process $exe -ArgumentList '--smoke-test' -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report }
+          if ($s.ExitCode -ne 0) { throw "Installed app smoke test failed ($($s.ExitCode))" }
+
+          Start-Process (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
+          if (Test-Path $exe) { throw "Uninstall left $exe behind" }
+          if (Test-Path $key) { throw "Uninstall left the installed-apps entry" }
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA "AIVideoStudio"))) { throw "Silent uninstall must keep user data" }
+          Write-Host "Install / smoke / uninstall OK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/AIVideoStudio-Setup-*-x64.exe
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple Silicon always; Intel only when requested on a manual run.
+        runner: ${{ fromJSON(github.event.inputs.build_intel == 'true' && '["macos-15","macos-15-intel"]' || '["macos-15"]') }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+      MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+      MAC_CODESIGN_IDENTITY: ${{ secrets.MAC_CODESIGN_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Import signing certificate into a temporary keychain
+        if: env.MAC_CERT_P12_BASE64 != ''
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KC_PASS="$(openssl rand -hex 24)"
+          echo "$MAC_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MAC_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Build, sign, DMG
+        env:
+          PYTHON: python3
+        run: |
+          # Signing/notarization only when the identity secret exists
+          if [[ -z "$MAC_CODESIGN_IDENTITY" ]]; then unset MAC_CODESIGN_IDENTITY; fi
+          bash packaging/build_macos.sh
+
+      - name: Install from DMG and smoke test
+        run: |
+          DMG="$(ls dist/AIVideoStudio-*.dmg)"
+          MNT="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+          ditto "$MNT/AI Video Studio.app" "$HOME/Applications/AI Video Studio.app"
+          hdiutil detach "$MNT"
+          "$HOME/Applications/AI Video Studio.app/Contents/MacOS/AIVideoStudio" --smoke-test
+
+      - name: Remove temporary keychain
+        if: always() && env.KEYCHAIN != ''
+        run: security delete-keychain "$KEYCHAIN" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg-${{ matrix.runner }}
+          path: dist/AIVideoStudio-*.dmg
+          if-no-files-found: error
+
+  release:
+    needs: [version, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum AIVideoStudio-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "AI Video Studio ${{ needs.version.outputs.version }}" \
+            --generate-notes

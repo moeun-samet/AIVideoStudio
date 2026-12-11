@@ -307,34 +307,8 @@ _init_preset, _init_custom = get_active_theme_config()
 _init_tokens = compute_theme_tokens(_init_preset, _init_custom)
 globals().update(_init_tokens)
 
-_loaded_font_handle = None
-
-
-def _ensure_khmer_os_battambang():
-    global _loaded_font_handle
-    if _loaded_font_handle is not None:
-        return
-    try:
-        font_dir = Path(__file__).resolve().parent.parent.parent / "assets" / "fonts"
-        font_path = font_dir / "KhmerOSBattambang.ttf"
-        if font_path.exists() and os.name == "nt":
-            import ctypes
-            with open(font_path, "rb") as f:
-                data = f.read()
-            num_fonts = ctypes.c_uint(0)
-            _loaded_font_handle = ctypes.windll.gdi32.AddFontMemResourceEx(
-                data,
-                len(data),
-                0,
-                ctypes.byref(num_fonts)
-            )
-            ctypes.windll.gdi32.AddFontResourceExW(str(font_path.resolve()), 0x10, 0)
-    except Exception:
-        pass
-
-
 def _ensure_ctk_shapes_font():
-    """Load CustomTkinter shapes font into memory for smooth rounded glass corners."""
+    """Load CustomTkinter shapes font into memory for smooth rounded glass corners (Windows only)."""
     if os.name != "nt":
         return
     try:
@@ -351,16 +325,30 @@ def _ensure_ctk_shapes_font():
         pass
 
 
+# UI font preference. "Battambang" is the family name inside the bundled KhmerOSBattambang.ttf;
+# "Khmer Sangam MN" ships with macOS.
+_UI_FONT_CANDIDATES = ("Khmer OS Battambang", "Battambang", "Kantumruy Pro", "Khmer Sangam MN", "Khmer OS")
+
+
 def _detect_best_font() -> str:
-    _ensure_khmer_os_battambang()
+    # Register bundled fonts before any Tk root exists, or Tk won't list them.
+    from src.core.paths import ASSETS_DIR
+    from src.utils.platform_utils import register_private_fonts, pick_ui_font_family
+    fonts_dir = ASSETS_DIR / "fonts"
+    register_private_fonts([fonts_dir / "KhmerOSBattambang.ttf", fonts_dir / "KantumruyPro-Regular.ttf"])
     _ensure_ctk_shapes_font()
-    return "Khmer OS Battambang"
+    return pick_ui_font_family(_UI_FONT_CANDIDATES)
+
+
+def _detect_mono_font() -> str:
+    from src.utils.platform_utils import mono_font_family
+    return mono_font_family()
 
 
 FONT_FAMILY_UI = _detect_best_font()
 FONT_FAMILY_KM = FONT_FAMILY_UI
 FONT_FAMILY_TITLE = FONT_FAMILY_UI
-FONT_FAMILY_MONO = "Consolas"
+FONT_FAMILY_MONO = _detect_mono_font()
 
 try:
     from customtkinter import ThemeManager

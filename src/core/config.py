@@ -1,7 +1,9 @@
 import json
 import os
+from pathlib import Path
 from typing import Dict, Any
 from src.core.constants import CONFIG_FILE_PATH, OUTPUT_DIR, DEFAULT_GEMINI_MODEL, DEFAULT_VOCPM_API_URL
+from src.core.paths import IS_PORTABLE, LEGACY_ROOT_DIR, is_inside_app_dir
 from src.core.logger import app_logger
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -39,7 +41,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "studio_card3_open": True,
     "studio_card4_open": True,
     "last_export_dir": "",
-    "output_dir": str(OUTPUT_DIR.resolve())
+    "output_dir": str(OUTPUT_DIR)
 }
 
 class ConfigManager:
@@ -74,6 +76,23 @@ class ConfigManager:
         except Exception as e:
             app_logger.error(f"Failed to save configuration: {e}")
             return False
+
+    def get_output_dir(self) -> Path:
+        """Absolute folder for generated audio/video. Never relative to the CWD (which is "/"
+        for a Finder-launched .app) and never inside the read-only program folder."""
+        raw = str(self._config.get("output_dir") or "").strip()
+        if not raw:
+            return OUTPUT_DIR
+        p = Path(os.path.expanduser(raw))
+        if not p.is_absolute():
+            # Old configs stored "output" relative to the project/executable folder
+            p = LEGACY_ROOT_DIR / p
+        if not IS_PORTABLE and is_inside_app_dir(p):
+            app_logger.warning(f"output_dir '{p}' is inside the program folder; using {OUTPUT_DIR}")
+            self._config["output_dir"] = str(OUTPUT_DIR)
+            self.save()  # persist the correction so it happens only once
+            return OUTPUT_DIR
+        return p
 
     def get(self, key: str, default: Any = None) -> Any:
         return self._config.get(key, default)

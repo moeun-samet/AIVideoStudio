@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Build "dist/AI Video Studio.app" in a clean virtualenv, then smoke-test it.
+#
+#   bash packaging/build_macos.sh
+#
+# Env:
+#   PYTHON=/path/to/python3.12   interpreter for the build venv (default: python.org 3.12,
+#                                 else `uv python find --system 3.12`, else python3.12 on PATH)
+#   BUILD_VENV=.venv-build       where the clean build venv is created
+#   SKIP_VENV=1                  reuse BUILD_VENV as-is (faster local rebuilds)
+#   SKIP_DMG=1                   stop after the signed .app
+#   MAC_CODESIGN_IDENTITY, APPLE_* see packaging/macos/sign_and_notarize.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+BUILD_VENV="${BUILD_VENV:-.venv-build}"
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "This script builds the macOS app; run it on macOS." >&2
+  exit 1
+fi
+
+# ------------------------------------------------------------------ interpreter
+if [[ -z "${PYTHON:-}" ]]; then
+  if [[ -x /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 ]]; then
+    PYTHON=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
+  elif command -v uv >/dev/null 2>&1 && uv python find --system 3.12 >/dev/null 2>&1; then
+    PYTHON="$(uv python find --system 3.12)"
+  else
+    PYTHON="$(command -v python3.12 || true)"
+  fi
+fi
+# Accept bare command names (PYTHON=python3) as well as paths
+if [[ -n "$PYTHON" && "$PYTHON" != */* ]]; then
+  PYTHON="$(command -v "$PYTHON" || true)"
+fi
+if [[ -z "$PYTHON" || ! -x "$PYTHON" ]]; then
+  echo "No Python 3.12 found. Install python.org Python 3.12 (universal2) or set PYTHON=..." >&2
+  exit 1
+fi
+PY_REAL="$("$PYTHON" -c 'import sys; print(sys.base_prefix)')"
+echo "==> Build interpreter: $PYTHON ($("$PYTHON" -V 2>&1), prefix $PY_REAL)"
+case "$PY_REAL" in
+  /Library/Frameworks/Python.framework/*) ;;
+  */uv/python/*|*/opt/homebrew/*|*/usr/local/Cellar/*)
+    echo "WARNING: this is not a python.org build (uv/Homebrew). The app will work on this"
+    echo "         Mac's architecture only, and bundles that Python's own Tcl/Tk."
+    echo "         Release builds should use python.org 3.12 universal2 (CI does)." ;;
+esac
+
+# ------------------------------------------------------------------ clean venv
+if [[ "${SKIP_VENV:-0}" != "1" ]]; then
+  echo "==> Creating clean build venv: $BUILD_VENV"
+  rm -rf "$BUILD_VENV"
+  if command -v uv >/dev/null 2>&1; then
+    uv venv --quiet --python "$PYTHON" "$BUILD_VENV"
+    uv pip install --quiet --python "$BUILD_VENV/bin/python" -r requirements.txt -r requirements-build.txt
+  else
+    "$PYTHON" -m venv "$BUILD_VENV"
+    "$BUILD_VENV/bin/python" -m pip install --quiet --upgrade pip
+    "$BUILD_VENV/bin/python" -m pip install --quiet -r requirements.txt -r requirements-build.txt
+  fi
+fi
+VPY="$BUILD_VENV/bin/python"
+
+echo "==> Unit tests"
+"$VPY" -m pytest -q tests
+
+echo "==> Icons"
+"$VPY" packaging/make_icons.py
+
+echo "==> uv (Voice Clone engine installer)"
+"$VPY" packaging/fetch_uv.py
+
+echo "==> PyInstaller"
+rm -rf build dist
+"$VPY" -m PyInstaller --noconfirm --clean --log-level WARN \
+  --distpath dist --workpath build packaging/AIVideoStudio.spec
+
+APP="dist/AI Video Studio.app"
+BIN="$APP/Contents/MacOS/AIVideoStudio"
+[[ -x "$BIN" ]] || { echo "Build failed: $BIN not found" >&2; exit 1; }
+
+echo "==> Secrets check"
+LEAKS="$(find dist \( -name config.json -o -name voice_profiles.json -o -name projects.json -o -name '.env*' \) -print)"
+if [[ -n "$LEAKS" ]]; then
+  echo "ERROR: user data/secrets found in bundle:" >&2
+  echo "$LEAKS" >&2
+  exit 1
+fi
+
+echo "==> Smoke test (frozen)"
+"$BIN" --smoke-test --smoke-out "$ROOT/build/smoke_test.json" > /dev/null || { cat build/smoke_test.json; echo "Smoke test FAILED" >&2; exit 1; }
+"$VPY" - <<'PY'
+import json
+r = json.load(open("build/smoke_test.json"))
+print(f"    ok={r['ok']} version={r['version']} frozen={r['frozen']} modules={r['modules']['checked']} "
+      f"ui_font={r['ui_font']!r} encoder={r['encoder']['codec']}")
+print(f"    ffmpeg={r['ffmpeg']['path']}")
+PY
+
+# Sign the app (ad-hoc unless MAC_CODESIGN_IDENTITY is set; notarizes when Apple creds exist),
+# re-run the smoke test on the signed app, then build the DMG (SKIP_DMG=1 to stop here).
+bash packaging/macos/sign_and_notarize.sh "$APP"
+"$BIN" --smoke-test --smoke-out "$ROOT/build/smoke_test_signed.json" > /dev/null || { cat build/smoke_test_signed.json; echo "Smoke test FAILED after signing" >&2; exit 1; }
+echo "==> Smoke test after signing: ok"
+
+SIZE="$(du -sh "$APP" | cut -f1)"
+echo "==> App: $APP ($SIZE)"
+
+if [[ "${SKIP_DMG:-0}" != "1" ]]; then
+  bash packaging/macos/make_dmg.sh "$APP"
+fi

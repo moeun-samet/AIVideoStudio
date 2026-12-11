@@ -16,7 +16,11 @@ WM_IME_CHAR = 0x0286
 WM_UNICHAR = 0x0109
 GWLP_WNDPROC = -4
 
-WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_longlong, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+# WINFUNCTYPE only exists on Windows; the Win32 hook below is skipped elsewhere.
+if sys.platform == "win32":
+    WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_longlong, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+else:
+    WNDPROC = None
 
 _hooked_roots = {}
 
@@ -146,6 +150,10 @@ def enable_khmer_typing_on_root(root_window):
 
 def enable_khmer_typing(widget):
     """Binds directly to specific widget and ensures root hook is active."""
+    if sys.platform != "win32":
+        # Tk on macOS/Linux already receives Khmer input natively; the custom
+        # handler would also swallow Cmd+C/V/A shortcuts there.
+        return
     try:
         target = widget
         if hasattr(widget, "_textbox"):

@@ -7,7 +7,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox, colorchooser
 
 from src.core.config import config_manager
-from src.core.constants import DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, SUPPORTED_GEMINI_MODELS, SUPPORTED_GROQ_MODELS
+from src.core.constants import DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, SUPPORTED_GEMINI_MODELS, SUPPORTED_GROQ_MODELS, OUTPUT_DIR
 from src.core.project_manager import project_manager
 from src.utils.ffmpeg_utils import detect_hardware_encoder
 from src.ui.theme import (
@@ -696,7 +696,7 @@ class SettingsTab(ctk.CTkFrame):
             corner_radius=8
         )
         self.entry_out_dir.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        self.entry_out_dir.insert(0, cfg.get("output_dir", "output"))
+        self.entry_out_dir.insert(0, str(config_manager.get_output_dir()))
         self.after(60, lambda: enable_khmer_typing(self.entry_out_dir))
 
         ctk.CTkButton(
@@ -1132,7 +1132,7 @@ class SettingsTab(ctk.CTkFrame):
 
     def _get_storage_size_text(self) -> str:
         try:
-            out_dir = Path(config_manager.get("output_dir", "output"))
+            out_dir = config_manager.get_output_dir()
             if not out_dir.exists():
                 return "ទំហំទិន្នន័យបច្ចុប្បន្ន: 0.00 MB"
             total = sum(f.stat().st_size for f in out_dir.glob("**/*") if f.is_file())
@@ -1158,7 +1158,7 @@ class SettingsTab(ctk.CTkFrame):
 
         deleted_count = 0
         try:
-            out_dir = Path(config_manager.get("output_dir", "output"))
+            out_dir = config_manager.get_output_dir()
             if out_dir.exists():
                 for item in sorted(out_dir.glob("**/*"), reverse=True):
                     if item.is_file():
@@ -1257,7 +1257,7 @@ class SettingsTab(ctk.CTkFrame):
             self.on_theme_changed()
 
     def _save_all_settings(self):
-        out_dir = self.entry_out_dir.get().strip() or "output"
+        out_dir = self.entry_out_dir.get().strip() or str(OUTPUT_DIR)
         steps_txt = self.combo_clone_steps.get() if hasattr(self, "combo_clone_steps") else "8"
         vox_steps = 6 if "6" in steps_txt else (12 if "12" in steps_txt else 8)
         hw_txt = self.combo_hw_accel.get() if hasattr(self, "combo_hw_accel") else "Auto"

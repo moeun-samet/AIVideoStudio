@@ -1,42 +1,28 @@
-import os
-import sys
-from pathlib import Path
+from src.core.paths import (  # noqa: F401  (re-exported for existing imports)
+    APP_ID,
+    ASSETS_DIR,
+    BUNDLE_DIR,
+    CACHE_DIR,
+    CONFIG_FILE,
+    DATA_DIR,
+    DEFAULT_OUTPUT_DIR,
+    IS_FROZEN,
+    LEGACY_ROOT_DIR,
+    LOGS_DIR,
+    APP_LOG_FILE,
+    get_default_user_videos_dir,
+)
 
-# Resolve base paths for both direct python run and PyInstaller .exe bundle
-if getattr(sys, "frozen", False):
-    # Running inside PyInstaller bundled .exe
-    EXE_DIR = Path(sys.executable).resolve().parent
-    # If placed inside dist/, check if root is parent, else EXE_DIR
-    if (EXE_DIR.parent / "VoxCPM").exists():
-        ROOT_DIR = EXE_DIR.parent
-    else:
-        ROOT_DIR = EXE_DIR
-    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", ROOT_DIR))
-    ASSETS_DIR = BUNDLE_DIR / "assets"
-else:
-    # Running directly with python interpreter
-    ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-    ASSETS_DIR = ROOT_DIR / "assets"
-
+# Legacy names kept so existing imports keep working. Paths now come from src/core/paths.py.
+# ROOT_DIR is the old "next to the executable / project root" folder; it is only used to
+# locate a developer VoxCPM checkout and legacy files, never for writing user data.
+ROOT_DIR = LEGACY_ROOT_DIR
 SRC_DIR = ROOT_DIR / "src"
 ICONS_DIR = ASSETS_DIR / "icons"
-LOGS_DIR = ROOT_DIR / "logs"
-OUTPUT_DIR = ROOT_DIR / "output"
-APP_CACHE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AIVideoStudio" / "cache"
-
-
-def get_default_user_videos_dir() -> Path:
-    """Return user's personal Videos / Downloads / Desktop folder (never inside project temp/cache)."""
-    for candidate in (Path.home() / "Videos", Path.home() / "Downloads", Path.home() / "Desktop", OUTPUT_DIR):
-        try:
-            if candidate.exists() and candidate.is_dir():
-                return candidate
-        except Exception:
-            pass
-    return Path.home()
-
-CONFIG_FILE_PATH = ROOT_DIR / "config.json"
-APP_LOG_PATH = LOGS_DIR / "app.log"
+OUTPUT_DIR = DEFAULT_OUTPUT_DIR
+APP_CACHE_DIR = CACHE_DIR
+CONFIG_FILE_PATH = CONFIG_FILE
+APP_LOG_PATH = APP_LOG_FILE
 
 # Default Model & API Settings
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"

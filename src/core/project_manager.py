@@ -4,10 +4,10 @@ import shutil
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime
-from src.core.constants import ROOT_DIR
+from src.core.paths import PROJECTS_FILE
 from src.core.logger import app_logger
 
-PROJECTS_DATA_FILE = ROOT_DIR / "data" / "projects.json"
+PROJECTS_DATA_FILE = PROJECTS_FILE
 
 class ProjectManager:
     """

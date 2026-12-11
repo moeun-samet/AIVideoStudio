@@ -17,7 +17,13 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from src.core.logger import app_logger
-from src.ui.main_window import launch_app
+from src.core.paths import migrate_legacy_data
+
+# Copy config/voices/projects from the old "next to the executable" layout into the
+# per-user data folder. Must run before config/voice/project managers are imported.
+migrate_legacy_data(app_logger)
+
+from src.ui.main_window import launch_app  # noqa: E402
 
 def main():
     app_logger.info("Starting AI Video Studio (Khmer TTS & Gemini Pipeline)...")

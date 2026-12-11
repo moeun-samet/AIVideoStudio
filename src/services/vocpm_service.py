@@ -18,7 +18,7 @@ from typing import Optional, Callable, Dict, Any
 from src.core.logger import app_logger
 from src.core.config import config_manager
 from src.core.exceptions import VoCPMTTSError
-from src.core.constants import ROOT_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICES
+from src.core.constants import ROOT_DIR, APP_CACHE_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICES
 from src.utils.ffmpeg_utils import get_ffmpeg_binary
 
 
@@ -141,7 +141,6 @@ _PREWARM_RUNNING = False
 
 
 def _tts_cache_dir() -> Path:
-    from src.core.constants import APP_CACHE_DIR
     d = APP_CACHE_DIR / "tts_cache"
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -158,7 +157,7 @@ def _prepare_clean_clone_reference(ref_audio: str) -> str:
     try:
         st = src.stat()
         key = hashlib.sha256(f"{src.resolve()}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:16]
-        cache_dir = ROOT_DIR / "assets" / "voices" / ".ref_cache"
+        cache_dir = APP_CACHE_DIR / "ref_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         cached_wav = cache_dir / f"ref16k_{key}.wav"
         if cached_wav.exists() and cached_wav.stat().st_size > 8000:

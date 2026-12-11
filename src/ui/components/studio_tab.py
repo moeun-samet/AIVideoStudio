@@ -15,9 +15,10 @@ from src.core.config import config_manager
 from src.core.voice_manager import voice_manager
 from src.core.project_manager import project_manager
 from src.core.logger import app_logger
+from src.core.paths import is_inside_app_dir
 from src.core.constants import (
     NARRATION_STYLES, NARRATION_TONE_PRESETS, SUPPORTED_VIDEO_EXTS,
-    DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, ROOT_DIR, APP_CACHE_DIR, get_default_user_videos_dir,
+    DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, APP_CACHE_DIR, get_default_user_videos_dir,
 )
 from src.services.gemini_service import GeminiVideoAnalyzer
 from src.services.groq_service import GroqScriptGenerator
@@ -2836,7 +2837,7 @@ class StudioTab(ctk.CTkFrame):
         threading.Thread(target=_load_worker, daemon=True).start()
 
     def _open_output_folder(self):
-        out_dir = Path(config_manager.get("output_dir", "output")).resolve()
+        out_dir = config_manager.get_output_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
         if sys.platform == "win32":
             os.startfile(str(out_dir))
@@ -3456,7 +3457,7 @@ class StudioTab(ctk.CTkFrame):
         initial_dir = None
         if saved_dir and os.path.isdir(saved_dir):
             try:
-                if not Path(saved_dir).resolve().is_relative_to(ROOT_DIR.resolve()):
+                if not is_inside_app_dir(saved_dir):
                     initial_dir = saved_dir
             except Exception:
                 initial_dir = saved_dir
@@ -3475,7 +3476,7 @@ class StudioTab(ctk.CTkFrame):
             return
         try:
             chosen_parent = str(Path(target_file).resolve().parent)
-            if not Path(chosen_parent).is_relative_to(ROOT_DIR.resolve()):
+            if not is_inside_app_dir(chosen_parent):
                 config_manager.set("last_export_dir", chosen_parent)
                 config_manager.save()
         except Exception:
@@ -3797,7 +3798,7 @@ class StudioTab(ctk.CTkFrame):
         progress_cb: Optional[Callable[[str], None]] = None,
         target_output_video: Optional[str] = None
     ):
-        out_dir = Path(config_manager.get("output_dir", "output"))
+        out_dir = config_manager.get_output_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
 
         def notify(m: str):

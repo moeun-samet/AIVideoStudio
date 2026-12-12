@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="km">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Video Studio – Studio workspace</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Hanuman:wght@400;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+a{color:#3538CD}a:hover{color:#2D31A6}
+button{font:inherit;cursor:pointer}
+input,textarea,select{font:inherit}
+</style>
+<style>body{margin:0;background:#F5F6F8}</style>
+</head>
+<body>
+
+
+<DIV style="min-height: 1180px; display: flex; flex-wrap: wrap; background: #F5F6F8; font-family: 'Inter','Hanuman',system-ui,sans-serif; color: #101828; font-size: 14px; line-height: 1.5">
+
+<ASIDE style="flex: 1 0 240px; max-width: 260px; background: #FFFFFF; border-right: 1px solid #E4E7EC; display: flex; flex-direction: column; padding: 20px 14px; gap: 20px">
+  <DIV style="display: flex; align-items: center; gap: 10px; padding: 0 6px">
+    <DIV style="width: 36px; height: 36px; border-radius: 10px; background: #101828; display: flex; align-items: center; justify-content: center">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="13" height="14" rx="2"></rect><path d="M16 10l5-3v10l-5-3"></path></svg>
+    </DIV>
+    <DIV style="display: flex; flex-direction: column">
+      <SPAN style="font-weight: 700; font-size: 15px; letter-spacing: -0.01em">AI Video Studio</SPAN>
+      <SPAN style="font-size: 12px; color: #475467">Khmer AI Narration</SPAN>
+    </DIV>
+  </DIV>
+  <BUTTON style="height: 40px; border-radius: 8px; border: 1px solid #D0D5DD; background: #FFFFFF; color: #101828; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+    គម្រោងថ្មី <SPAN style="color: #475467; font-weight: 500">New project</SPAN>
+  </BUTTON>
+  <NAV aria-label="Workspace" style="display: flex; flex-direction: column; gap: 2px">
+    <SPAN style="font-size: 11px; font-weight: 600; color: #475467; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 10px 6px">Workspace</SPAN>
+    <A href="#" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 8px; background: #EEF0FF; color: #2D31A6; text-decoration: none; font-weight: 600">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="13" height="14" rx="2"></rect><path d="M16 10l5-3v10l-5-3"></path></svg>
+      ស្ទូឌីយោ <SPAN style="margin-left: auto; font-size: 12px; font-weight: 500">Studio</SPAN>
+    </A>
+    <A href="#" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 8px; color: #344054; text-decoration: none; font-weight: 500">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+      សំឡេង Clone <SPAN style="margin-left: auto; font-size: 12px; color: #475467">Voices</SPAN>
+    </A>
+    <A href="#" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 8px; color: #344054; text-decoration: none; font-weight: 500">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+      បណ្ណាល័យគម្រោង <SPAN style="margin-left: auto; font-size: 12px; color: #475467">Projects</SPAN>
+    </A>
+    <A href="#" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 8px; color: #344054; text-decoration: none; font-weight: 500">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"></path><path d="M4 19V5"></path></svg>
+      មគ្គុទ្ទេសក៍ <SPAN style="margin-left: auto; font-size: 12px; color: #475467">Guide</SPAN>
+    </A>
+  </NAV>
+  <DIV style="margin-top: auto; display: flex; flex-direction: column; gap: 2px">
+    <A href="Settings.dc.html" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 8px; color: #344054; text-decoration: none; font-weight: 500">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
+      ការកំណត់ <SPAN style="margin-left: auto; font-size: 12px; color: #475467">Settings</SPAN>
+    </A>
+    <DIV style="margin-top: 10px; border: 1px solid #E4E7EC; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px">
+      <DIV style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600"><SPAN style="width: 8px; height: 8px; border-radius: 50%; background: #12B76A"></SPAN>Neural voices ready</DIV>
+      <DIV style="font-size: 12px; color: #475467; display: flex; justify-content: space-between"><SPAN>ពិសិដ្ឋ · ស្រីមុំ</SPAN><SPAN>TTS</SPAN></DIV>
+      <DIV style="font-size: 12px; color: #475467; display: flex; justify-content: space-between"><SPAN>Render</SPAN><SPAN>VideoToolbox GPU</SPAN></DIV>
+    </DIV>
+  </DIV>
+</ASIDE>
+
+<MAIN style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+  <HEADER style="background: #FFFFFF; border-bottom: 1px solid #E4E7EC; padding: 12px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+    <DIV style="display: flex; flex-direction: column; min-width: 220px; flex: 1 1 260px">
+      <LABEL for="ptitle" style="font-size: 12px; color: #475467">ចំណងជើងគម្រោង · Project title</LABEL>
+      <INPUT id="ptitle" value="" placeholder="Untitled project" style="border: none; padding: 0; font-size: 18px; font-weight: 600; color: #101828; background: transparent; outline: none"></INPUT>
+    </DIV>
+    <LABEL style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #475467">Preset
+      <SELECT style="height: 36px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 0 10px; background: #FFFFFF; color: #101828"><OPTION>General</OPTION></SELECT>
+    </LABEL>
+    <DIV role="group" aria-label="Layout" style="display: flex; border: 1px solid #D0D5DD; border-radius: 8px; overflow: hidden; height: 36px">
+      <BUTTON aria-label="Video panel wider" style="border: none; background: #FFFFFF; padding: 0 10px; color: #475467; font-size: 12px">វីដេអូ 60</BUTTON>
+      <BUTTON aria-pressed="true" style="border: none; border-left: 1px solid #D0D5DD; border-right: 1px solid #D0D5DD; background: #F2F4F7; padding: 0 10px; color: #101828; font-size: 12px; font-weight: 600">50 : 50</BUTTON>
+      <BUTTON aria-label="Script panel wider" style="border: none; background: #FFFFFF; padding: 0 10px; color: #475467; font-size: 12px">ស្គ្រីប 60</BUTTON>
+    </DIV>
+    <BUTTON aria-label="Open output folder" style="width: 36px; height: 36px; border: 1px solid #D0D5DD; border-radius: 8px; background: #FFFFFF; color: #344054; display: flex; align-items: center; justify-content: center">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+    </BUTTON>
+    <BUTTON style="height: 36px; border: 1px solid #D0D5DD; border-radius: 8px; background: #FFFFFF; color: #344054; padding: 0 12px; display: flex; align-items: center; gap: 6px; font-weight: 500">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"></path></svg>Log
+    </BUTTON>
+    <BUTTON style="height: 36px; border: none; border-radius: 8px; background: #101828; color: #FFFFFF; padding: 0 14px; display: flex; align-items: center; gap: 8px; font-weight: 600">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"></path></svg>
+      ផលិត 1-Click
+    </BUTTON>
+  </HEADER>
+
+  <OL aria-label="Workflow" style="list-style: none; margin: 0; padding: 14px 24px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #FFFFFF; border-bottom: 1px solid #E4E7EC">
+    <LI style="display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; background: #EEF0FF; color: #2D31A6; font-size: 13px; font-weight: 600"><SPAN style="width: 22px; height: 22px; border-radius: 50%; background: #444CE7; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 12px">1</SPAN>វីដេអូ · Video</LI>
+    <LI aria-hidden="true" style="width: 20px; height: 1px; background: #D0D5DD"></LI>
+    <LI style="display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; color: #475467; font-size: 13px; font-weight: 500"><SPAN style="width: 22px; height: 22px; border-radius: 50%; border: 1px solid #D0D5DD; display: flex; align-items: center; justify-content: center; font-size: 12px">2</SPAN>គោលបំណង · Goal</LI>
+    <LI aria-hidden="true" style="width: 20px; height: 1px; background: #D0D5DD"></LI>
+    <LI style="display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; color: #475467; font-size: 13px; font-weight: 500"><SPAN style="width: 22px; height: 22px; border-radius: 50%; border: 1px solid #D0D5DD; display: flex; align-items: center; justify-content: center; font-size: 12px">3</SPAN>សំឡេង · Voice</LI>
+    <LI aria-hidden="true" style="width: 20px; height: 1px; background: #D0D5DD"></LI>
+    <LI style="display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; color: #475467; font-size: 13px; font-weight: 500"><SPAN style="width: 22px; height: 22px; border-radius: 50%; border: 1px solid #D0D5DD; display: flex; align-items: center; justify-content: center; font-size: 12px">4</SPAN>អក្សររត់ · Subtitles</LI>
+    <LI aria-hidden="true" style="width: 20px; height: 1px; background: #D0D5DD"></LI>
+    <LI style="display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; color: #475467; font-size: 13px; font-weight: 500"><SPAN style="width: 22px; height: 22px; border-radius: 50%; border: 1px solid #D0D5DD; display: flex; align-items: center; justify-content: center; font-size: 12px">5</SPAN>ស្គ្រីប · Script</LI>
+    <LI aria-hidden="true" style="width: 20px; height: 1px; background: #D0D5DD"></LI>
+    <LI style="display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; color: #475467; font-size: 13px; font-weight: 500"><SPAN style="width: 22px; height: 22px; border-radius: 50%; border: 1px solid #D0D5DD; display: flex; align-items: center; justify-content: center; font-size: 12px">6</SPAN>នាំចេញ · Export</LI>
+  </OL>
+
+  <DIV style="display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 24px 24px; align-items: flex-start">
+
+    <SECTION aria-label="Setup" style="flex: 1 1 440px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+
+      <DIV style="background: #FFFFFF; border: 1px solid #444CE7; box-shadow: 0 0 0 3px #EEF0FF; border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
+        <DIV style="display: flex; align-items: center; gap: 10px">
+          <SPAN style="width: 24px; height: 24px; border-radius: 50%; background: #444CE7; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">1</SPAN>
+          <H2 style="margin: 0; font-size: 15px; font-weight: 600">នាំចូលវីដេអូដើម <SPAN style="color: #475467; font-weight: 500">Import video</SPAN></H2>
+          <SPAN style="margin-left: auto; font-size: 12px; color: #475467">មិនទាន់មានវីដេអូ</SPAN>
+        </DIV>
+        <DIV style="border: 1.5px dashed #D0D5DD; border-radius: 10px; background: #F9FAFB; padding: 28px 20px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+          <DIV style="width: 44px; height: 44px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E4E7EC; display: flex; align-items: center; justify-content: center; color: #444CE7">
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"></path><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>
+          </DIV>
+          <DIV style="font-weight: 600">អូសវីដេអូមកទីនេះ ឬ <A href="#" style="font-weight: 600">ជ្រើសរើសឯកសារ</A></DIV>
+          <DIV style="font-size: 12px; color: #475467">Drag a video here or browse · MP4, MOV, MKV, WebM, AVI</DIV>
+          <DIV style="font-size: 12px; color: #475467">ចុច <KBD style="border: 1px solid #D0D5DD; border-radius: 4px; padding: 0 5px; background: #FFFFFF; font-family: inherit">Space</KBD> ដើម្បីចាក់ / ផ្អាក</DIV>
+        </DIV>
+      </DIV>
+
+      <DIV style="background: #FFFFFF; border: 1px solid #E4E7EC; border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+        <DIV style="display: flex; align-items: center; gap: 10px">
+          <SPAN style="width: 24px; height: 24px; border-radius: 50%; border: 1px solid #D0D5DD; color: #344054; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">2</SPAN>
+          <H2 style="margin: 0; font-size: 15px; font-weight: 600">គោលបំណងនៃវីដេអូ <SPAN style="color: #475467; font-weight: 500">Topic &amp; goal</SPAN></H2>
+          <BUTTON aria-label="Collapse step" style="margin-left: auto; width: 32px; height: 32px; border: none; background: transparent; color: #475467; border-radius: 6px">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 15l6-6 6 6"></path></svg>
+          </BUTTON>
+        </DIV>
+        <DIV style="display: flex; flex-wrap: wrap; gap: 8px">
+          <SPAN style="font-size: 12px; color: #475467; align-self: center">គំរូរហ័ស</SPAN>
+          <BUTTON style="height: 30px; border: 1px solid #D0D5DD; border-radius: 999px; background: #FFFFFF; padding: 0 12px; font-size: 13px; color: #344054">បង្រៀន Step-by-Step</BUTTON>
+          <BUTTON style="height: 30px; border: 1px solid #D0D5DD; border-radius: 999px; background: #FFFFFF; padding: 0 12px; font-size: 13px; color: #344054">សម្រាយរឿង</BUTTON>
+          <BUTTON style="height: 30px; border: 1px solid #D0D5DD; border-radius: 999px; background: #FFFFFF; padding: 0 12px; font-size: 13px; color: #344054">Review ផលិតផល</BUTTON>
+        </DIV>
+        <LABEL for="goal" style="position: absolute; width: 1px; height: 1px; overflow: hidden">Topic and goal</LABEL>
+        <TEXTAREA id="goal" rows="4" placeholder="ពិពណ៌នាអំពីអ្វីដែលវីដេអូនេះចង់បង្ហាញ ឬបង្រៀន… (Describe what this video should explain)" style="resize: vertical; border: 1px solid #D0D5DD; border-radius: 8px; padding: 10px 12px; color: #101828; line-height: 1.6"></TEXTAREA>
+      </DIV>
+
+      <DIV style="background: #FFFFFF; border: 1px solid #E4E7EC; border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
+        <DIV style="display: flex; align-items: center; gap: 10px">
+          <SPAN style="width: 24px; height: 24px; border-radius: 50%; border: 1px solid #D0D5DD; color: #344054; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">3</SPAN>
+          <H2 style="margin: 0; font-size: 15px; font-weight: 600">សំឡេង &amp; ទម្រង់និយាយ <SPAN style="color: #475467; font-weight: 500">Voice &amp; tone</SPAN></H2>
+          <BUTTON aria-label="Collapse step" style="margin-left: auto; width: 32px; height: 32px; border: none; background: transparent; color: #475467; border-radius: 6px">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 15l6-6 6 6"></path></svg>
+          </BUTTON>
+        </DIV>
+        <DIV role="tablist" aria-label="Voice source" style="display: flex; background: #F2F4F7; border-radius: 8px; padding: 3px">
+          <BUTTON role="tab" aria-selected="true" style="flex: 1; height: 34px; border: none; border-radius: 6px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(16,24,40,0.08); font-size: 13px; font-weight: 600; color: #101828">សំឡេងស្តង់ដារ · Standard</BUTTON>
+          <BUTTON role="tab" aria-selected="false" style="flex: 1; height: 34px; border: none; border-radius: 6px; background: transparent; font-size: 13px; font-weight: 500; color: #475467">សំឡេង Clone · My voice</BUTTON>
+        </DIV>
+        <DIV style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+          <LABEL style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: #344054">អ្នកនិយាយ · Speaker
+            <SELECT style="height: 40px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 0 10px; background: #FFFFFF; color: #101828"><OPTION>ពិសិដ្ឋ (Piseth · ប្រុស)</OPTION><OPTION>ស្រីមុំ (Sreymom · ស្រី)</OPTION></SELECT>
+          </LABEL>
+          <LABEL style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: #344054">ទម្រង់សំឡេង · Tone
+            <SELECT style="height: 40px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 0 10px; background: #FFFFFF; color: #101828"><OPTION>បង្រៀន / អប់រំ (Educational)</OPTION></SELECT>
+          </LABEL>
+        </DIV>
+        <DIV style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+          <BUTTON style="height: 36px; border: 1px solid #D0D5DD; border-radius: 8px; background: #FFFFFF; color: #344054; padding: 0 12px; display: flex; align-items: center; gap: 6px; font-weight: 500">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"></path></svg>ស្តាប់គំរូ · Preview
+          </BUTTON>
+          <SPAN style="font-size: 12px; color: #475467">ពន្យល់ច្បាស់ៗ ជាជំហានងាយយល់ ដូចអ្នកបង្ហាត់បង្រៀនផ្ទាល់</SPAN>
+          <SPAN style="margin-left: auto; font-size: 12px; color: #067647; background: #ECFDF3; border-radius: 999px; padding: 2px 10px">Fast TTS · 0% GPU</SPAN>
+        </DIV>
+      </DIV>
+
+      <DIV style="background: #FFFFFF; border: 1px solid #E4E7EC; border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+        <DIV style="display: flex; align-items: center; gap: 10px">
+          <SPAN style="width: 24px; height: 24px; border-radius: 50%; border: 1px solid #D0D5DD; color: #344054; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">4</SPAN>
+          <H2 style="margin: 0; font-size: 15px; font-weight: 600">អក្សររត់ខ្មែរ <SPAN style="color: #475467; font-weight: 500">Subtitles</SPAN></H2>
+          <LABEL style="margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #344054">Hardsub
+            <INPUT type="checkbox" checked="" role="switch" style="width: 36px; height: 20px; accent-color: #444CE7"></INPUT>
+          </LABEL>
+        </DIV>
+        <DIV style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+          <LABEL style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: #344054">ទីតាំង · Position
+            <SELECT style="height: 36px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 0 8px; background: #FFFFFF; color: #101828"><OPTION>ខាងក្រោម · Bottom</OPTION></SELECT>
+          </LABEL>
+          <LABEL style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: #344054">ទំហំ · Size
+            <SELECT style="height: 36px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 0 8px; background: #FFFFFF; color: #101828"><OPTION>15%</OPTION></SELECT>
+          </LABEL>
+          <LABEL style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: #344054">Encoder
+            <SELECT style="height: 36px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 0 8px; background: #FFFFFF; color: #101828"><OPTION>Auto GPU</OPTION></SELECT>
+          </LABEL>
+        </DIV>
+        <A href="#" style="font-size: 13px; font-weight: 500; align-self: flex-start">មើលគំរូអក្សររត់ · Preview subtitle style</A>
+      </DIV>
+    </SECTION>
+
+    <SECTION aria-label="Script" style="flex: 1 1 480px; min-width: 0; background: #FFFFFF; border: 1px solid #E4E7EC; border-radius: 12px; display: flex; flex-direction: column; min-height: 860px">
+      <DIV style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid #E4E7EC">
+        <SPAN style="width: 24px; height: 24px; border-radius: 50%; border: 1px solid #D0D5DD; color: #344054; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">5</SPAN>
+        <H2 style="margin: 0; font-size: 15px; font-weight: 600">ស្គ្រីបអត្ថាធិប្បាយ <SPAN style="color: #475467; font-weight: 500">Script</SPAN></H2>
+        <SPAN style="font-size: 12px; color: #475467">0 ឃ្លា · 0 ពាក្យ</SPAN>
+        <DIV style="margin-left: auto; display: flex; gap: 6px; align-items: center">
+          <BUTTON style="height: 32px; border: 1px solid #D0D5DD; border-radius: 8px; background: #FFFFFF; color: #344054; padding: 0 10px; font-size: 13px; font-weight: 500">តម្រៀប · Sort</BUTTON>
+          <BUTTON style="height: 32px; border: 1px solid #D0D5DD; border-radius: 8px; background: #FFFFFF; color: #344054; padding: 0 10px; font-size: 13px; font-weight: 500">+ បន្ថែមឃ្លា</BUTTON>
+          <DIV role="group" aria-label="Text size" style="display: flex; align-items: center; border: 1px solid #D0D5DD; border-radius: 8px; height: 32px">
+            <BUTTON aria-label="Smaller text" style="border: none; background: transparent; width: 28px; color: #344054">A−</BUTTON>
+            <SPAN style="font-size: 12px; color: #475467; padding: 0 4px">13px</SPAN>
+            <BUTTON aria-label="Larger text" style="border: none; background: transparent; width: 28px; color: #344054">A+</BUTTON>
+          </DIV>
+        </DIV>
+      </DIV>
+      <DIV style="display: grid; grid-template-columns: 40px 110px minmax(0, 1fr) 56px; gap: 12px; padding: 8px 18px; background: #F9FAFB; border-bottom: 1px solid #E4E7EC; font-size: 12px; font-weight: 600; color: #475467">
+        <SPAN>#</SPAN><SPAN>ម៉ោង · Time</SPAN><SPAN>អត្ថបទអត្ថាធិប្បាយ · Narration (click to edit)</SPAN><SPAN style="text-align: right">ស្តាប់</SPAN>
+      </DIV>
+      <DIV style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 40px 24px; text-align: center">
+        <DIV style="width: 52px; height: 52px; border-radius: 12px; background: #EEF0FF; color: #444CE7; display: flex; align-items: center; justify-content: center">
+          <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M8 13h8M8 17h5"></path></svg>
+        </DIV>
+        <DIV style="display: flex; flex-direction: column; gap: 4px">
+          <DIV style="font-size: 16px; font-weight: 600">មិនទាន់មានស្គ្រីបនៅឡើយ</DIV>
+          <DIV style="font-size: 13px; color: #475467">No script yet. Finish steps 1–4, then generate.</DIV>
+        </DIV>
+        <OL style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; text-align: left; font-size: 13px; color: #344054; width: 100%; max-width: 360px">
+          <LI style="display: flex; gap: 10px; align-items: center; border: 1px solid #E4E7EC; border-radius: 8px; padding: 8px 12px"><SPAN style="font-weight: 600; color: #444CE7">1</SPAN>នាំចូលវីដេអូនៅខាងឆ្វេង</LI>
+          <LI style="display: flex; gap: 10px; align-items: center; border: 1px solid #E4E7EC; border-radius: 8px; padding: 8px 12px"><SPAN style="font-weight: 600; color: #444CE7">2</SPAN>ចុច «បង្កើតស្គ្រីប» ខាងក្រោម</LI>
+          <LI style="display: flex; gap: 10px; align-items: center; border: 1px solid #E4E7EC; border-radius: 8px; padding: 8px 12px"><SPAN style="font-weight: 600; color: #444CE7">3</SPAN>ឬចុច «+ បន្ថែមឃ្លា» ដើម្បីសរសេរដោយផ្ទាល់</LI>
+        </OL>
+      </DIV>
+      <DIV style="border-top: 1px solid #E4E7EC; padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; background: #FCFCFD; border-radius: 0 0 12px 12px">
+        <DIV style="display: flex; align-items: center; gap: 10px; font-size: 13px; color: #475467">
+          <SPAN style="width: 8px; height: 8px; border-radius: 50%; background: #12B76A"></SPAN>
+          ប្រព័ន្ធរួចរាល់ · Ready
+          <DIV style="flex: 1; height: 6px; border-radius: 999px; background: #EAECF0"><DIV style="width: 0%; height: 6px; border-radius: 999px; background: #444CE7"></DIV></DIV>
+          <SPAN style="font-variant-numeric: tabular-nums">0%</SPAN>
+        </DIV>
+        <DIV style="display: flex; gap: 8px; flex-wrap: wrap">
+          <BUTTON style="flex: 2 1 220px; height: 44px; border: none; border-radius: 8px; background: #444CE7; color: #FFFFFF; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path></svg>
+            បង្កើតស្គ្រីប · Generate script
+          </BUTTON>
+          <BUTTON disabled="" style="flex: 1 1 140px; height: 44px; border: 1px solid #E4E7EC; border-radius: 8px; background: #F9FAFB; color: #667085; font-weight: 500">ផលិតសំឡេង</BUTTON>
+          <BUTTON disabled="" style="flex: 1 1 140px; height: 44px; border: 1px solid #E4E7EC; border-radius: 8px; background: #F9FAFB; color: #667085; font-weight: 500">នាំចេញវីដេអូ</BUTTON>
+        </DIV>
+      </DIV>
+    </SECTION>
+  </DIV>
+</MAIN>
+</DIV>
+
+</body>
+</html>

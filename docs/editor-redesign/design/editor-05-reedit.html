@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="km">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5 · Re-edit one segment</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Hanuman:wght@400;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<style>body{margin:0;background:#0F0F11}</style>
+</head>
+<body>
+
+
+<DIV style="width: 1440px; height: 900px; background: #0F0F11">
+
+
+<DIV style="width: 1440px; height: 900px; position: relative; overflow: hidden; display: flex; flex-direction: column; background: #0F0F11; color: #EDEDF0; font-family: 'Inter','Hanuman',system-ui,sans-serif; font-size: 13px; line-height: 1.5; box-sizing: border-box">
+
+  <HEADER style="height: 48px; flex: 0 0 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid #2C2C33; background: #1B1B1F; box-sizing: border-box">
+    <A href="#" style="height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 6px; border-radius: 6px; color: #C8C8D0; text-decoration: none; font-size: 13px">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg>គម្រោង (Projects)</A>
+    <SPAN aria-hidden="true" style="width: 1px; height: 20px; background: #2C2C33"></SPAN>
+    <LABEL style="display: flex; align-items: center"><SPAN style="position: absolute; width: 1px; height: 1px; overflow: hidden">Project title</SPAN>
+      <INPUT value="របៀបបង្កើតគណនី Gmail" style="width: 240px; height: 32px; box-sizing: border-box; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 0 8px; color: #EDEDF0; font: inherit; font-size: 14px; font-weight: 600"></INPUT></LABEL>
+    <SPAN style="display: flex; align-items: center; gap: 6px; color: #A1A1AA; font-size: 13px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg>បានរក្សាទុក (Saved)</SPAN>
+    <DIV style="display: flex; gap: 2px; margin-left: 12px">
+      <BUTTON aria-label="Undo (Ctrl/Cmd+Z)" style="width: 32px; height: 32px; border: none; border-radius: 6px; background: transparent; color: #C8C8D0; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"></path><path d="M4 9h11a5 5 0 0 1 0 10h-3"></path></svg></BUTTON>
+      <BUTTON aria-label="Redo (Ctrl/Cmd+Shift+Z)" style="width: 32px; height: 32px; border: none; border-radius: 6px; background: transparent; color: #6B6B76; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"></path><path d="M20 9H9a5 5 0 0 0 0 10h3"></path></svg></BUTTON>
+    </DIV>
+    <DIV role="group" aria-label="Aspect preset" style="margin-left: auto; display: flex; background: #0F0F11; border: 1px solid #2C2C33; border-radius: 8px; padding: 2px">
+      
+        <BUTTON aria-pressed="false" style="height:26px;border:none;border-radius:6px;padding:0 10px;font:inherit;font-size:13px;cursor:pointer;background:transparent;color:#A1A1AA;font-weight:400">Original</BUTTON>
+      
+        <BUTTON aria-pressed="true" style="height:26px;border:none;border-radius:6px;padding:0 10px;font:inherit;font-size:13px;cursor:pointer;background:#2C2C33;color:#EDEDF0;font-weight:600">16:9</BUTTON>
+      
+        <BUTTON aria-pressed="false" style="height:26px;border:none;border-radius:6px;padding:0 10px;font:inherit;font-size:13px;cursor:pointer;background:transparent;color:#A1A1AA;font-weight:400">9:16</BUTTON>
+      
+    </DIV>
+    <BUTTON aria-label="Keyboard shortcuts" style="width: 32px; height: 32px; border: 1px solid #2C2C33; border-radius: 6px; background: transparent; color: #C8C8D0; font: inherit; font-weight: 600">?</BUTTON>
+    <BUTTON style="height: 32px; border: none; border-radius: 6px; background: #6D5DFC; color: #FFFFFF; padding: 0 14px; font: inherit; font-weight: 600; display: flex; align-items: center; gap: 6px; cursor: pointer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5"></path><path d="M4 20h16"></path></svg>នាំចេញ (Export)</BUTTON>
+  </HEADER>
+
+  <DIV style="height: 536px; flex: 0 0 536px; display: flex; min-height: 0">
+    <NAV aria-label="Panels" style="width: 56px; flex: 0 0 56px; background: #1B1B1F; border-right: 1px solid #2C2C33; display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 4px; box-sizing: border-box">
+      
+        <BUTTON aria-label="Media" aria-pressed="false" style="width:48px;height:52px;border:none;border-radius:6px;background:transparent;color:#A1A1AA;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:inherit;cursor:pointer;padding:0">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM3 9h18M8 5v4M16 5v4"></path></svg>
+          <SPAN style="font-size: 10px; line-height: 1.2">មេឌៀ</SPAN>
+        </BUTTON>
+      
+        <BUTTON aria-label="Script" aria-pressed="true" style="width:48px;height:52px;border:none;border-radius:6px;background:#2A2552;color:#D9D4FF;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:inherit;cursor:pointer;padding:0">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM9 11h7M9 15h7M9 7h3"></path></svg>
+          <SPAN style="font-size: 10px; line-height: 1.2">ស្គ្រីប</SPAN>
+        </BUTTON>
+      
+        <BUTTON aria-label="AI" aria-pressed="false" style="width:48px;height:52px;border:none;border-radius:6px;background:transparent;color:#A1A1AA;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:inherit;cursor:pointer;padding:0">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path></svg>
+          <SPAN style="font-size: 10px; line-height: 1.2">AI</SPAN>
+        </BUTTON>
+      
+        <BUTTON aria-label="Voice" aria-pressed="false" style="width:48px;height:52px;border:none;border-radius:6px;background:transparent;color:#A1A1AA;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:inherit;cursor:pointer;padding:0">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v11H9zM5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+          <SPAN style="font-size: 10px; line-height: 1.2">សំឡេង</SPAN>
+        </BUTTON>
+      
+        <BUTTON aria-label="Subtitle" aria-pressed="false" style="width:48px;height:52px;border:none;border-radius:6px;background:transparent;color:#A1A1AA;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:inherit;cursor:pointer;padding:0">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM7 14h4M13 14h4M7 10h10"></path></svg>
+          <SPAN style="font-size: 10px; line-height: 1.2">អក្សររត់</SPAN>
+        </BUTTON>
+      
+        <BUTTON aria-label="Export" aria-pressed="false" style="width:48px;height:52px;border:none;border-radius:6px;background:transparent;color:#A1A1AA;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:inherit;cursor:pointer;padding:0">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M4 20h16"></path></svg>
+          <SPAN style="font-size: 10px; line-height: 1.2">នាំចេញ</SPAN>
+        </BUTTON>
+      
+    </NAV>
+
+    <ASIDE style="width: 300px; flex: 0 0 300px; background: #17171B; border-right: 1px solid #2C2C33; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box">
+      <DIV style="height: 44px; flex: 0 0 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-bottom: 1px solid #2C2C33">
+        <SPAN style="font-size: 14px; font-weight: 600">ស្គ្រីប (Script)</SPAN>
+        <SPAN style="font-size: 12px; color: #A1A1AA">14 ឃ្លា · 04:21</SPAN>
+      </DIV>
+
+      
+
+      
+        <DIV style="flex: 1; overflow: hidden; display: flex; flex-direction: column">
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#1</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">00:01</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#86EFAC;background:#15321F;border:1px solid #2F8F55">រួចរាល់</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">សួស្តីអ្នកទាំងអស់គ្នា! ថ្ងៃនេះខ្ញុំនឹងបង្ហាញពីរបៀបបង្កើតគណនី Gmail ថ្មីមួយ ជាជំហានៗ។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#2</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">00:09</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#86EFAC;background:#15321F;border:1px solid #2F8F55">រួចរាល់</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">ជាដំបូង សូមបើកកម្មវិធី Chrome ហើយវាយ gmail.com នៅលើរបារអាសយដ្ឋាន។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 13px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:#221F3D;border-left:3px solid #6D5DFC">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#3</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">00:20</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#93B8FF;background:#16264A;border:1px solid #3B82F6">កំពុងផលិត 45%</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">នៅទំព័រចូលគណនី សូមចុចលើពាក្យ «បង្កើតគណនី» ពណ៌ខៀវ ដែលនៅខាងក្រោមប្រអប់ពាក្យសម្ងាត់។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#4</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">00:33</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#86EFAC;background:#15321F;border:1px solid #2F8F55">រួចរាល់</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">បន្ទាប់មក ជ្រើសរើស «សម្រាប់ផ្ទាល់ខ្លួន» ដើម្បីបង្កើតគណនីប្រើប្រាស់ខ្លួនឯង។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#5</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">00:46</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#FCD34D;background:#3A2C0C;border:1px solid #F59E0B">ត្រូវផលិតឡើងវិញ</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">សូមវាយនាមខ្លួន និងនាមត្រកូលរបស់អ្នកឱ្យបានត្រឹមត្រូវ រួចចុចប៊ូតុង «បន្ទាប់»។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#6</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">00:58</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#FCA5A5;background:#15321F;border:1px solid #EF4444">លើសពេល</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">ជ្រើសរើសថ្ងៃខែឆ្នាំកំណើត និងភេទរបស់អ្នក។ ព័ត៌មាននេះជួយការពារគណនី។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#7</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">01:12</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#86EFAC;background:#15321F;border:1px solid #2F8F55">រួចរាល់</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">ឥឡូវនេះ Gmail នឹងស្នើឈ្មោះអ៊ីមែលមួយចំនួន ឬអ្នកអាចបង្កើតឈ្មោះផ្ទាល់ខ្លួន។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#8</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">01:26</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#86EFAC;background:#15321F;border:1px solid #2F8F55">រួចរាល់</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">សូមបង្កើតពាក្យសម្ងាត់យ៉ាងតិច ៨ តួ ដែលមានអក្សរ លេខ និងសញ្ញាលាយគ្នា។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#9</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">01:43</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#86EFAC;background:#15321F;border:1px solid #2F8F55">រួចរាល់</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">វាយពាក្យសម្ងាត់ម្តងទៀតក្នុងប្រអប់ «បញ្ជាក់» ដើម្បីប្រាកដថាត្រឹមត្រូវ។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#10</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">02:02</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#86EFAC;background:#15321F;border:1px solid #2F8F55">រួចរាល់</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">បញ្ចូលលេខទូរស័ព្ទរបស់អ្នក ដើម្បីទទួលលេខកូដផ្ទៀងផ្ទាត់តាមសារ SMS។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#11</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">02:27</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#FCA5A5;background:#3A1515;border:1px solid #EF4444">បរាជ័យ</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">វាយលេខកូដ ៦ ខ្ទង់ដែលអ្នកទទួលបាន រួចចុច «ផ្ទៀងផ្ទាត់»។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#12</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">02:52</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#86EFAC;background:#15321F;border:1px solid #2F8F55">រួចរាល់</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">អ្នកអាចបន្ថែមអ៊ីមែលបម្រុង ដើម្បីងាយយកគណនីមកវិញពេលភ្លេចពាក្យសម្ងាត់។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#13</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">03:23</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#C8C8D0;background:#26262C;border:1px solid #55555F">ព្រាង</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">សូមអានលក្ខខណ្ឌប្រើប្រាស់ ហើយចុច «ខ្ញុំយល់ព្រម» ដើម្បីបញ្ចប់។</DIV>
+            </DIV>
+          
+            <DIV style="padding:8px 16px 8px 16px;border-bottom:1px solid #23232A;display:flex;flex-direction:column;gap:2px;flex:0 0 auto;background:transparent;border-left:none">
+              <DIV style="display: flex; align-items: center; gap: 8px">
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">#14</SPAN>
+                <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">03:58</SPAN>
+                <SPAN style="margin-left:auto;font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#C8C8D0;background:#26262C;border:1px solid #55555F">ព្រាង</SPAN>
+              </DIV>
+              <DIV style="font-size: 14px; line-height: 1.75; color: #EDEDF0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">អបអរសាទរ! ឥឡូវអ្នកមានគណនី Gmail ផ្ទាល់ខ្លួនហើយ។ សូមអរគុណដែលបានទស្សនា!</DIV>
+            </DIV>
+          
+        </DIV>
+      
+
+      
+
+      
+
+      
+    </ASIDE>
+
+    <SECTION aria-label="Preview" style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; background: #0F0F11">
+      <DIV style="flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative">
+        
+        
+          <DIV role="img" aria-label="Video frame: browser showing the Gmail sign-up form" style="position:relative;width:724px;height:407px;border-radius:4px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 0 0 1px #2C2C33">
+            <DIV style="height: 7%; min-height: 18px; background: #DEE1E6; display: flex; align-items: center; gap: 5px; padding: 0 10px"><SPAN style="width: 8px; height: 8px; border-radius: 50%; background: #FF5F57"></SPAN><SPAN style="width: 8px; height: 8px; border-radius: 50%; background: #FEBC2E"></SPAN><SPAN style="width: 8px; height: 8px; border-radius: 50%; background: #28C840"></SPAN><SPAN style="margin-left: 10px; flex: 1; height: 55%; border-radius: 6px; background: #FFFFFF"></SPAN></DIV>
+            <DIV style="flex: 1; display: flex; align-items: center; justify-content: center; background: #F1F3F4">
+              <DIV style="width: 52%; min-width: 150px; max-width: 280px; background: #FFFFFF; border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 9px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); box-sizing: border-box">
+                <DIV style="height: 10px; width: 40%; border-radius: 4px; background: #9AA0A6"></DIV>
+                <DIV style="height: 14px; width: 75%; border-radius: 4px; background: #3C4043"></DIV>
+                <DIV style="height: 30px; border-radius: 6px; border: 1px solid #DADCE0"></DIV>
+                <DIV style="height: 30px; border-radius: 6px; border: 1px solid #1A73E8; box-shadow: 0 0 0 1px #1A73E8"></DIV>
+                <DIV style="display: flex; justify-content: space-between; align-items: center"><DIV style="height: 9px; width: 38%; border-radius: 4px; background: #1A73E8"></DIV><DIV style="height: 28px; width: 30%; border-radius: 6px; background: #1A73E8"></DIV></DIV>
+              </DIV>
+            </DIV>
+            
+            <DIV style="position:absolute;left:8%;right:8%;bottom:7%;display:flex;justify-content:center;text-align:center">
+              <SPAN style="position:relative;color:#FFFFFF;font-size:16px;line-height:1.7;text-shadow:0 0 3px #000,0 0 3px #000,0 0 3px #000">នៅទំព័រចូលគណនី សូមចុចលើពាក្យ «បង្កើតគណនី» ពណ៌ខៀវ ដែលនៅខាងក្រោមប្រអប់ពាក្យសម្ងាត់។</SPAN>
+              
+            </DIV>
+          </DIV>
+        
+        
+      </DIV>
+      <DIV style="height: 48px; flex: 0 0 48px; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-top: 1px solid #2C2C33; background: #141417">
+        <SPAN style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #EDEDF0; min-width: 190px">00:24.40 <SPAN style="color: #8E8E99">/ 04:21.00</SPAN></SPAN>
+        <DIV style="flex: 1; display: flex; justify-content: center; gap: 4px">
+          <BUTTON aria-label="Previous frame" style="width: 32px; height: 32px; border: none; border-radius: 6px; background: transparent; color: #C8C8D0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14M18 6l-8 6 8 6z"></path></svg></BUTTON>
+          <BUTTON aria-label="Play" style="width: 36px; height: 36px; border: none; border-radius: 50%; background: #EDEDF0; color: #0F0F11; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"></path></svg></BUTTON>
+          <BUTTON aria-label="Next frame" style="width: 32px; height: 32px; border: none; border-radius: 6px; background: transparent; color: #C8C8D0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14M6 6l8 6-8 6z"></path></svg></BUTTON>
+        </DIV>
+        <BUTTON aria-label="Safe area guides" aria-pressed="false" style="width:32px;height:32px;border-radius:6px;display:flex;align-items:center;justify-content:center;border:1px solid transparent;background:transparent;color:#C8C8D0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="1"></rect><rect x="6" y="8" width="12" height="8" stroke-dasharray="2 2"></rect></svg></BUTTON>
+        <BUTTON style="height: 30px; border: 1px solid #2C2C33; border-radius: 6px; background: transparent; color: #C8C8D0; padding: 0 10px; font: inherit; font-size: 13px">Fit</BUTTON>
+      </DIV>
+    </SECTION>
+
+    <ASIDE aria-label="Inspector" style="width: 320px; flex: 0 0 320px; background: #17171B; border-left: 1px solid #2C2C33; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box">
+      <DIV style="height: 44px; flex: 0 0 44px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid #2C2C33">
+        <SPAN style="font-size: 14px; font-weight: 600">ឃ្លា #3 (Segment)</SPAN>
+        <SPAN style="font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;color:#93B8FF;background:#16264A;border:1px solid #3B82F6">កំពុងផលិត 45%</SPAN>
+      </DIV>
+
+      
+
+      
+        <DIV style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
+          <LABEL style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: #A1A1AA">អត្ថបទ (Text)
+            <TEXTAREA rows="4" style="resize:none;background:#0F0F11;border:1px solid #6D5DFC;box-shadow:0 0 0 3px rgba(109,93,252,0.25);border-radius:6px;padding:8px 10px;color:#EDEDF0;font-family:Hanuman,Inter,sans-serif;font-size:15px;line-height:1.8;font-weight:400">នៅទំព័រចូលគណនី សូមចុចលើពាក្យ «បង្កើតគណនី» ពណ៌ខៀវ ដែលនៅខាងក្រោមប្រអប់ពាក្យសម្ងាត់។</TEXTAREA></LABEL>
+          
+            <DIV style="display: flex; gap: 8px; align-items: center; font-size: 12px; color: #FCD34D"><SPAN style="width: 6px; height: 6px; border-radius: 50%; background: #F59E0B"></SPAN>អត្ថបទបានកែ · សំឡេងចាស់ត្រូវផលិតឡើងវិញ</DIV>
+          
+          <DIV style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+            <LABEL style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #A1A1AA">សំឡេង (Voice)
+              <SELECT style="height: 32px; background: #0F0F11; border: 1px solid #2C2C33; border-radius: 6px; padding: 0 8px; color: #EDEDF0; font: inherit; font-size: 13px"><OPTION>ពិសិដ្ឋ (ប្រុស)</OPTION></SELECT></LABEL>
+            <LABEL style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #A1A1AA">ល្បឿន (Speed)
+              <SPAN style="height: 32px; display: flex; align-items: center; gap: 8px"><INPUT type="range" min="0.5" max="2" step="0.01" value="1.06" style="flex: 1; min-width: 0; accent-color: #6D5DFC"></INPUT><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0; font-size: 12px">1.06×</SPAN></SPAN></LABEL>
+          </DIV>
+          <DIV style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-size: 12px; color: #A1A1AA">
+            <DIV style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 6px; padding: 6px 8px">ចាប់ផ្តើម<DIV style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">00:20.00</DIV></DIV>
+            <DIV style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 6px; padding: 6px 8px">បញ្ចប់<DIV style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">00:32.00</DIV></DIV>
+            <DIV style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 6px; padding: 6px 8px">សំឡេង<DIV style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">—</DIV></DIV>
+          </DIV>
+          <DIV style="display: flex; flex-direction: column; gap: 6px">
+            <SPAN style="font-size: 12px; font-weight: 600; color: #A1A1AA">ពេលសំឡេងវែងជាងចន្លោះ (Timing)</SPAN>
+            <DIV role="radiogroup" style="display: flex; background: #0F0F11; border: 1px solid #2C2C33; border-radius: 6px; padding: 2px">
+              <BUTTON role="radio" aria-checked="true" style="flex: 1; height: 28px; border: none; border-radius: 4px; background: #2C2C33; color: #EDEDF0; font: inherit; font-size: 12px; font-weight: 600">Fit to slot</BUTTON>
+              <BUTTON role="radio" aria-checked="false" style="flex: 1; height: 28px; border: none; border-radius: 4px; background: transparent; color: #A1A1AA; font: inherit; font-size: 12px">Push next</BUTTON>
+              <BUTTON role="radio" aria-checked="false" style="flex: 1; height: 28px; border: none; border-radius: 4px; background: transparent; color: #A1A1AA; font: inherit; font-size: 12px">Allow overlap</BUTTON>
+            </DIV>
+          </DIV>
+          <DIV style="display: flex; gap: 8px">
+            <BUTTON aria-label="Play segment" style="width: 36px; height: 36px; border: 1px solid #2C2C33; border-radius: 6px; background: #1B1B1F; color: #EDEDF0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"></path></svg></BUTTON>
+            <BUTTON style="flex:1;height:36px;border:none;border-radius:6px;position:relative;overflow:hidden;font:inherit;font-weight:600;color:#FFFFFF;background:#16264A"><SPAN style="position:absolute;left:0;top:0;bottom:0;width:45%;background:#3B82F6"></SPAN><SPAN style="position: relative">កំពុងផលិតឡើងវិញ… 45%</SPAN></BUTTON>
+          </DIV>
+        </DIV>
+      
+
+      
+
+      
+    </ASIDE>
+  </DIV>
+
+  <SECTION aria-label="Timeline" style="flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: #141417; border-top: 1px solid #2C2C33; position: relative">
+    <DIV aria-hidden="true" style="position: absolute; top: -3px; left: 0; right: 0; height: 5px; cursor: ns-resize"></DIV>
+    <DIV style="height: 40px; flex: 0 0 40px; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid #2C2C33; background: #1B1B1F">
+      
+        <BUTTON aria-label="Select" aria-pressed="true" style="height:28px;border:none;border-radius:6px;padding:0 8px;display:flex;align-items:center;gap:6px;font:inherit;font-size:13px;background:#2C2C33;color:#EDEDF0"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 8-6 2-2 6z"></path></svg>ជ្រើស (Select)</BUTTON>
+      
+        <BUTTON aria-label="Split" aria-pressed="false" style="height:28px;border:none;border-radius:6px;padding:0 8px;display:flex;align-items:center;gap:6px;font:inherit;font-size:13px;background:transparent;color:#C8C8D0"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M6 18L18 6M4 12h4M16 12h4"></path></svg>បំបែក (Split)</BUTTON>
+      
+        <BUTTON aria-label="Delete" aria-pressed="false" style="height:28px;border:none;border-radius:6px;padding:0 8px;display:flex;align-items:center;gap:6px;font:inherit;font-size:13px;background:transparent;color:#C8C8D0"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>លុប</BUTTON>
+      
+        <BUTTON aria-label="Ripple delete" aria-pressed="false" style="height:28px;border:none;border-radius:6px;padding:0 8px;display:flex;align-items:center;gap:6px;font:inherit;font-size:13px;background:transparent;color:#C8C8D0"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M6 7l1 13h6l1-13M17 10l3 3-3 3M14 13h6"></path></svg>Ripple</BUTTON>
+      
+      <SPAN aria-hidden="true" style="width: 1px; height: 20px; background: #2C2C33; margin: 0 6px"></SPAN>
+      <BUTTON aria-pressed="true" style="height: 28px; border: 1px solid #6D5DFC; border-radius: 6px; background: #2A2552; color: #D9D4FF; padding: 0 10px; font: inherit; font-size: 13px; display: flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3v8a6 6 0 0 0 12 0V3M6 7h4M14 7h4"></path></svg>Snap</BUTTON>
+      <DIV style="display: flex; align-items: center; gap: 8px; margin-left: 12px; color: #A1A1AA">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M8 11h6M20 20l-4-4"></path></svg>
+        <INPUT type="range" aria-label="Timeline zoom" value="40" style="width: 120px; accent-color: #6D5DFC"></INPUT>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M8 11h6M11 8v6M20 20l-4-4"></path></svg>
+      </DIV>
+      <DIV style="margin-left: auto; display: flex; align-items: center; gap: 10px">
+        <SPAN style="font-size:13px;color:#FCD34D">កំពុងផលិត #3 ឡើងវិញ · 3 ឃ្លាត្រូវការសំឡេង</SPAN>
+        
+          <BUTTON style="height: 28px; border: none; border-radius: 6px; background: #6D5DFC; color: #FFFFFF; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600">ផលិតទាំងអស់ (Generate all)</BUTTON>
+        
+      </DIV>
+    </DIV>
+
+    <DIV style="flex: 1; display: flex; min-height: 0">
+      <DIV style="width: 140px; flex: 0 0 140px; border-right: 1px solid #2C2C33; background: #1B1B1F; display: flex; flex-direction: column">
+        <DIV style="height: 28px; border-bottom: 1px solid #2C2C33"></DIV>
+        
+          <DIV style="height:44px;box-sizing:border-box;border-bottom:1px solid #23232A;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 10px">
+            <SPAN style="font-size: 12px; font-weight: 700; letter-spacing: 0.01em; color: #C8C8D0; white-space: nowrap">SUB</SPAN>
+            <SPAN style="display: flex; gap: 2px; color: #8E8E99">
+              <BUTTON aria-label="Lock track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="1"></rect><path d="M8 11V8a4 4 0 0 1 8 0"></path></svg></BUTTON>
+              <BUTTON aria-label="Mute track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"></path><path d="M17 9a4 4 0 0 1 0 6"></path></svg></BUTTON>
+              <BUTTON aria-label="Hide track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></BUTTON>
+            </SPAN>
+          </DIV>
+        
+          <DIV style="height:64px;box-sizing:border-box;border-bottom:1px solid #23232A;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 10px">
+            <SPAN style="font-size: 12px; font-weight: 700; letter-spacing: 0.01em; color: #C8C8D0; white-space: nowrap">VOICE</SPAN>
+            <SPAN style="display: flex; gap: 2px; color: #8E8E99">
+              <BUTTON aria-label="Lock track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="1"></rect><path d="M8 11V8a4 4 0 0 1 8 0"></path></svg></BUTTON>
+              <BUTTON aria-label="Mute track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"></path><path d="M17 9a4 4 0 0 1 0 6"></path></svg></BUTTON>
+              <BUTTON aria-label="Hide track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></BUTTON>
+            </SPAN>
+          </DIV>
+        
+          <DIV style="height:68px;box-sizing:border-box;border-bottom:1px solid #23232A;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 10px">
+            <SPAN style="font-size: 12px; font-weight: 700; letter-spacing: 0.01em; color: #C8C8D0; white-space: nowrap">VIDEO</SPAN>
+            <SPAN style="display: flex; gap: 2px; color: #8E8E99">
+              <BUTTON aria-label="Lock track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="1"></rect><path d="M8 11V8a4 4 0 0 1 8 0"></path></svg></BUTTON>
+              <BUTTON aria-label="Mute track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"></path><path d="M17 9a4 4 0 0 1 0 6"></path></svg></BUTTON>
+              <BUTTON aria-label="Hide track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></BUTTON>
+            </SPAN>
+          </DIV>
+        
+          <DIV style="height:44px;box-sizing:border-box;border-bottom:1px solid #23232A;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 10px">
+            <SPAN style="font-size: 12px; font-weight: 700; letter-spacing: 0.01em; color: #C8C8D0; white-space: nowrap">ORIGINAL AUDIO</SPAN>
+            <SPAN style="display: flex; gap: 2px; color: #8E8E99">
+              <BUTTON aria-label="Lock track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="1"></rect><path d="M8 11V8a4 4 0 0 1 8 0"></path></svg></BUTTON>
+              <BUTTON aria-label="Mute track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"></path><path d="M17 9a4 4 0 0 1 0 6"></path></svg></BUTTON>
+              <BUTTON aria-label="Hide track" style="width: 22px; height: 22px; border: none; background: transparent; color: inherit; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></BUTTON>
+            </SPAN>
+          </DIV>
+        
+      </DIV>
+
+      <DIV style="flex: 1; min-width: 0; position: relative; overflow: hidden">
+        <DIV style="height: 28px; border-bottom: 1px solid #2C2C33; position: relative; background: #17171B">
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:0%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>00:00</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:5.555555555555555%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:11.11111111111111%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>00:10</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:16.666666666666664%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:22.22222222222222%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>00:20</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:27.77777777777778%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:33.33333333333333%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>00:30</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:38.88888888888889%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:44.44444444444444%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>00:40</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:50%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:55.55555555555556%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>00:50</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:61.111111111111114%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:66.66666666666666%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>01:00</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:72.22222222222221%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:77.77777777777779%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>01:10</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:83.33333333333334%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:88.88888888888889%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>01:20</SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:94.44444444444444%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:6px;background:#4A4A55"></SPAN></SPAN>
+          
+            <SPAN style="position:absolute;top:0;bottom:0;left:100%;padding-left:4px;font-family:JetBrains Mono,monospace;font-size:12px;color:#A1A1AA;line-height:26px"><SPAN style="position:absolute;left:0;bottom:0;width:1px;height:12px;background:#4A4A55"></SPAN>01:30</SPAN>
+          
+        </DIV>
+
+        <DIV style="height: 44px; border-bottom: 1px solid #23232A; position: relative">
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:1.1111111111111112%;width:7.777777777777779%;box-sizing:border-box;background:#2A2552;border:1px solid #5144C9;border-radius:4px;padding:0 8px;display:flex;align-items:center;color:#E4E0FF;overflow:hidden"><SPAN style="font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">សួស្តីអ្នកទាំងអស់គ្នា! ថ្ងៃនេះខ្ញុំនឹងបង្ហាញពីរបៀបបង្កើតគណនី Gmail ថ្មីមួយ ជាជំហានៗ។</SPAN></DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:10%;width:11.11111111111111%;box-sizing:border-box;background:#2A2552;border:1px solid #5144C9;border-radius:4px;padding:0 8px;display:flex;align-items:center;color:#E4E0FF;overflow:hidden"><SPAN style="font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">ជាដំបូង សូមបើកកម្មវិធី Chrome ហើយវាយ gmail.com នៅលើរបារអាសយដ្ឋាន។</SPAN></DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:22.22222222222222%;width:13.333333333333336%;box-sizing:border-box;background:#2A2552;border:1px solid #FFFFFF;border-radius:4px;padding:0 8px;display:flex;align-items:center;color:#E4E0FF;overflow:hidden"><SPAN style="font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">នៅទំព័រចូលគណនី សូមចុចលើពាក្យ «បង្កើតគណនី» ពណ៌ខៀវ ដែលនៅខាងក្រោមប្រអប់ពាក្យសម្ងាត់។</SPAN></DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:36.666666666666664%;width:13.333333333333336%;box-sizing:border-box;background:#2A2552;border:1px solid #5144C9;border-radius:4px;padding:0 8px;display:flex;align-items:center;color:#E4E0FF;overflow:hidden"><SPAN style="font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">បន្ទាប់មក ជ្រើសរើស «សម្រាប់ផ្ទាល់ខ្លួន» ដើម្បីបង្កើតគណនីប្រើប្រាស់ខ្លួនឯង។</SPAN></DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:51.11111111111111%;width:12.222222222222221%;box-sizing:border-box;background:#2A2552;border:1px solid #5144C9;border-radius:4px;padding:0 8px;display:flex;align-items:center;color:#E4E0FF;overflow:hidden"><SPAN style="font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">សូមវាយនាមខ្លួន និងនាមត្រកូលរបស់អ្នកឱ្យបានត្រឹមត្រូវ រួចចុចប៊ូតុង «បន្ទាប់»។</SPAN></DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:64.44444444444444%;width:13.333333333333343%;box-sizing:border-box;background:#2A2552;border:1px solid #5144C9;border-radius:4px;padding:0 8px;display:flex;align-items:center;color:#E4E0FF;overflow:hidden"><SPAN style="font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">ជ្រើសរើសថ្ងៃខែឆ្នាំកំណើត និងភេទរបស់អ្នក។ ព័ត៌មាននេះជួយការពារគណនី។</SPAN></DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:80%;width:13.333333333333329%;box-sizing:border-box;background:#2A2552;border:1px solid #5144C9;border-radius:4px;padding:0 8px;display:flex;align-items:center;color:#E4E0FF;overflow:hidden"><SPAN style="font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">ឥឡូវនេះ Gmail នឹងស្នើឈ្មោះអ៊ីមែលមួយចំនួន ឬអ្នកអាចបង្កើតឈ្មោះផ្ទាល់ខ្លួន។</SPAN></DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:95.55555555555556%;width:4.444444444444443%;box-sizing:border-box;background:#2A2552;border:1px solid #5144C9;border-radius:4px;padding:0 8px;display:flex;align-items:center;color:#E4E0FF;overflow:hidden"><SPAN style="font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">សូមបង្កើតពាក្យសម្ងាត់យ៉ាងតិច ៨ តួ ដែលមានអក្សរ លេខ និងសញ្ញាលាយគ្នា។</SPAN></DIV>
+          
+        </DIV>
+
+        <DIV style="height: 64px; border-bottom: 1px solid #23232A; position: relative">
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:1.1111111111111112%;width:7.777777777777779%;box-sizing:border-box;background:#15321F;border:1px solid #2F8F55;border-radius:4px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <SPAN style="display:none"></SPAN>
+              <SPAN style="position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden"><SPAN style="width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#22C55E"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">#1</SPAN><SPAN style="color: #86EFAC">6.4s</SPAN></SPAN>
+              
+                <svg aria-hidden="true" viewBox="0 0 120 40" preserveAspectRatio="none" style="position: relative; flex: 1; width: 100%; min-height: 0"><path d="M1.3 15.2V24.8M3.9 13.6V26.4M6.5 15.3V24.7M9.1 15.0V25.0M11.7 9.3V30.7M14.3 10.0V30.0M17.0 16.3V23.7M19.6 12.7V27.3M22.2 7.8V32.2M24.8 9.1V30.9M27.4 14.1V25.9M30.0 18.5V21.5M32.6 12.4V27.6M35.2 15.5V24.5M37.8 18.5V21.5M40.4 18.5V21.5M43.0 16.2V23.8M45.7 16.0V24.0M48.3 14.8V25.2M50.9 13.6V26.4M53.5 18.5V21.5M56.1 18.5V21.5M58.7 5.9V34.1M61.3 7.8V32.2M63.9 11.0V29.0M66.5 9.2V30.8M69.1 18.3V21.7M71.7 14.1V25.9M74.3 12.6V27.4M77.0 12.7V27.3M79.6 18.5V21.5M82.2 18.5V21.5M84.8 14.4V25.6M87.4 17.3V22.7M90.0 16.9V23.1M92.6 8.1V31.9M95.2 9.0V31.0M97.8 9.2V30.8M100.4 15.6V24.4M103.0 5.1V34.9M105.7 17.0V23.0M108.3 11.4V28.6M110.9 8.7V31.3M113.5 18.5V21.5M116.1 12.2V27.8M118.7 18.5V21.5" stroke="#4ADE80" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path></svg>
+              
+              
+            </DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:10%;width:11.11111111111111%;box-sizing:border-box;background:#15321F;border:1px solid #2F8F55;border-radius:4px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <SPAN style="display:none"></SPAN>
+              <SPAN style="position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden"><SPAN style="width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#22C55E"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">#2</SPAN><SPAN style="color: #86EFAC">9.4s</SPAN></SPAN>
+              
+                <svg aria-hidden="true" viewBox="0 0 120 40" preserveAspectRatio="none" style="position: relative; flex: 1; width: 100%; min-height: 0"><path d="M1.3 18.5V21.5M3.9 16.8V23.2M6.5 10.5V29.5M9.1 16.7V23.3M11.7 16.1V23.9M14.3 17.3V22.7M17.0 18.5V21.5M19.6 18.5V21.5M22.2 8.9V31.1M24.8 11.4V28.6M27.4 18.4V21.6M30.0 15.7V24.3M32.6 18.5V21.5M35.2 14.1V25.9M37.8 11.4V28.6M40.4 14.0V26.0M43.0 14.8V25.2M45.7 13.7V26.3M48.3 15.1V24.9M50.9 10.5V29.5M53.5 18.0V22.0M56.1 15.9V24.1M58.7 12.7V27.3M61.3 18.5V21.5M63.9 16.2V23.8M66.5 18.5V21.5M69.1 17.6V22.4M71.7 17.0V23.0M74.3 10.8V29.2M77.0 10.5V29.5M79.6 18.5V21.5M82.2 9.0V31.0M84.8 18.5V21.5M87.4 16.0V24.0M90.0 15.5V24.5M92.6 17.7V22.3M95.2 15.7V24.3M97.8 13.9V26.1M100.4 14.5V25.5M103.0 9.3V30.7M105.7 5.2V34.8M108.3 10.5V29.5M110.9 11.5V28.5M113.5 9.7V30.3M116.1 18.4V21.6M118.7 12.1V27.9" stroke="#4ADE80" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path></svg>
+              
+              
+            </DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:22.22222222222222%;width:13.333333333333336%;box-sizing:border-box;background:#16264A;border:2px solid #FFFFFF;border-radius:4px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <SPAN style="position:absolute;left:0;top:0;bottom:0;width:45%;background:rgba(59,130,246,0.28)"></SPAN>
+              <SPAN style="position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden"><SPAN style="width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#3B82F6"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">#3</SPAN><SPAN style="color: #93B8FF">កំពុងផលិត 45%</SPAN></SPAN>
+              
+              
+                <SPAN style="position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: #FFFFFF; border-radius: 4px 0 0 4px"></SPAN>
+                <SPAN style="position: absolute; right: 0; top: 0; bottom: 0; width: 6px; background: #FFFFFF; border-radius: 0 4px 4px 0"></SPAN>
+              
+            </DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:36.666666666666664%;width:13.333333333333336%;box-sizing:border-box;background:#15321F;border:1px solid #2F8F55;border-radius:4px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <SPAN style="display:none"></SPAN>
+              <SPAN style="position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden"><SPAN style="width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#22C55E"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">#4</SPAN><SPAN style="color: #86EFAC">11.4s</SPAN></SPAN>
+              
+                <svg aria-hidden="true" viewBox="0 0 120 40" preserveAspectRatio="none" style="position: relative; flex: 1; width: 100%; min-height: 0"><path d="M1.3 18.0V22.0M3.9 18.5V21.5M6.5 16.2V23.8M9.1 17.3V22.7M11.7 14.5V25.5M14.3 12.7V27.3M17.0 15.0V25.0M19.6 16.2V23.8M22.2 8.1V31.9M24.8 7.1V32.9M27.4 10.4V29.6M30.0 18.5V21.5M32.6 15.4V24.6M35.2 15.4V24.6M37.8 12.2V27.8M40.4 14.7V25.3M43.0 18.0V22.0M45.7 13.7V26.3M48.3 12.4V27.6M50.9 11.5V28.5M53.5 10.4V29.6M56.1 7.9V32.1M58.7 18.5V21.5M61.3 15.1V24.9M63.9 9.1V30.9M66.5 10.3V29.7M69.1 14.0V26.0M71.7 9.0V31.0M74.3 15.9V24.1M77.0 14.5V25.5M79.6 16.3V23.7M82.2 17.3V22.7M84.8 17.8V22.2M87.4 16.4V23.6M90.0 18.1V21.9M92.6 15.3V24.7M95.2 14.8V25.2M97.8 16.7V23.3M100.4 16.0V24.0M103.0 16.5V23.5M105.7 14.8V25.2M108.3 18.3V21.7M110.9 16.7V23.3M113.5 15.4V24.6M116.1 18.5V21.5M118.7 18.3V21.7" stroke="#4ADE80" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path></svg>
+              
+              
+            </DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:51.11111111111111%;width:12.222222222222221%;box-sizing:border-box;background:#3A2C0C;border:1px solid #F59E0B;border-radius:4px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <SPAN style="display:none"></SPAN>
+              <SPAN style="position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden"><SPAN style="width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#F59E0B"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">#5</SPAN><SPAN style="color: #FCD34D">ត្រូវផលិតឡើងវិញ</SPAN></SPAN>
+              
+                <svg aria-hidden="true" viewBox="0 0 120 40" preserveAspectRatio="none" style="position: relative; flex: 1; width: 100%; min-height: 0"><path d="M1.3 17.6V22.4M3.9 15.8V24.2M6.5 18.2V21.8M9.1 18.5V21.5M11.7 14.5V25.5M14.3 12.8V27.2M17.0 18.2V21.8M19.6 9.1V30.9M22.2 8.7V31.3M24.8 17.7V22.3M27.4 18.5V21.5M30.0 15.4V24.6M32.6 18.5V21.5M35.2 17.8V22.2M37.8 17.3V22.7M40.4 10.1V29.9M43.0 9.6V30.4M45.7 17.3V22.7M48.3 17.7V22.3M50.9 15.4V24.6M53.5 9.9V30.1M56.1 18.5V21.5M58.7 12.7V27.3M61.3 18.5V21.5M63.9 14.7V25.3M66.5 17.0V23.0M69.1 16.1V23.9M71.7 18.5V21.5M74.3 6.6V33.4M77.0 6.2V33.8M79.6 7.8V32.2M82.2 12.5V27.5M84.8 18.5V21.5M87.4 11.4V28.6M90.0 18.3V21.7M92.6 17.1V22.9M95.2 11.1V28.9M97.8 14.3V25.7M100.4 16.6V23.4M103.0 14.3V25.7M105.7 15.3V24.7M108.3 18.5V21.5M110.9 6.3V33.7M113.5 14.7V25.3M116.1 12.9V27.1M118.7 16.0V24.0" stroke="#C9922A" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path></svg>
+              
+              
+            </DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:64.44444444444444%;width:13.333333333333343%;box-sizing:border-box;background:#15321F;border:1px solid #EF4444;border-radius:4px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <SPAN style="display:none"></SPAN>
+              <SPAN style="position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden"><SPAN style="width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#EF4444"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">#6</SPAN><SPAN style="color: #FCA5A5">លើសពេល</SPAN></SPAN>
+              
+                <svg aria-hidden="true" viewBox="0 0 120 40" preserveAspectRatio="none" style="position: relative; flex: 1; width: 100%; min-height: 0"><path d="M1.3 16.7V23.3M3.9 15.1V24.9M6.5 16.1V23.9M9.1 11.8V28.2M11.7 18.0V22.0M14.3 17.2V22.8M17.0 13.9V26.1M19.6 9.4V30.6M22.2 12.6V27.4M24.8 14.8V25.2M27.4 14.6V25.4M30.0 7.4V32.6M32.6 15.4V24.6M35.2 13.5V26.5M37.8 10.5V29.5M40.4 6.2V33.8M43.0 12.2V27.8M45.7 13.5V26.5M48.3 12.4V27.6M50.9 15.6V24.4M53.5 16.9V23.1M56.1 13.8V26.2M58.7 15.2V24.8M61.3 17.1V22.9M63.9 15.0V25.0M66.5 18.5V21.5M69.1 15.4V24.6M71.7 16.4V23.6M74.3 14.2V25.8M77.0 18.3V21.7M79.6 13.6V26.4M82.2 16.7V23.3M84.8 9.8V30.2M87.4 15.6V24.4M90.0 18.5V21.5M92.6 15.2V24.8M95.2 16.8V23.2M97.8 10.7V29.3M100.4 12.3V27.7M103.0 8.9V31.1M105.7 11.3V28.7M108.3 14.3V25.7M110.9 12.5V27.5M113.5 15.5V24.5M116.1 15.2V24.8M118.7 18.5V21.5" stroke="#4ADE80" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path></svg>
+              
+              
+            </DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:80%;width:13.333333333333329%;box-sizing:border-box;background:#15321F;border:1px solid #2F8F55;border-radius:4px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <SPAN style="display:none"></SPAN>
+              <SPAN style="position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden"><SPAN style="width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#22C55E"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">#7</SPAN><SPAN style="color: #86EFAC">11.4s</SPAN></SPAN>
+              
+                <svg aria-hidden="true" viewBox="0 0 120 40" preserveAspectRatio="none" style="position: relative; flex: 1; width: 100%; min-height: 0"><path d="M1.3 18.5V21.5M3.9 17.6V22.4M6.5 13.3V26.7M9.1 9.2V30.8M11.7 18.5V21.5M14.3 9.6V30.4M17.0 13.4V26.6M19.6 7.6V32.4M22.2 7.4V32.6M24.8 12.5V27.5M27.4 10.7V29.3M30.0 15.9V24.1M32.6 18.5V21.5M35.2 16.1V23.9M37.8 15.5V24.5M40.4 18.5V21.5M43.0 16.0V24.0M45.7 13.7V26.3M48.3 15.7V24.3M50.9 13.7V26.3M53.5 15.2V24.8M56.1 18.5V21.5M58.7 12.0V28.0M61.3 18.5V21.5M63.9 13.6V26.4M66.5 18.5V21.5M69.1 7.5V32.5M71.7 10.7V29.3M74.3 11.9V28.1M77.0 16.8V23.2M79.6 18.5V21.5M82.2 18.5V21.5M84.8 17.2V22.8M87.4 15.0V25.0M90.0 15.0V25.0M92.6 8.4V31.6M95.2 14.4V25.6M97.8 14.4V25.6M100.4 5.0V35.0M103.0 12.4V27.6M105.7 13.7V26.3M108.3 18.0V22.0M110.9 9.6V30.4M113.5 14.2V25.8M116.1 11.9V28.1M118.7 18.5V21.5" stroke="#4ADE80" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path></svg>
+              
+              
+            </DIV>
+          
+            <DIV style="position:absolute;top:5px;bottom:5px;left:95.55555555555556%;width:4.444444444444443%;box-sizing:border-box;background:#15321F;border:1px solid #2F8F55;border-radius:4px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <SPAN style="display:none"></SPAN>
+              <SPAN style="position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden"><SPAN style="width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#22C55E"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">#8</SPAN><SPAN style="color: #86EFAC">14.4s</SPAN></SPAN>
+              
+                <svg aria-hidden="true" viewBox="0 0 120 40" preserveAspectRatio="none" style="position: relative; flex: 1; width: 100%; min-height: 0"><path d="M1.3 16.5V23.5M3.9 12.7V27.3M6.5 10.0V30.0M9.1 9.3V30.7M11.7 14.8V25.2M14.3 7.7V32.3M17.0 14.5V25.5M19.6 18.5V21.5M22.2 10.1V29.9M24.8 18.4V21.6M27.4 12.3V27.7M30.0 14.4V25.6M32.6 14.9V25.1M35.2 15.6V24.4M37.8 13.7V26.3M40.4 7.4V32.6M43.0 16.9V23.1M45.7 13.3V26.7M48.3 10.9V29.1M50.9 17.3V22.7M53.5 10.4V29.6M56.1 18.5V21.5M58.7 13.0V27.0M61.3 17.6V22.4M63.9 14.4V25.6M66.5 15.0V25.0M69.1 14.9V25.1M71.7 10.4V29.6M74.3 6.7V33.3M77.0 7.0V33.0M79.6 18.1V21.9M82.2 8.9V31.1M84.8 13.4V26.6M87.4 14.4V25.6M90.0 18.5V21.5M92.6 13.8V26.2M95.2 14.7V25.3M97.8 18.5V21.5M100.4 8.1V31.9M103.0 9.3V30.7M105.7 16.6V23.4M108.3 12.0V28.0M110.9 18.3V21.7M113.5 13.4V26.6M116.1 14.3V25.7M118.7 17.7V22.3" stroke="#4ADE80" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path></svg>
+              
+              
+            </DIV>
+          
+          <DIV style="position:absolute;top:5px;bottom:5px;left:77.77777777777779%;width:2.8888888888888715%;box-sizing:border-box;border:1px solid #EF4444;border-left:none;border-radius:0 4px 4px 0;background:repeating-linear-gradient(135deg,#EF4444 0 4px,#4A1515 4px 8px)"></DIV>
+        </DIV>
+
+        <DIV style="height: 68px; border-bottom: 1px solid #23232A; position: relative">
+          
+            <DIV style="position:absolute;top:4px;bottom:4px;left:0;width:calc(53.333333333333336% - 1px);box-sizing:border-box;border-radius:4px;border:1px solid #4A4A55;background:repeating-linear-gradient(90deg,#D5D9DF 0 84px,#0F0F11 84px 86px);overflow:hidden"><SPAN style="position: absolute; left: 6px; top: 4px; font-size: 11px; color: #FFFFFF; background: rgba(15,15,17,0.8); border-radius: 3px; padding: 0 5px">Clip A · 00:00–00:48</SPAN></DIV>
+          
+            <DIV style="position:absolute;top:4px;bottom:4px;left:calc(53.333333333333336% + 1px);right:0;box-sizing:border-box;border-radius:4px;border:1px solid #4A4A55;background:repeating-linear-gradient(90deg,#D5D9DF 0 84px,#0F0F11 84px 86px);overflow:hidden"><SPAN style="position: absolute; left: 6px; top: 4px; font-size: 11px; color: #FFFFFF; background: rgba(15,15,17,0.8); border-radius: 3px; padding: 0 5px">Clip B · 00:48–04:21</SPAN></DIV>
+          
+        </DIV>
+
+        <DIV style="height: 44px; position: relative">
+          
+            <DIV style="position: absolute; left: 0; right: 0; top: 4px; bottom: 4px; border-radius: 4px; background: #16302A; border: 1px solid #2E6B5A; overflow: hidden; display: flex; align-items: center">
+              <svg aria-hidden="true" viewBox="0 0 400 40" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0.7 18.0V22.0M2.0 17.6V22.4M3.3 13.4V26.6M4.7 15.7V24.3M6.0 13.2V26.8M7.3 12.5V27.5M8.7 12.9V27.1M10.0 17.3V22.7M11.3 14.5V25.5M12.7 13.7V26.3M14.0 13.1V26.9M15.3 12.8V27.2M16.7 17.5V22.5M18.0 16.5V23.5M19.3 17.6V22.4M20.7 16.8V23.2M22.0 17.8V22.2M23.3 15.6V24.4M24.7 15.0V25.0M26.0 12.3V27.7M27.3 15.3V24.7M28.7 17.4V22.6M30.0 14.9V25.1M31.3 17.2V22.8M32.7 16.3V23.7M34.0 17.2V22.8M35.3 16.3V23.7M36.7 12.4V27.6M38.0 15.0V25.0M39.3 13.1V26.9M40.7 15.3V24.7M42.0 13.7V26.3M43.3 12.4V27.6M44.7 12.4V27.6M46.0 15.1V24.9M47.3 15.4V24.6M48.7 17.7V22.3M50.0 13.4V26.6M51.3 14.8V25.2M52.7 15.1V24.9M54.0 14.2V25.8M55.3 14.2V25.8M56.7 14.3V25.7M58.0 14.7V25.3M59.3 15.8V24.2M60.7 16.5V23.5M62.0 14.0V26.0M63.3 15.8V24.2M64.7 13.5V26.5M66.0 12.7V27.3M67.3 17.6V22.4M68.7 16.6V23.4M70.0 15.7V24.3M71.3 14.4V25.6M72.7 14.7V25.3M74.0 14.6V25.4M75.3 16.4V23.6M76.7 15.5V24.5M78.0 13.5V26.5M79.3 14.7V25.3M80.7 17.9V22.1M82.0 15.0V25.0M83.3 12.9V27.1M84.7 17.3V22.7M86.0 16.1V23.9M87.3 12.4V27.6M88.7 12.5V27.5M90.0 12.3V27.7M91.3 15.1V24.9M92.7 16.9V23.1M94.0 15.9V24.1M95.3 12.8V27.2M96.7 15.4V24.6M98.0 13.4V26.6M99.3 13.9V26.1M100.7 14.9V25.1M102.0 17.4V22.6M103.3 15.1V24.9M104.7 17.2V22.8M106.0 12.1V27.9M107.3 12.4V27.6M108.7 13.3V26.7M110.0 17.3V22.7M111.3 12.3V27.7M112.7 15.6V24.4M114.0 17.2V22.8M115.3 17.7V22.3M116.7 12.5V27.5M118.0 16.0V24.0M119.3 17.5V22.5M120.7 16.3V23.7M122.0 14.3V25.7M123.3 17.8V22.2M124.7 17.9V22.1M126.0 15.0V25.0M127.3 15.7V24.3M128.7 14.3V25.7M130.0 14.1V25.9M131.3 13.7V26.3M132.7 15.4V24.6M134.0 15.1V24.9M135.3 12.6V27.4M136.7 15.9V24.1M138.0 17.7V22.3M139.3 15.8V24.2M140.7 12.4V27.6M142.0 14.1V25.9M143.3 14.4V25.6M144.7 13.3V26.7M146.0 16.6V23.4M147.3 12.4V27.6M148.7 12.7V27.3M150.0 15.4V24.6M151.3 14.2V25.8M152.7 14.5V25.5M154.0 13.1V26.9M155.3 16.1V23.9M156.7 14.6V25.4M158.0 17.0V23.0M159.3 14.1V25.9M160.7 14.3V25.7M162.0 17.0V23.0M163.3 16.0V24.0M164.7 15.5V24.5M166.0 15.3V24.7M167.3 15.5V24.5M168.7 16.1V23.9M170.0 12.6V27.4M171.3 13.0V27.0M172.7 17.9V22.1M174.0 12.7V27.3M175.3 15.7V24.3M176.7 13.3V26.7M178.0 16.8V23.2M179.3 17.1V22.9M180.7 16.7V23.3M182.0 15.5V24.5M183.3 12.4V27.6M184.7 17.9V22.1M186.0 14.2V25.8M187.3 13.6V26.4M188.7 15.1V24.9M190.0 16.2V23.8M191.3 13.3V26.7M192.7 15.5V24.5M194.0 14.0V26.0M195.3 13.6V26.4M196.7 14.3V25.7M198.0 14.2V25.8M199.3 17.9V22.1M200.7 14.3V25.7M202.0 12.8V27.2M203.3 15.7V24.3M204.7 15.9V24.1M206.0 14.8V25.2M207.3 14.8V25.2M208.7 14.9V25.1M210.0 16.8V23.2M211.3 15.9V24.1M212.7 13.7V26.3M214.0 17.9V22.1M215.3 13.0V27.0M216.7 12.2V27.8M218.0 15.1V24.9M219.3 14.0V26.0M220.7 12.6V27.4M222.0 12.5V27.5M223.3 14.2V25.8M224.7 17.3V22.7M226.0 16.3V23.7M227.3 12.3V27.7M228.7 12.6V27.4M230.0 13.4V26.6M231.3 13.1V26.9M232.7 13.7V26.3M234.0 16.2V23.8M235.3 17.1V22.9M236.7 13.0V27.0M238.0 13.0V27.0M239.3 17.0V23.0M240.7 15.2V24.8M242.0 13.6V26.4M243.3 17.4V22.6M244.7 16.1V23.9M246.0 15.5V24.5M247.3 16.1V23.9M248.7 16.6V23.4M250.0 17.9V22.1M251.3 14.1V25.9M252.7 13.9V26.1M254.0 16.7V23.3M255.3 15.6V24.4M256.7 16.7V23.3M258.0 15.1V24.9M259.3 14.1V25.9M260.7 17.4V22.6M262.0 12.4V27.6M263.3 16.9V23.1M264.7 14.1V25.9M266.0 13.2V26.8M267.3 13.5V26.5M268.7 17.3V22.7M270.0 17.9V22.1M271.3 15.2V24.8M272.7 12.8V27.2M274.0 16.8V23.2M275.3 14.2V25.8M276.7 13.4V26.6M278.0 15.2V24.8M279.3 14.3V25.7M280.7 18.0V22.0M282.0 17.0V23.0M283.3 14.1V25.9M284.7 13.7V26.3M286.0 14.7V25.3M287.3 13.8V26.2M288.7 14.8V25.2M290.0 17.2V22.8M291.3 13.2V26.8M292.7 13.0V27.0M294.0 13.2V26.8M295.3 16.3V23.7M296.7 15.1V24.9M298.0 15.9V24.1M299.3 16.1V23.9M300.7 14.1V25.9M302.0 12.7V27.3M303.3 16.1V23.9M304.7 16.8V23.2M306.0 12.9V27.1M307.3 14.2V25.8M308.7 16.1V23.9M310.0 17.7V22.3M311.3 13.5V26.5M312.7 15.5V24.5M314.0 17.8V22.2M315.3 16.9V23.1M316.7 15.5V24.5M318.0 17.5V22.5M319.3 12.7V27.3M320.7 13.4V26.6M322.0 13.5V26.5M323.3 15.0V25.0M324.7 17.5V22.5M326.0 13.5V26.5M327.3 14.9V25.1M328.7 15.3V24.7M330.0 12.9V27.1M331.3 13.4V26.6M332.7 16.6V23.4M334.0 13.9V26.1M335.3 15.3V24.7M336.7 16.3V23.7M338.0 13.6V26.4M339.3 14.0V26.0M340.7 17.3V22.7M342.0 14.0V26.0M343.3 15.5V24.5M344.7 13.7V26.3M346.0 13.0V27.0M347.3 13.2V26.8M348.7 15.2V24.8M350.0 17.9V22.1M351.3 16.5V23.5M352.7 15.6V24.4M354.0 15.1V24.9M355.3 15.5V24.5M356.7 12.2V27.8M358.0 12.3V27.7M359.3 16.4V23.6M360.7 16.6V23.4M362.0 15.8V24.2M363.3 14.9V25.1M364.7 12.9V27.1M366.0 12.4V27.6M367.3 14.0V26.0M368.7 13.9V26.1M370.0 16.3V23.7M371.3 17.2V22.8M372.7 16.5V23.5M374.0 15.6V24.4M375.3 15.8V24.2M376.7 12.8V27.2M378.0 15.8V24.2M379.3 13.9V26.1M380.7 17.0V23.0M382.0 15.3V24.7M383.3 13.0V27.0M384.7 14.6V25.4M386.0 13.2V26.8M387.3 15.5V24.5M388.7 15.2V24.8M390.0 14.5V25.5M391.3 14.8V25.2M392.7 13.2V26.8M394.0 13.9V26.1M395.3 15.8V24.2M396.7 16.8V23.2M398.0 12.7V27.3M399.3 16.1V23.9" stroke="#4FB39A" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path></svg>
+              <SPAN style="position: relative; margin-left: 8px; font-size: 12px; color: #EDEDF0; background: rgba(15,15,17,0.85); border-radius: 3px; padding: 0 6px">សំឡេងដើម · Duck 15%</SPAN>
+            </DIV>
+          
+        </DIV>
+
+        
+
+        
+        
+
+        
+          <DIV style="position:absolute;top:0;bottom:0;left:27.111111111111107%;width:1px;background:#EF4444;pointer-events:none">
+            <SPAN style="position: absolute; top: 0; left: -6px; width: 13px; height: 14px; background: #EF4444; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></SPAN>
+          </DIV>
+        
+      </DIV>
+    </DIV>
+  </SECTION>
+
+  
+    <DIV role="status" style="position: absolute; right: 340px; bottom: 334px; display: flex; align-items: center; gap: 12px; background: #232329; border: 1px solid #3A3A44; border-radius: 8px; padding: 10px 12px 10px 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); font-size: 13px">
+      <SPAN style="width:8px;height:8px;border-radius:50%;background:#3B82F6"></SPAN>កំពុងផលិតសំឡេងឃ្លា #3 ឡើងវិញ… ឃ្លាផ្សេងមិនប៉ះពាល់
+      <BUTTON style="height: 26px; border: none; border-radius: 4px; background: transparent; color: #C9C2FF; font: inherit; font-weight: 600; padding: 0 6px">បោះបង់</BUTTON>
+    </DIV>
+  
+
+  
+</DIV>
+
+</DIV>
+
+</body>
+</html>

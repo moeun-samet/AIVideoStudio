@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="km">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor component sheet</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Hanuman:wght@400;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+<style>body{margin:0;background:#0F0F11}</style>
+</head>
+<body>
+
+
+<DIV style="width: 1440px; height: 1400px; box-sizing: border-box; background: #0F0F11; color: #EDEDF0; font-family: 'Inter','Hanuman',system-ui,sans-serif; font-size: 13px; line-height: 1.5; padding: 48px; display: flex; flex-direction: column; gap: 32px">
+  <DIV style="display: flex; align-items: baseline; gap: 16px">
+    <H1 style="margin: 0; font-size: 28px; font-weight: 700">Component sheet</H1>
+    <SPAN style="color: #A1A1AA; font-size: 14px">Dark editor · 8px grid · 6–8px radius · Inter + Hanuman + JetBrains Mono</SPAN>
+  </DIV>
+
+  <DIV style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+
+    <SECTION style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+      <H2 style="margin: 0; font-size: 15px; font-weight: 600">ប៊ូតុង (Buttons)</H2>
+      <DIV style="display: grid; grid-template-columns: 90px repeat(4, minmax(0, 1fr)); gap: 10px; align-items: center; font-size: 12px; color: #A1A1AA">
+        <SPAN></SPAN><SPAN>Default</SPAN><SPAN>Hover</SPAN><SPAN>Focused</SPAN><SPAN>Disabled</SPAN>
+        <SPAN>Primary</SPAN>
+        <BUTTON style="height: 32px; border: none; border-radius: 6px; background: #6D5DFC; color: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600">នាំចេញ</BUTTON>
+        <BUTTON style="height: 32px; border: none; border-radius: 6px; background: #8173FF; color: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600">នាំចេញ</BUTTON>
+        <BUTTON style="height: 32px; border: none; border-radius: 6px; background: #6D5DFC; color: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600; box-shadow: 0 0 0 2px #0F0F11, 0 0 0 4px #A99FFF">នាំចេញ</BUTTON>
+        <BUTTON disabled="" style="height: 32px; border: none; border-radius: 6px; background: #3A3A44; color: #8E8E99; font: inherit; font-size: 13px; font-weight: 600">នាំចេញ</BUTTON>
+        <SPAN>Secondary</SPAN>
+        <BUTTON style="height: 32px; border: 1px solid #4A4A55; border-radius: 6px; background: transparent; color: #EDEDF0; font: inherit; font-size: 13px">បោះបង់</BUTTON>
+        <BUTTON style="height: 32px; border: 1px solid #5F5F6A; border-radius: 6px; background: #232329; color: #EDEDF0; font: inherit; font-size: 13px">បោះបង់</BUTTON>
+        <BUTTON style="height: 32px; border: 1px solid #4A4A55; border-radius: 6px; background: transparent; color: #EDEDF0; font: inherit; font-size: 13px; box-shadow: 0 0 0 2px #1B1B1F, 0 0 0 4px #A99FFF">បោះបង់</BUTTON>
+        <BUTTON disabled="" style="height: 32px; border: 1px solid #2C2C33; border-radius: 6px; background: transparent; color: #6B6B76; font: inherit; font-size: 13px">បោះបង់</BUTTON>
+        <SPAN>Ghost / tool</SPAN>
+        <BUTTON style="height: 28px; border: none; border-radius: 6px; background: transparent; color: #C8C8D0; font: inherit; font-size: 13px">បំបែក (Split)</BUTTON>
+        <BUTTON style="height: 28px; border: none; border-radius: 6px; background: #232329; color: #EDEDF0; font: inherit; font-size: 13px">បំបែក (Split)</BUTTON>
+        <BUTTON style="height: 28px; border: none; border-radius: 6px; background: #2C2C33; color: #EDEDF0; font: inherit; font-size: 13px; box-shadow: inset 0 0 0 1px #6D5DFC">បំបែក (Split)</BUTTON>
+        <BUTTON disabled="" style="height: 28px; border: none; border-radius: 6px; background: transparent; color: #5F5F6A; font: inherit; font-size: 13px">បំបែក (Split)</BUTTON>
+        <SPAN>Danger</SPAN>
+        <BUTTON style="height: 32px; border: 1px solid #5C2A2A; border-radius: 6px; background: transparent; color: #FCA5A5; font: inherit; font-size: 13px">លុប</BUTTON>
+        <BUTTON style="height: 32px; border: 1px solid #EF4444; border-radius: 6px; background: #3A1515; color: #FECACA; font: inherit; font-size: 13px">លុប</BUTTON>
+        <BUTTON style="height: 32px; border: 1px solid #5C2A2A; border-radius: 6px; background: transparent; color: #FCA5A5; font: inherit; font-size: 13px; box-shadow: 0 0 0 2px #1B1B1F, 0 0 0 4px #FCA5A5">លុប</BUTTON>
+        <BUTTON disabled="" style="height: 32px; border: 1px solid #2C2C33; border-radius: 6px; background: transparent; color: #6B6B76; font: inherit; font-size: 13px">លុប</BUTTON>
+      </DIV>
+    </SECTION>
+
+    <SECTION style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+      <H2 style="margin: 0; font-size: 15px; font-weight: 600">បញ្ចូល (Inputs)</H2>
+      <DIV style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; font-size: 12px; color: #A1A1AA">
+        <LABEL style="display: flex; flex-direction: column; gap: 6px">Default<INPUT value="របៀបបង្កើតគណនី Gmail" style="height: 34px; box-sizing: border-box; background: #0F0F11; border: 1px solid #2C2C33; border-radius: 6px; padding: 0 10px; color: #EDEDF0; font: inherit; font-size: 14px"></INPUT></LABEL>
+        <LABEL style="display: flex; flex-direction: column; gap: 6px">Focused<INPUT value="របៀបបង្កើតគណនី" style="height: 34px; box-sizing: border-box; background: #0F0F11; border: 1px solid #6D5DFC; box-shadow: 0 0 0 3px rgba(109,93,252,0.25); border-radius: 6px; padding: 0 10px; color: #EDEDF0; font: inherit; font-size: 14px"></INPUT></LABEL>
+        <LABEL style="display: flex; flex-direction: column; gap: 6px">Disabled<INPUT disabled="" value="00:48.00" style="height: 34px; box-sizing: border-box; background: #17171B; border: 1px solid #23232A; border-radius: 6px; padding: 0 10px; color: #6B6B76; font-family: 'JetBrains Mono', monospace; font-size: 13px"></INPUT></LABEL>
+        <LABEL style="display: flex; flex-direction: column; gap: 6px">Select<SELECT style="height: 34px; background: #0F0F11; border: 1px solid #2C2C33; border-radius: 6px; padding: 0 8px; color: #EDEDF0; font: inherit; font-size: 13px"><OPTION>ពិសិដ្ឋ (ប្រុស)</OPTION></SELECT></LABEL>
+        <LABEL style="display: flex; flex-direction: column; gap: 6px">Slider<SPAN style="height: 34px; display: flex; align-items: center; gap: 8px"><INPUT type="range" value="53" style="flex: 1; min-width: 0; accent-color: #6D5DFC"></INPUT><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">1.06×</SPAN></SPAN></LABEL>
+        <LABEL style="display: flex; flex-direction: column; gap: 6px">Toggle<SPAN style="height: 34px; display: flex; align-items: center; gap: 10px; color: #EDEDF0; font-size: 13px"><SPAN style="width: 34px; height: 20px; border-radius: 999px; background: #6D5DFC; position: relative"><SPAN style="position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #FFFFFF"></SPAN></SPAN>បើក<SPAN style="width: 34px; height: 20px; border-radius: 999px; background: #3A3A44; position: relative"><SPAN style="position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #A1A1AA"></SPAN></SPAN>បិទ</SPAN></LABEL>
+      </DIV>
+    </SECTION>
+
+    <SECTION style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+      <H2 style="margin: 0; font-size: 15px; font-weight: 600">ផ្ទាំង (Tabs)</H2>
+      <DIV style="display: flex; gap: 24px; align-items: flex-start">
+        <DIV style="display: flex; flex-direction: column; gap: 4px; background: #17171B; border: 1px solid #2C2C33; border-radius: 8px; padding: 4px">
+          <SPAN style="width: 48px; height: 52px; border-radius: 6px; background: #2A2552; color: #D9D4FF; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 10px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM9 11h7M9 15h7"></path></svg>Selected</SPAN>
+          <SPAN style="width: 48px; height: 52px; border-radius: 6px; background: #232329; color: #EDEDF0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 10px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v11H9zM5 11a7 7 0 0 0 14 0"></path></svg>Hover</SPAN>
+          <SPAN style="width: 48px; height: 52px; border-radius: 6px; color: #A1A1AA; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 10px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM7 14h4M13 14h4"></path></svg>Default</SPAN>
+        </DIV>
+        <DIV style="display: flex; flex-direction: column; gap: 12px; flex: 1">
+          <DIV style="display: flex; background: #0F0F11; border: 1px solid #2C2C33; border-radius: 8px; padding: 2px; width: 240px"><SPAN style="flex: 1; height: 26px; display: flex; align-items: center; justify-content: center; color: #A1A1AA">Original</SPAN><SPAN style="flex: 1; height: 26px; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: #2C2C33; font-weight: 600">16:9</SPAN><SPAN style="flex: 1; height: 26px; display: flex; align-items: center; justify-content: center; color: #A1A1AA">9:16</SPAN></DIV>
+          <DIV style="display: flex; background: #0F0F11; border: 1px solid #2C2C33; border-radius: 6px; padding: 2px; width: 320px; font-size: 12px"><SPAN style="flex: 1; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: #2C2C33; font-weight: 600">Fit to slot</SPAN><SPAN style="flex: 1; height: 28px; display: flex; align-items: center; justify-content: center; color: #A1A1AA">Push next</SPAN><SPAN style="flex: 1; height: 28px; display: flex; align-items: center; justify-content: center; color: #A1A1AA">Allow overlap</SPAN></DIV>
+          <SPAN style="color: #A1A1AA">Icon tab (left rail) · segmented control (aspect, timing policy)</SPAN>
+        </DIV>
+      </DIV>
+    </SECTION>
+
+    <SECTION style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+      <H2 style="margin: 0; font-size: 15px; font-weight: 600">Track header · Playhead · Progress</H2>
+      <DIV style="display: flex; gap: 20px; align-items: stretch">
+        <DIV style="width: 140px; height: 64px; box-sizing: border-box; background: #17171B; border: 1px solid #2C2C33; border-radius: 6px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 10px">
+          <SPAN style="font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: #C8C8D0">VOICE</SPAN>
+          <SPAN style="display: flex; gap: 6px; font-size: 11px"><SPAN style="padding: 0 5px; border-radius: 3px; background: #2C2C33; color: #C8C8D0">Lock</SPAN><SPAN style="padding: 0 5px; border-radius: 3px; background: #3A2C0C; color: #FCD34D">Muted</SPAN><SPAN style="padding: 0 5px; border-radius: 3px; background: #2C2C33; color: #C8C8D0">Hide</SPAN></SPAN>
+        </DIV>
+        <DIV style="width: 120px; height: 64px; position: relative; background: #141417; border: 1px solid #2C2C33; border-radius: 6px">
+          <DIV style="position: absolute; left: 60px; top: 0; bottom: 0; width: 1px; background: #EF4444"><SPAN style="position: absolute; top: 0; left: -6px; width: 13px; height: 14px; background: #EF4444; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></SPAN></DIV>
+          <SPAN style="position: absolute; left: 66px; bottom: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #FCA5A5">01:02.12</SPAN>
+        </DIV>
+        <DIV style="flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 12px">
+          <DIV style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #A1A1AA">Determinate<DIV style="flex: 1; height: 6px; border-radius: 3px; background: #2C2C33"><DIV style="width: 64%; height: 6px; border-radius: 3px; background: #6D5DFC"></DIV></DIV><SPAN style="font-family: 'JetBrains Mono', monospace; color: #EDEDF0">64%</SPAN></DIV>
+          <DIV style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #A1A1AA">Segment<DIV style="flex: 1; height: 4px; border-radius: 2px; background: #16264A"><DIV style="width: 45%; height: 4px; border-radius: 2px; background: #3B82F6"></DIV></DIV><SPAN style="width: 16px; height: 16px; border-radius: 50%; border: 2px solid #3B82F6; border-right-color: transparent; box-sizing: border-box"></SPAN></DIV>
+        </DIV>
+      </DIV>
+    </SECTION>
+  </DIV>
+
+  <SECTION style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+    <H2 style="margin: 0; font-size: 15px; font-weight: 600">Timeline clip · ស្ថានភាពឃ្លា (Segment status)</H2>
+    <DIV style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px">
+      <DIV style="display: flex; flex-direction: column; gap: 8px"><DIV style="height: 54px; box-sizing: border-box; background: #26262C; border: 1px solid #55555F; border-radius: 4px; padding: 4px 8px; font-size: 12px; display: flex; align-items: center; gap: 6px"><SPAN style="width: 7px; height: 7px; border-radius: 50%; background: #A1A1AA"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace">#13</SPAN><SPAN style="color: #C8C8D0">ព្រាង</SPAN></DIV><SPAN style="font-size: 12px; color: #A1A1AA">Draft · grey · no audio yet</SPAN></DIV>
+      <DIV style="display: flex; flex-direction: column; gap: 8px"><DIV style="height: 54px; box-sizing: border-box; background: #3A2C0C; border: 1px solid #F59E0B; border-radius: 4px; padding: 4px 8px; font-size: 12px; display: flex; flex-direction: column; gap: 2px"><SPAN style="display: flex; align-items: center; gap: 6px"><SPAN style="width: 7px; height: 7px; border-radius: 50%; background: #F59E0B"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace">#5</SPAN><SPAN style="color: #FCD34D">ត្រូវផលិតឡើងវិញ</SPAN></SPAN><SPAN style="flex: 1; background: repeating-linear-gradient(90deg, #C9922A 0 1px, transparent 1px 4px); opacity: 0.8"></SPAN></DIV><SPAN style="font-size: 12px; color: #A1A1AA">Stale · amber · text changed</SPAN></DIV>
+      <DIV style="display: flex; flex-direction: column; gap: 8px"><DIV style="height: 54px; box-sizing: border-box; background: #16264A; border: 1px solid #3B82F6; border-radius: 4px; padding: 4px 8px; font-size: 12px; position: relative; overflow: hidden"><SPAN style="position: absolute; left: 0; top: 0; bottom: 0; width: 40%; background: rgba(59,130,246,0.28)"></SPAN><SPAN style="position: relative; display: flex; align-items: center; gap: 6px"><SPAN style="width: 7px; height: 7px; border-radius: 50%; background: #3B82F6"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace">#6</SPAN><SPAN style="color: #93B8FF">កំពុងផលិត 40%</SPAN></SPAN></DIV><SPAN style="font-size: 12px; color: #A1A1AA">Generating · blue + progress</SPAN></DIV>
+      <DIV style="display: flex; flex-direction: column; gap: 8px"><DIV style="height: 54px; box-sizing: border-box; background: #15321F; border: 1px solid #2F8F55; border-radius: 4px; padding: 4px 8px; font-size: 12px; display: flex; flex-direction: column; gap: 2px"><SPAN style="display: flex; align-items: center; gap: 6px"><SPAN style="width: 7px; height: 7px; border-radius: 50%; background: #22C55E"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace">#2</SPAN><SPAN style="color: #86EFAC">9.4s</SPAN></SPAN><SPAN style="flex: 1; background: repeating-linear-gradient(90deg, #4ADE80 0 1px, transparent 1px 4px); opacity: 0.8"></SPAN></DIV><SPAN style="font-size: 12px; color: #A1A1AA">Ready · green · waveform</SPAN></DIV>
+      <DIV style="display: flex; flex-direction: column; gap: 8px"><DIV style="height: 54px; box-sizing: border-box; background: #3A1515; border: 1px solid #EF4444; border-radius: 4px; padding: 4px 8px; font-size: 12px; display: flex; align-items: center; gap: 6px"><SPAN style="width: 7px; height: 7px; border-radius: 50%; background: #EF4444"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace">#11</SPAN><SPAN style="color: #FCA5A5">បរាជ័យ · សាកម្តងទៀត</SPAN></DIV><SPAN style="font-size: 12px; color: #A1A1AA">Error · red · retry</SPAN></DIV>
+      <DIV style="display: flex; flex-direction: column; gap: 8px"><DIV style="height: 54px; display: flex"><DIV style="flex: 1; box-sizing: border-box; background: #15321F; border: 1px solid #EF4444; border-right: none; border-radius: 4px 0 0 4px; padding: 4px 8px; font-size: 12px; display: flex; align-items: center; gap: 6px"><SPAN style="width: 7px; height: 7px; border-radius: 50%; background: #EF4444"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace">#6</SPAN><SPAN style="color: #FCA5A5">លើសពេល</SPAN></DIV><DIV style="width: 34px; box-sizing: border-box; border: 1px solid #EF4444; border-left: 1px dashed #FFFFFF; border-radius: 0 4px 4px 0; background: repeating-linear-gradient(135deg, #EF4444 0 4px, #4A1515 4px 8px)"></DIV></DIV><SPAN style="font-size: 12px; color: #A1A1AA">Overflow · striped tail past slot</SPAN></DIV>
+    </DIV>
+    <DIV style="display: flex; gap: 24px; font-size: 12px; color: #A1A1AA; align-items: center">
+      <SPAN style="display: flex; align-items: center; gap: 8px">Selected<SPAN style="width: 90px; height: 30px; box-sizing: border-box; background: #15321F; border: 2px solid #FFFFFF; border-radius: 4px; position: relative"><SPAN style="position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: #FFFFFF"></SPAN><SPAN style="position: absolute; right: 0; top: 0; bottom: 0; width: 6px; background: #FFFFFF"></SPAN></SPAN></SPAN>
+      <SPAN style="display: flex; align-items: center; gap: 8px">Subtitle clip<SPAN style="width: 160px; height: 30px; box-sizing: border-box; background: #2A2552; border: 1px solid #5144C9; border-radius: 4px; padding: 0 8px; display: flex; align-items: center; color: #E4E0FF; white-space: nowrap; overflow: hidden">ជាដំបូង សូមបើកកម្មវិធី Chrome…</SPAN></SPAN>
+      <SPAN style="display: flex; align-items: center; gap: 8px">Video clip<SPAN style="width: 160px; height: 30px; border-radius: 4px; border: 1px solid #4A4A55; background: repeating-linear-gradient(90deg, #D5D9DF 0 38px, #0F0F11 38px 40px)"></SPAN></SPAN>
+      <SPAN style="display: flex; align-items: center; gap: 8px">Snap guide<SPAN style="width: 1px; height: 30px; border-left: 1px dashed #C9C2FF"></SPAN><SPAN style="font-family: 'JetBrains Mono', monospace; color: #FFFFFF; background: #6D5DFC; border-radius: 4px; padding: 1px 6px">00:46.00</SPAN></SPAN>
+    </DIV>
+  </SECTION>
+
+  <DIV style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+    <SECTION style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+      <H2 style="margin: 0; font-size: 15px; font-weight: 600">Inspector section</H2>
+      <DIV style="background: #17171B; border: 1px solid #2C2C33; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px">
+        <DIV style="display: flex; align-items: center; gap: 8px"><SPAN style="font-size: 14px; font-weight: 600">ឃ្លា #3</SPAN><SPAN style="font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 999px; color: #86EFAC; background: #15321F; border: 1px solid #2F8F55">រួចរាល់ (Ready)</SPAN></DIV>
+        <SPAN style="font-size: 12px; font-weight: 600; color: #A1A1AA">អត្ថបទ (Text)</SPAN>
+        <DIV style="background: #0F0F11; border: 1px solid #2C2C33; border-radius: 6px; padding: 8px 10px; font-size: 15px; line-height: 1.8">នៅទំព័រចូលគណនី សូមចុចលើពាក្យ «បង្កើតគណនី»…</DIV>
+        <BUTTON style="height: 34px; border: none; border-radius: 6px; background: #2C2C33; color: #FFFFFF; font: inherit; font-weight: 600">ផលិតសំឡេងឡើងវិញ (Regenerate)</BUTTON>
+      </DIV>
+    </SECTION>
+
+    <SECTION style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+      <H2 style="margin: 0; font-size: 15px; font-weight: 600">Preset card</H2>
+      <DIV style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+        <DIV style="display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 8px; background: #17171B; border: 2px solid #6D5DFC"><SPAN style="height: 64px; border-radius: 4px; background: #3A3F4A; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; box-sizing: border-box"><SPAN style="color: #FFD60A; font-weight: 700; text-shadow: 0 0 2px #000, 0 0 2px #000">សួស្តី</SPAN></SPAN><SPAN>Bold Yellow · Selected</SPAN></DIV>
+        <DIV style="display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 8px; background: #17171B; border: 1px solid #2C2C33"><SPAN style="height: 64px; border-radius: 4px; background: #3A3F4A; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; box-sizing: border-box"><SPAN style="color: #FFFFFF; background: rgba(0,0,0,0.8); border-radius: 999px; padding: 0 10px">សួស្តី</SPAN></SPAN><SPAN style="color: #C8C8D0">Box Pill · Default</SPAN></DIV>
+      </DIV>
+    </SECTION>
+
+    <SECTION style="background: #1B1B1F; border: 1px solid #2C2C33; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+      <H2 style="margin: 0; font-size: 15px; font-weight: 600">Toast</H2>
+      <DIV role="status" style="display: flex; align-items: center; gap: 10px; background: #232329; border: 1px solid #3A3A44; border-radius: 8px; padding: 10px 12px"><SPAN style="width: 8px; height: 8px; border-radius: 50%; background: #6D5DFC"></SPAN>បានបំបែកឃ្លីប (Split)<SPAN style="margin-left: auto; color: #C9C2FF; font-weight: 600">Undo</SPAN></DIV>
+      <DIV role="status" style="display: flex; align-items: center; gap: 10px; background: #232329; border: 1px solid #3A3A44; border-radius: 8px; padding: 10px 12px"><SPAN style="width: 8px; height: 8px; border-radius: 50%; background: #22C55E"></SPAN>វីដេអូរួចរាល់ហើយ<SPAN style="margin-left: auto; color: #C9C2FF; font-weight: 600">បើក</SPAN></DIV>
+      <DIV role="status" style="display: flex; align-items: center; gap: 10px; background: #2A1717; border: 1px solid #5C2A2A; border-radius: 8px; padding: 10px 12px"><SPAN style="width: 8px; height: 8px; border-radius: 50%; background: #EF4444"></SPAN>ឃ្លា #11 ផលិតមិនបាន<SPAN style="margin-left: auto; color: #FCA5A5; font-weight: 600">សាកម្តងទៀត</SPAN></DIV>
+    </SECTION>
+  </DIV>
+</DIV>
+
+</body>
+</html>

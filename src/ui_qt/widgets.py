@@ -69,6 +69,45 @@ def label(text: str, px: int = tokens.TYPE_SIZE["body"], weight: int = 400,
     return lb
 
 
+class ElidedLabel(QLabel):
+    """One line that shortens with "…" instead of widening its layout; `full_text` keeps the
+    whole text (also shown as the tooltip)."""
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.full_text = ""
+        self.setMinimumWidth(1)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.set_full_text(text)
+
+    def set_full_text(self, text: str) -> None:
+        self.full_text = text
+        self.setToolTip(text)
+        self._elide()
+
+    def _elide(self) -> None:
+        w = max(1, self.contentsRect().width())
+        super().setText(self.fontMetrics().elidedText(self.full_text, Qt.TextElideMode.ElideRight, w))
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self._elide()
+
+    def changeEvent(self, e) -> None:
+        super().changeEvent(e)
+        if e.type() == e.Type.FontChange:
+            self._elide()
+
+
+def elided_label(text: str, px: int = tokens.TYPE_SIZE["body"], weight: int = 400,
+                 color: str = "text.primary", mono: bool = False) -> ElidedLabel:
+    lb = ElidedLabel()
+    lb.setFont(fonts.mono_font(px, weight) if mono else fonts.ui_font(px, weight))
+    lb.setStyleSheet(f"color: {C(color)}; background: transparent;")
+    lb.set_full_text(text)
+    return lb
+
+
 def divider(vertical: bool = True, length: int = 20, color: str = "border.default") -> QFrame:
     d = QFrame()
     d.setStyleSheet(f"background: {C(color)}; border: none;")

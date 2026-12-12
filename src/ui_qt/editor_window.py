@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBo
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from src.__version__ import APP_NAME
-from src.core import timeline
+from src.core import timecode, timeline
 from src.ui_qt.document import NEW_TITLE, VIDEO_EXTENSIONS, EditorDocument
 from src.ui_qt.inspector.project import ProjectInspector
 from src.ui_qt.panels.base import PlaceholderPanel
@@ -149,6 +149,7 @@ class EditorWindow(QMainWindow):
         self.media_panel.importRequested.connect(self.browse_import)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.filesDropped.connect(self.doc.import_paths)
+        self.timeline.lanes.seekRequested.connect(self._seeked)
         self.overlay = ShortcutsOverlay(self)
         self.topbar.shortcutsRequested.connect(self.overlay.toggle)
         self.shortcuts = ShortcutManager(self, blocked=self.overlay.isVisible)
@@ -169,10 +170,11 @@ class EditorWindow(QMainWindow):
         self.topbar.aspect.set_value(canvas.get("aspect", "original"))
         self.topbar.export.setEnabled(self.doc.has_media)
         self.media_panel.update_project(p)
-        self.project_inspector.update_project(p)
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
-        self.timeline.set_project_length(length)
+        self.timeline.set_project(p)
+        self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
+        self.preview.transport.set_time(self.timeline.lanes.playhead_us, length)
 
     def _bind_shortcuts(self) -> None:
         sc = self.shortcuts
@@ -182,11 +184,31 @@ class EditorWindow(QMainWindow):
         sc.on("export", lambda _k: self.topbar.export.isEnabled() and self._export())
         sc.on("shortcuts", lambda _k: self.overlay.toggle())
         sc.on("snap", lambda _k: self.timeline.toolbar.snap.toggle())
-        sc.on("zoom", self._zoom_key)
+        sc.on("zoom", lambda k: self.timeline.lanes.zoom_by(-2 if k == "-" else 2))
+        sc.on("fit", lambda _k: self.timeline.lanes.fit())
+        sc.on("frame_step", lambda k: self.step_frames(-1 if k == "Left" else 1))
+        sc.on("second_step", lambda k: self.step_us(-1_000_000 if k == "Shift+Left" else 1_000_000))
 
-    def _zoom_key(self, key: str) -> None:
-        z = self.timeline.toolbar.zoom
-        z.setValue(z.value() + (-10 if key == "-" else 10))
+    # playhead (the player drives it from P1-5) --------------------------------
+    def seek(self, us: int) -> None:
+        lanes = self.timeline.lanes
+        lanes.set_playhead(us, ensure_visible=True)
+        self.preview.transport.set_time(lanes.playhead_us, lanes.model.length_us)
+
+    def _seeked(self, us: int) -> None:
+        self.preview.transport.set_time(us, self.timeline.lanes.model.length_us)
+
+    def step_us(self, delta_us: int) -> None:
+        if not self.timeline.lanes.empty:
+            self.seek(self.timeline.lanes.playhead_us + delta_us)
+
+    def step_frames(self, n: int) -> None:
+        lanes = self.timeline.lanes
+        if lanes.empty:
+            return
+        num, den = lanes.model.fps
+        frame = timecode.us_to_frame(lanes.playhead_us, num, den) + n
+        self.seek(timecode.frame_to_us(max(0, frame), num, den))
 
     # actions ---------------------------------------------------------------
     def show_panel(self, key: str, save: bool = True) -> None:

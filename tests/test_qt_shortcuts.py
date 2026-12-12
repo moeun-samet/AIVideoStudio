@@ -153,38 +153,52 @@ def test_space_types_in_a_text_field_and_plays_elsewhere(active, qtbot, qapp):
     assert title.text() == "ab c" and played == []
     qtbot.keyClicks(title, "s")       # the split key, typed as a letter
     assert title.text() == "ab cs"
-    focus(qapp, active.timeline.toolbar.zoom)
-    qtbot.keyClick(active.timeline.toolbar.zoom, Qt.Key.Key_Space)
+    focus(qapp, active.timeline.lanes.view)
+    qtbot.keyClick(active.timeline.lanes.view, Qt.Key.Key_Space)
     assert played == ["Space"]
 
 
 def test_ctrl_z_undoes_outside_text_fields(active, qtbot, qapp):
     active.topbar.titleEdited.emit("Renamed")
     assert active.doc.project.title == "Renamed"
-    focus(qapp, active.timeline.toolbar.zoom)
-    qtbot.keyClick(active.timeline.toolbar.zoom, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    view = active.timeline.lanes.view
+    focus(qapp, view)
+    qtbot.keyClick(view, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert active.doc.project.title != "Renamed"
-    qtbot.keyClick(active.timeline.toolbar.zoom, Qt.Key.Key_Z,
+    qtbot.keyClick(view, Qt.Key.Key_Z,
                    Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
     assert active.doc.project.title == "Renamed"
 
 
-def test_snap_and_zoom_keys(active, qtbot, qapp):
+def with_media(window, tmp_path):
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"x")
+    window.doc.import_paths([str(clip)])
+    assert not window.timeline.lanes.empty
+
+
+def test_snap_and_zoom_keys(active, qtbot, qapp, tmp_path):
     tb = active.timeline.toolbar
-    focus(qapp, tb.zoom)
+    view = active.timeline.lanes.view
+    focus(qapp, view)
     assert tb.snap.isChecked()
-    qtbot.keyClick(tb.zoom, Qt.Key.Key_N)
+    qtbot.keyClick(view, Qt.Key.Key_N)
     assert not tb.snap.isChecked()
+    assert not tb.zoom.isEnabled()          # nothing to zoom before a video is imported
+    with_media(active, tmp_path)
+    focus(qapp, view)
+    assert tb.zoom.isEnabled()
     start = tb.zoom.value()
-    qtbot.keyClick(tb.zoom, Qt.Key.Key_Equal)
+    qtbot.keyClick(view, Qt.Key.Key_Equal)
     assert tb.zoom.value() == start + 10
-    qtbot.keyClick(tb.zoom, Qt.Key.Key_Minus)
-    qtbot.keyClick(tb.zoom, Qt.Key.Key_Minus)
+    qtbot.keyClick(view, Qt.Key.Key_Minus)
+    qtbot.keyClick(view, Qt.Key.Key_Minus)
     assert tb.zoom.value() == start - 10
 
 
 def test_overlay_blocks_other_shortcuts(active, qtbot, qapp):
     tb = active.timeline.toolbar
+    assert tb.snap.isChecked()
     active.overlay.open()
     qapp.processEvents()
     qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_N)

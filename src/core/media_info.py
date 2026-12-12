@@ -44,7 +44,7 @@ def media_from_probe(media_id: str, path: str, info: Optional[Mapping[str, Any]]
     video = None
     if info.get("has_video"):
         video = VideoInfo(w=int(info.get("w") or 0), h=int(info.get("h") or 0),
-                          fps=tuple(info.get("fps") or (30, 1)),
+                          fps=tuple(info.get("fps") or (30, 1)), vfr=bool(info.get("vfr")),
                           rotation=int(info.get("rotation") or 0), codec=str(info.get("codec") or ""))
     audio = AudioInfo(present=bool(info.get("has_audio")),
                       sample_rate=int(info.get("sample_rate") or 0), channels=int(info.get("channels") or 0))

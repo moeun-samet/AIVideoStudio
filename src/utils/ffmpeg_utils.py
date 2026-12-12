@@ -218,11 +218,14 @@ def _channel_count(layout: str) -> int:
     return 0
 
 
+VFR_TOLERANCE = 0.005    # average fps more than 0.5% off the base rate: variable frame rate
+
+
 def parse_ffmpeg_info(stderr_output: str) -> Dict[str, Any]:
     """Media facts from `ffmpeg -i` output: duration_us, the first video stream (codec, w, h,
-    fps as [num, den], rotation) and the first audio stream (sample_rate, channels)."""
+    fps as [num, den], vfr, rotation) and the first audio stream (sample_rate, channels)."""
     info: Dict[str, Any] = {"duration_us": 0, "has_video": False, "has_audio": False,
-                            "codec": "", "w": 0, "h": 0, "fps": (30, 1), "rotation": 0,
+                            "codec": "", "w": 0, "h": 0, "fps": (30, 1), "vfr": False, "rotation": 0,
                             "sample_rate": 0, "channels": 0}
     m = re.search(r"Duration:\s*(\d+:\d+:\d+(?:\.\d+)?)", stderr_output)
     if m:
@@ -234,9 +237,16 @@ def parse_ffmpeg_info(stderr_output: str) -> Dict[str, Any]:
             size = re.search(r"[ ,](\d{2,5})x(\d{2,5})(?=[ ,\[]|$)", line)
             if size:
                 info["w"], info["h"] = int(size.group(1)), int(size.group(2))
-            rate = re.search(r"([\d.]+) fps", line) or re.search(r"([\d.]+) tbr", line)
-            if rate:
-                info["fps"] = fps_fraction(float(rate.group(1)))
+            avg = re.search(r"([\d.]+) fps", line)
+            tbr = re.search(r"([\d.]+) tbr", line)
+            # Variable frame rate (screen recordings): the average rate differs from the
+            # stream's base rate. Use the base rate, which the proxy is re-timed to.
+            if avg and tbr and float(tbr.group(1)) > 0 and \
+                    abs(float(avg.group(1)) - float(tbr.group(1))) / float(tbr.group(1)) > VFR_TOLERANCE:
+                info["vfr"] = True
+                info["fps"] = fps_fraction(float(tbr.group(1)))
+            elif avg or tbr:
+                info["fps"] = fps_fraction(float((avg or tbr).group(1)))
         elif not info["has_audio"] and re.search(r"Stream #.*?: Audio: ", line):
             info["has_audio"] = True
             a = re.search(r"(\d+) Hz, ([^,]+)", line)

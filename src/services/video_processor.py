@@ -1,17 +1,13 @@
-import os
-import sys
-import threading
-import subprocess
 from pathlib import Path
 from typing import Optional, Callable, List, Dict, Any
 
-from src.utils.platform_utils import no_window_flags
-from src.core.logger import app_logger
 from src.core.config import config_manager
 from src.core.constants import ASSETS_DIR
 from src.core.exceptions import VideoProcessingError
 from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video, detect_hardware_encoder
 from src.services.subtitle_renderer import legacy_ass, legacy_srt
+from src.services.export_jobs import (  # noqa: F401 - encode_attempts is re-exported
+    NarrationExportJob, NarrationExportSettings, default_runner, encode_attempts)
 
 
 def generate_ass_file(
@@ -37,24 +33,6 @@ def generate_srt_file(segments: List[Dict[str, Any]], output_srt: str) -> str:
     return legacy_srt(segments, output_srt)
 
 
-def encode_attempts(has_bg: bool, is_hw: bool) -> List[tuple]:
-    """Order in which merge_narration tries the export, as (use_cpu, use_sidechain) pairs.
-
-    Ducking (sidechaincompress) is kept for as long as possible: a hardware encoder failure is
-    retried on the CPU with ducking first. Only if that fails too is ducking dropped, on the
-    hardware encoder first (in case the filter was the problem) and then on the CPU. Failures
-    usually happen at start-up, so the extra attempts cost little.
-    """
-    attempts = [(False, True)]
-    if is_hw:
-        attempts.append((True, True))
-    if has_bg:
-        attempts.append((False, False))
-        if is_hw:
-            attempts.append((True, False))
-    return attempts
-
-
 class VideoAudioProcessor:
     """Handles hardware-accelerated video rendering, studio audio mastering, subtitle burning, and MP4 export."""
 
@@ -68,68 +46,8 @@ class VideoAudioProcessor:
         percent_cb: Optional[Callable[[float, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> tuple[int, str]:
-        flags = no_window_flags()
-        # Inject real-time progress reporting to stdout without polluting stderr errors
-        full_cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
-        proc = subprocess.Popen(
-            full_cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="ignore",
-            bufsize=1,
-            creationflags=flags,
-        )
-        # Continuously drain stderr in a background thread to prevent OS pipe buffer deadlock
-        stderr_lines: List[str] = []
-
-        def _drain_stderr():
-            try:
-                assert proc.stderr is not None
-                for eline in proc.stderr:
-                    stderr_lines.append(eline)
-                    if len(stderr_lines) > 80:
-                        stderr_lines.pop(0)
-            except Exception:
-                pass
-
-        t_err = threading.Thread(target=_drain_stderr, daemon=True)
-        t_err.start()
-
-        last_reported = -1
-        try:
-            assert proc.stdout is not None
-            for raw_line in proc.stdout:
-                if cancel_check and cancel_check():
-                    proc.kill()
-                    raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
-                line = raw_line.strip()
-                if line.startswith("out_time_ms=") and duration > 0.2 and percent_cb:
-                    try:
-                        ms = int(line.split("=", 1)[1]) / 1_000_000.0
-                        frac = max(0.0, min(1.0, ms / duration))
-                        pct_int = int(frac * 100)
-                        if pct_int >= last_reported + 5 or pct_int >= 99:
-                            last_reported = pct_int
-                            percent_cb(frac, f"FFmpeg កំពុងផ្គុំវីដេអូ {pct_int}%...")
-                    except Exception:
-                        pass
-            rc = proc.wait()
-            t_err.join(timeout=2.0)
-            return rc, "".join(stderr_lines)
-        except InterruptedError:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-            raise
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-            raise
+        """Run FFmpeg with progress and cancel (`ffmpeg_runner`: process-tree kill)."""
+        return default_runner(cmd, duration, percent_cb=percent_cb, cancel_check=cancel_check)
 
     def merge_narration(
         self,
@@ -146,145 +64,14 @@ class VideoAudioProcessor:
         percent_cb: Optional[Callable[[float, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> str:
-        
-        def notify(msg: str):
-            app_logger.info(msg)
-            if progress_cb:
-                progress_cb(msg)
-
-        if not os.path.exists(video_path):
-            raise VideoProcessingError(f"រកមិនឃើញឯកសារវីដេអូដើម: {video_path}")
-        if not os.path.exists(narration_audio_path):
-            raise VideoProcessingError(f"រកមិនឃើញឯកសារសំឡេងអត្ថាធិប្បាយ: {narration_audio_path}")
-
-        out_file = Path(output_path)
-        out_file.parent.mkdir(parents=True, exist_ok=True)
-
-        probe_info = probe_video(video_path)
-        has_audio = probe_info.get("has_audio", False)
-        duration = probe_info.get("duration", 0.0)
-
-        notify(f"វីដេអូដើម: រយៈពេល {duration:.1f}s | សំឡេងដើម: {'មាន' if has_audio else 'គ្មាន'}")
-
-        # Build video filter graph: Aspect Ratio Blur-Fill (optional) -> Quality Scale -> ASS Subtitles
-        filter_complex_parts = []
-        aspect_low = (aspect_ratio or "original").lower()
-        cur_v = "0:v"
-
-        if "9:16" in aspect_low or "tiktok" in aspect_low or "vertical" in aspect_low:
-            notify("កំពុងបម្លែងទម្រង់ TikTok / Reels (9:16 Vertical Blur-Fill)...")
-            filter_complex_parts.append(
-                "[0:v]split=2[vmain][vbg];"
-                "[vbg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=22:2[vbgb];"
-                "[vmain]scale=1080:1920:force_original_aspect_ratio=decrease[vfg];"
-                "[vbgb][vfg]overlay=(W-w)/2:(H-h)/2[vasp]"
-            )
-            cur_v = "[vasp]"
-        elif "16:9" in aspect_low or "youtube" in aspect_low:
-            filter_complex_parts.append(
-                "[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[vasp]"
-            )
-            cur_v = "[vasp]"
-
-        post_vf = []
-        if cur_v == "0:v":
-            if video_quality == "1080p":
-                post_vf.append("scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2")
-                notify("កែសម្រួលទំហំវីដេអូទៅ 1080p Full HD...")
-            elif video_quality == "720p":
-                post_vf.append("scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2")
-                notify("កែសម្រួលទំហំវីដេអូទៅ 720p HD...")
-
-        if subtitles_ass_path and os.path.exists(subtitles_ass_path):
-            ass_esc = str(Path(subtitles_ass_path).resolve()).replace('\\', '/').replace(':', '\\:')
-            font_dir = str((ASSETS_DIR / "fonts").resolve()).replace('\\', '/').replace(':', '\\:')
-            post_vf.append(f"ass='{ass_esc}':fontsdir='{font_dir}':shaping=complex")
-            notify("បានភ្ជាប់ Subtitle អក្សរខ្មែរ (Kantumruy Pro + Complex Shaping)...")
-
-        if post_vf:
-            src_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
-            filter_complex_parts.append(f"{src_tag}{','.join(post_vf)}[vout]")
-            v_map = "[vout]"
-            needs_reencode = True
-        elif cur_v != "0:v":
-            v_map = cur_v
-            needs_reencode = True
-        else:
-            v_map = "0:v"
-            needs_reencode = False
-
-        # Audio Mastering Graph (studio voice clarity + automatic sidechain ducking)
-        has_bg = has_audio and keep_original_audio and bg_audio_volume > 0.01
-        narr_chain = f"[1:a]highpass=f=80,volume={narration_volume:.2f},acompressor=threshold=-16dB:ratio=2.2:attack=10:release=140:makeup=1.4,alimiter=limit=0.95"
-
-        def _build_cmd(v_codec_args: List[str], use_sidechain: bool = True) -> List[str]:
-            parts = list(filter_complex_parts)
-            if has_bg:
-                if use_sidechain:
-                    parts.append(f"{narr_chain},asplit=2[narr_mix][narr_sc]")
-                    parts.append(f"[0:a]volume={bg_audio_volume:.2f}[bg_vol]")
-                    parts.append("[bg_vol][narr_sc]sidechaincompress=threshold=0.025:ratio=4.5:attack=40:release=260[bg_duck]")
-                    parts.append("[bg_duck][narr_mix]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
-                else:
-                    parts.append(f"[0:a]volume={bg_audio_volume:.2f}[bg]")
-                    parts.append(f"{narr_chain}[narr]")
-                    parts.append("[bg][narr]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
-            else:
-                parts.append(f"{narr_chain}[aout]")
-
-            c = [self.ffmpeg_bin, "-y", "-i", video_path, "-i", narration_audio_path]
-            c.extend(["-filter_complex", ";".join(parts)])
-            c.extend(["-map", v_map, "-map", "[aout]"])
-            c.extend(v_codec_args)
-            c.extend(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(out_file)])
-            return c
-
-        if has_bg:
-            notify(f"កំពុងបន្ថយសំឡេងដើមស្វ័យប្រវត្តិ (Sidechain {int(bg_audio_volume*100)}%) & Studio Audio Mastering...")
-        else:
-            notify(f"កំពុងកែលម្អគុណភាពសំឡេងអត្ថាធិប្បាយ Studio ({int(narration_volume*100)}%)...")
-
-        if needs_reencode:
-            use_hw = str(config_manager.get("hw_accel", "auto")).lower() != "cpu"
-            hw = detect_hardware_encoder() if use_hw else {
-                "codec": "libx264", "label": "CPU (libx264)",
-                "extra_args": ["-preset", "veryfast", "-crf", "21", "-threads", "0"], "is_hw": False
-            }
-            v_codec_primary = ["-c:v", hw["codec"], *hw["extra_args"], "-pix_fmt", "yuv420p"]
-            v_codec_cpu = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "0"]
-            notify(f"FFmpeg កំពុង Render វីដេអូតាមរយៈ {hw['label']}...")
-        else:
-            v_codec_primary = ["-c:v", "copy"]
-            v_codec_cpu = v_codec_primary
-            notify("FFmpeg កំពុង Muxing វីដេអូរហ័ស (Direct Copy Stream)...")
-
-        try:
-            is_hw = needs_reencode and hw.get("is_hw", False)
-            rc, err_txt = 1, ""
-            for step, (use_cpu, use_sidechain) in enumerate(encode_attempts(has_bg, is_hw)):
-                if step > 0:
-                    if use_cpu and is_hw:
-                        app_logger.warning(f"Hardware encoder {hw['codec']} failed; falling back to CPU libx264...")
-                        notify("កំពុងប្តូរទៅ CPU libx264 Encoder...")
-                    if has_bg and not use_sidechain:
-                        app_logger.warning("Retrying audio mix without sidechaincompress: the original audio will not duck under the narration")
-                        notify("កំពុងព្យាយាមម្តងទៀត ដោយមិនបន្ថយសំឡេងដើម (no ducking)...")
-                rc, err_txt = self._run_ffmpeg_with_progress(
-                    _build_cmd(v_codec_cpu if use_cpu else v_codec_primary, use_sidechain=use_sidechain),
-                    duration, percent_cb=percent_cb, cancel_check=cancel_check
-                )
-                if rc == 0:
-                    break
-
-            if rc != 0:
-                app_logger.error(f"FFmpeg error: {err_txt}")
-                raise VideoProcessingError(f"FFmpeg បញ្ចូលសំឡេង និងវីដេអូបរាជ័យ:\n{err_txt[-400:]}")
-
-            notify("ផ្គុំសំឡេង, វីដេអូ និង Subtitle ខ្មែរសម្រេចជោគជ័យ ១០០%!")
-            return str(out_file.resolve())
-
-        except InterruptedError:
-            raise
-        except Exception as e:
-            app_logger.error(f"Execution error in VideoAudioProcessor: {e}", exc_info=True)
-            raise VideoProcessingError(f"ដំណើរការ FFmpeg បរាជ័យ: {e}")
+        """The CTk export: resolves the app settings and runs `export_jobs.NarrationExportJob`."""
+        settings = NarrationExportSettings(
+            video_path=video_path, narration_path=narration_audio_path, output_path=output_path,
+            keep_original_audio=keep_original_audio, bg_volume=bg_audio_volume,
+            narration_volume=narration_volume, ass_path=subtitles_ass_path, quality=video_quality,
+            aspect=aspect_ratio, hw_accel=str(config_manager.get("hw_accel", "auto")),
+            fonts_dir=str(ASSETS_DIR / "fonts"), ffmpeg=self.ffmpeg_bin)
+        job = NarrationExportJob(
+            settings, probe=lambda p: probe_video(p), detect_encoder=lambda: detect_hardware_encoder(),
+            runner=self._run_ffmpeg_with_progress, notify=progress_cb, percent=percent_cb)
+        return job.run(cancel_check)

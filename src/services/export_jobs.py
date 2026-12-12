@@ -1,0 +1,249 @@
+"""Narration export: the v1 export as a job with plain settings and no widget access (P0-11).
+
+`NarrationExportJob(settings).run()` probes the source, builds the FFmpeg graph (aspect
+blur-fill or pad, quality scale, Khmer ASS burn-in, studio voice mastering, sidechain ducking
+of the original audio), and runs it with the HW -> CPU fallback that keeps ducking (0a-6):
+`encode_attempts`. The argv is identical to `VideoAudioProcessor.merge_narration`'s before the
+move (snapshot test). The caller resolves config values into `NarrationExportSettings`.
+
+No Tk or Qt here.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from src.core.exceptions import VideoProcessingError
+
+NARRATION_CHAIN = ("[1:a]highpass=f=80,volume={vol:.2f},acompressor=threshold=-16dB:ratio=2.2:attack=10:"
+                   "release=140:makeup=1.4,alimiter=limit=0.95")
+CPU_ENCODER: Dict[str, Any] = {"codec": "libx264", "label": "CPU (libx264)",
+                               "extra_args": ["-preset", "veryfast", "-crf", "21", "-threads", "0"], "is_hw": False}
+CPU_CODEC_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "0"]
+
+Runner = Callable[..., Tuple[int, str]]   # (argv, duration_s, percent_cb, cancel_check) -> (rc, stderr)
+
+
+def encode_attempts(has_bg: bool, is_hw: bool) -> List[tuple]:
+    """Order in which the export tries, as (use_cpu, use_sidechain) pairs.
+
+    Ducking (sidechaincompress) is kept for as long as possible: a hardware encoder failure is
+    retried on the CPU with ducking first. Only if that fails too is ducking dropped, on the
+    hardware encoder first (in case the filter was the problem) and then on the CPU. Failures
+    usually happen at start-up, so the extra attempts cost little.
+    """
+    attempts = [(False, True)]
+    if is_hw:
+        attempts.append((True, True))
+    if has_bg:
+        attempts.append((False, False))
+        if is_hw:
+            attempts.append((True, False))
+    return attempts
+
+
+@dataclass
+class NarrationExportSettings:
+    video_path: str
+    narration_path: str
+    output_path: str
+    keep_original_audio: bool = True
+    bg_volume: float = 0.15
+    narration_volume: float = 1.0
+    ass_path: Optional[str] = None
+    quality: str = "original"            # original | 1080p | 720p
+    aspect: str = "original"             # original | 9:16 | 16:9 (v1 labels accepted)
+    hw_accel: str = "auto"               # auto | cpu
+    fonts_dir: str = ""
+    ffmpeg: str = "ffmpeg"
+
+
+@dataclass
+class ExportPlan:
+    filter_parts: List[str]
+    v_map: str
+    needs_reencode: bool
+    has_bg: bool
+    notes: List[str] = field(default_factory=list)   # progress messages, in order
+
+
+def _ffmpeg_path(path: str) -> str:
+    return str(Path(path).resolve()).replace("\\", "/").replace(":", "\\:")
+
+
+def plan_export(s: NarrationExportSettings, has_audio: bool) -> ExportPlan:
+    notes: List[str] = []
+    parts: List[str] = []
+    aspect_low = (s.aspect or "original").lower()
+    cur_v = "0:v"
+    if "9:16" in aspect_low or "tiktok" in aspect_low or "vertical" in aspect_low:
+        notes.append("កំពុងបម្លែងទម្រង់ TikTok / Reels (9:16 Vertical Blur-Fill)...")
+        parts.append(
+            "[0:v]split=2[vmain][vbg];"
+            "[vbg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=22:2[vbgb];"
+            "[vmain]scale=1080:1920:force_original_aspect_ratio=decrease[vfg];"
+            "[vbgb][vfg]overlay=(W-w)/2:(H-h)/2[vasp]"
+        )
+        cur_v = "[vasp]"
+    elif "16:9" in aspect_low or "youtube" in aspect_low:
+        parts.append("[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[vasp]")
+        cur_v = "[vasp]"
+
+    post_vf = []
+    if cur_v == "0:v":
+        if s.quality == "1080p":
+            post_vf.append("scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2")
+            notes.append("កែសម្រួលទំហំវីដេអូទៅ 1080p Full HD...")
+        elif s.quality == "720p":
+            post_vf.append("scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2")
+            notes.append("កែសម្រួលទំហំវីដេអូទៅ 720p HD...")
+
+    if s.ass_path and os.path.exists(s.ass_path):
+        post_vf.append(f"ass='{_ffmpeg_path(s.ass_path)}':fontsdir='{_ffmpeg_path(s.fonts_dir)}':shaping=complex")
+        notes.append("បានភ្ជាប់ Subtitle អក្សរខ្មែរ (Kantumruy Pro + Complex Shaping)...")
+
+    if post_vf:
+        src_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
+        parts.append(f"{src_tag}{','.join(post_vf)}[vout]")
+        v_map, needs_reencode = "[vout]", True
+    elif cur_v != "0:v":
+        v_map, needs_reencode = cur_v, True
+    else:
+        v_map, needs_reencode = "0:v", False
+    has_bg = has_audio and s.keep_original_audio and s.bg_volume > 0.01
+    return ExportPlan(parts, v_map, needs_reencode, has_bg, notes)
+
+
+def build_argv(s: NarrationExportSettings, plan: ExportPlan, v_codec_args: List[str],
+               use_sidechain: bool = True) -> List[str]:
+    """The FFmpeg argv for one attempt."""
+    narr_chain = NARRATION_CHAIN.format(vol=s.narration_volume)
+    parts = list(plan.filter_parts)
+    if plan.has_bg:
+        if use_sidechain:
+            parts.append(f"{narr_chain},asplit=2[narr_mix][narr_sc]")
+            parts.append(f"[0:a]volume={s.bg_volume:.2f}[bg_vol]")
+            parts.append("[bg_vol][narr_sc]sidechaincompress=threshold=0.025:ratio=4.5:attack=40:release=260[bg_duck]")
+            parts.append("[bg_duck][narr_mix]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
+        else:
+            parts.append(f"[0:a]volume={s.bg_volume:.2f}[bg]")
+            parts.append(f"{narr_chain}[narr]")
+            parts.append("[bg][narr]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
+    else:
+        parts.append(f"{narr_chain}[aout]")
+    return [s.ffmpeg, "-y", "-i", s.video_path, "-i", s.narration_path,
+            "-filter_complex", ";".join(parts), "-map", plan.v_map, "-map", "[aout]",
+            *v_codec_args,
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(Path(s.output_path))]
+
+
+def default_runner(argv, duration, percent_cb=None, cancel_check=None) -> Tuple[int, str]:
+    """`ffmpeg_runner.run` with v1's percent messages (every 5%, then 99%+)."""
+    from src.services import ffmpeg_runner
+    last = [-1]
+
+    def on_progress(frac: float) -> None:
+        pct = int(frac * 100)
+        if percent_cb and (pct >= last[0] + 5 or pct >= 99):
+            last[0] = pct
+            percent_cb(frac, f"FFmpeg កំពុងផ្គុំវីដេអូ {pct}%...")
+
+    res = ffmpeg_runner.run(argv, duration, on_progress, cancel_check)
+    return res.returncode, res.stderr_tail
+
+
+class NarrationExportJob:
+    def __init__(self, settings: NarrationExportSettings,
+                 probe: Optional[Callable[[str], Dict[str, Any]]] = None,
+                 detect_encoder: Optional[Callable[[], Dict[str, Any]]] = None,
+                 runner: Optional[Runner] = None,
+                 notify: Optional[Callable[[str], None]] = None,
+                 percent: Optional[Callable[[float, str], None]] = None,
+                 log=None):
+        self.s = settings
+        self._probe = probe
+        self._detect = detect_encoder
+        self._runner = runner or default_runner
+        self._notify = notify
+        self._percent = percent
+        if log is None:
+            from src.core.logger import app_logger
+            log = app_logger
+        self._log = log
+        self.attempts: List[List[str]] = []
+
+    def notify(self, msg: str) -> None:
+        self._log.info(msg)
+        if self._notify:
+            self._notify(msg)
+
+    def run(self, cancelled: Optional[Callable[[], bool]] = None) -> str:
+        s = self.s
+        if not os.path.exists(s.video_path):
+            raise VideoProcessingError(f"រកមិនឃើញឯកសារវីដេអូដើម: {s.video_path}")
+        if not os.path.exists(s.narration_path):
+            raise VideoProcessingError(f"រកមិនឃើញឯកសារសំឡេងអត្ថាធិប្បាយ: {s.narration_path}")
+        out_file = Path(s.output_path)
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+
+        probe = self._probe
+        if probe is None:
+            from src.utils.ffmpeg_utils import probe_video as probe
+        info = probe(s.video_path)
+        has_audio = info.get("has_audio", False)
+        duration = info.get("duration", 0.0)
+        self.notify(f"វីដេអូដើម: រយៈពេល {duration:.1f}s | សំឡេងដើម: {'មាន' if has_audio else 'គ្មាន'}")
+
+        plan = plan_export(s, has_audio)
+        for note in plan.notes:
+            self.notify(note)
+        if plan.has_bg:
+            self.notify(f"កំពុងបន្ថយសំឡេងដើមស្វ័យប្រវត្តិ (Sidechain {int(s.bg_volume * 100)}%) & Studio Audio Mastering...")
+        else:
+            self.notify(f"កំពុងកែលម្អគុណភាពសំឡេងអត្ថាធិប្បាយ Studio ({int(s.narration_volume * 100)}%)...")
+
+        hw: Dict[str, Any] = {}
+        if plan.needs_reencode:
+            if str(s.hw_accel).lower() != "cpu":
+                detect = self._detect
+                if detect is None:
+                    from src.utils.ffmpeg_utils import detect_hardware_encoder as detect
+                hw = detect()
+            else:
+                hw = dict(CPU_ENCODER)
+            v_primary = ["-c:v", hw["codec"], *hw["extra_args"], "-pix_fmt", "yuv420p"]
+            v_cpu = list(CPU_CODEC_ARGS)
+            self.notify(f"FFmpeg កំពុង Render វីដេអូតាមរយៈ {hw['label']}...")
+        else:
+            v_primary = ["-c:v", "copy"]
+            v_cpu = v_primary
+            self.notify("FFmpeg កំពុង Muxing វីដេអូរហ័ស (Direct Copy Stream)...")
+
+        try:
+            is_hw = plan.needs_reencode and hw.get("is_hw", False)
+            rc, err_txt = 1, ""
+            for step, (use_cpu, use_sidechain) in enumerate(encode_attempts(plan.has_bg, is_hw)):
+                if step > 0:
+                    if use_cpu and is_hw:
+                        self._log.warning(f"Hardware encoder {hw['codec']} failed; falling back to CPU libx264...")
+                        self.notify("កំពុងប្តូរទៅ CPU libx264 Encoder...")
+                    if plan.has_bg and not use_sidechain:
+                        self._log.warning("Retrying audio mix without sidechaincompress: the original audio will not duck under the narration")
+                        self.notify("កំពុងព្យាយាមម្តងទៀត ដោយមិនបន្ថយសំឡេងដើម (no ducking)...")
+                argv = build_argv(s, plan, v_cpu if use_cpu else v_primary, use_sidechain)
+                self.attempts.append(argv)
+                rc, err_txt = self._runner(argv, duration, percent_cb=self._percent, cancel_check=cancelled)
+                if rc == 0:
+                    break
+            if rc != 0:
+                self._log.error(f"FFmpeg error: {err_txt}")
+                raise VideoProcessingError(f"FFmpeg បញ្ចូលសំឡេង និងវីដេអូបរាជ័យ:\n{err_txt[-400:]}")
+            self.notify("ផ្គុំសំឡេង, វីដេអូ និង Subtitle ខ្មែរសម្រេចជោគជ័យ ១០០%!")
+            return str(out_file.resolve())
+        except InterruptedError:
+            raise
+        except Exception as e:  # v1 wraps every failure, its own included, in this message
+            self._log.error(f"Execution error in NarrationExportJob: {e}", exc_info=True)
+            raise VideoProcessingError(f"ដំណើរការ FFmpeg បរាជ័យ: {e}")

@@ -33,6 +33,7 @@ import cv2
 from src.utils.ffmpeg_utils import probe_video, extract_video_thumbnail, get_ffmpeg_binary, detect_hardware_encoder
 from src.utils.script_utils import (
     get_tone_preset, parse_timecode_sec, format_sec_timecode, format_timecode_precise, parse_timecode_input,
+    effective_voice_params,
 )
 from src.utils.file_utils import format_file_size, format_duration, sanitize_filename
 from src.ui.theme import (
@@ -3717,6 +3718,7 @@ class StudioTab(ctk.CTkFrame):
 
             # Auto-save project in Video Library
             try:
+                save_speed, save_pitch = effective_voice_params(tone, config_manager.get("speech_speed", 1.0))
                 project_manager.save_project(
                     title=self.entry_title.get().strip() or Path(v_path).stem,
                     video_path=v_path,
@@ -3724,6 +3726,9 @@ class StudioTab(ctk.CTkFrame):
                     goal=goal,
                     tone=tone,
                     voice=voice_label,
+                    speed=save_speed,
+                    voice_id=self._selected_voice_id(),
+                    pitch=save_pitch,
                     category=self.combo_category.get() if hasattr(self, "combo_category") else "General",
                     duration=meta.get("duration", 0.0),
                     resolution=meta.get("resolution", "1080p")
@@ -3804,6 +3809,20 @@ class StudioTab(ctk.CTkFrame):
             if gen_id == self.current_generation_id:
                 self.is_processing = False
                 self.after(0, lambda: self._set_buttons_state("normal"))
+
+    def _selected_voice_id(self) -> str:
+        """Id of the voice selected in the Studio: "piseth", "sreymom", a clone profile id, or
+        "custom" when the clone voice has no saved profile."""
+        voice_mode = self.seg_voice_mode.get() if hasattr(self, "seg_voice_mode") else "សំឡេងស្តង់ដារ"
+        if "Clone" in voice_mode or "ផ្ទាល់ខ្លួន" in voice_mode:
+            label = self.combo_clone_voice.get() if hasattr(self, "combo_clone_voice") else ""
+            name = label.replace("សំឡេង Clone:", "").replace("Clone:", "").strip()
+            for profile in voice_manager.get_all():
+                if profile.get("name") == name:
+                    return profile.get("id") or "custom"
+            return "custom"
+        label = self.combo_std_voice.get() if hasattr(self, "combo_std_voice") else ""
+        return "sreymom" if ("ស្រីមុំ" in label or "sreymom" in label.lower()) else "piseth"
 
     def _confirm_export_despite_cut(self, message: str) -> bool:
         """Ask whether to export although narration would be cut at the video end.
@@ -3923,8 +3942,7 @@ class StudioTab(ctk.CTkFrame):
         voice_mode = self.seg_voice_mode.get() if hasattr(self, "seg_voice_mode") else "សំឡេងស្តង់ដារ"
         selected_tone = self.combo_tone.get() if hasattr(self, "combo_tone") else ""
         tone_preset = NARRATION_TONE_PRESETS.get(selected_tone, {})
-        eff_speed = float(config_manager.get("speech_speed", 1.0)) * float(tone_preset.get("rate_mult", 1.0))
-        eff_pitch = str(tone_preset.get("pitch", "+0Hz"))
+        eff_speed, eff_pitch = effective_voice_params(selected_tone, config_manager.get("speech_speed", 1.0))
 
         ref_audio = None
         prompt_txt = None
@@ -4353,6 +4371,9 @@ class StudioTab(ctk.CTkFrame):
                 goal=self.txt_goal.get("1.0", "end").strip() if hasattr(self, "txt_goal") else "",
                 tone=self.combo_tone.get() if hasattr(self, "combo_tone") else "",
                 voice=voice_label,
+                speed=eff_speed,
+                voice_id=self._selected_voice_id(),
+                pitch=eff_pitch,
                 category=self.combo_category.get() if hasattr(self, "combo_category") else "General",
                 final_video_path=final_video,
                 duration=meta.get("duration", 0.0),

@@ -6,6 +6,7 @@ from typing import Callable, Optional
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
+from src.core import timecode
 from src.core.voice_manager import voice_manager
 from src.core.config import config_manager
 from src.services.vocpm_service import VoCPMTTSService
@@ -844,20 +845,13 @@ class CloneTab(ctk.CTkFrame):
         if isinstance(dur_val, (int, float)):
             return max(1.0, float(dur_val))
         if isinstance(dur_val, str):
-            s = dur_val.replace("s", "").strip()
-            if ":" in s:
-                parts = s.split(":")
-                if len(parts) == 2:
-                    return max(1.0, float(parts[0]) * 60 + float(parts[1]))
-            try:
-                return max(1.0, float(s))
-            except Exception:
-                pass
+            us = timecode.parse(dur_val.replace("s", "").strip())
+            if us is not None:
+                return max(1.0, timecode.us_to_s(us))
         return 30.0
 
     def _format_mmss(self, sec: float) -> str:
-        s = max(0, int(round(sec)))
-        return f"{s // 60:02d}:{s % 60:02d}"
+        return timecode.format_whole(timecode.s_to_us(max(0.0, sec)))
 
     def _toggle_voice_playback(self, voice_id: str):
         if self._active_voice_id == voice_id and self._is_playing:

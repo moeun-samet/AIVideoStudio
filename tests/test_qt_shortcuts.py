@@ -242,9 +242,13 @@ def test_focus_guard_claims_plain_keys_in_text_inputs(qapp, qtbot):
         ev = QKeyEvent(QEvent.Type.ShortcutOverride, key, mods)
         ev.ignore()
         assert guard.eventFilter(target, ev) is False
+        seen.append((key, ev.modifiers(), QApplication.focusWidget()))
         return ev.isAccepted()
+
+    seen = []
 
     assert override(edit, Qt.Key.Key_Space)
     assert override(edit, Qt.Key.Key_Z, Qt.KeyboardModifier.ShiftModifier)
-    assert not override(edit, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert not override(edit, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier), seen[-1]
+    assert not override(edit, Qt.Key.Key_S, Qt.KeyboardModifier.AltModifier), seen[-1]
     assert not override(button, Qt.Key.Key_Space)

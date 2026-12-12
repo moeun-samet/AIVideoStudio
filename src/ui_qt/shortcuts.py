@@ -72,6 +72,10 @@ def uses_command_key(sequence: str) -> bool:
     return any(m in sequence for m in ("Ctrl+", "Meta+", "Alt+"))
 
 
+# Ctrl (⌘ on macOS), Meta (Ctrl on macOS) and Alt: shortcuts with these still fire in text fields.
+COMMAND_MASK = int((Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier
+                    | Qt.KeyboardModifier.AltModifier).value)
+
 TEXT_INPUTS = (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)
 
 
@@ -91,8 +95,7 @@ class TextFocusGuard(QObject):
 
     def eventFilter(self, obj, event) -> bool:
         if event.type() == QEvent.Type.ShortcutOverride and is_text_input(QApplication.focusWidget()):
-            mods = event.modifiers() & ~Qt.KeyboardModifier.ShiftModifier & ~Qt.KeyboardModifier.KeypadModifier
-            if not mods:
+            if not int(event.modifiers().value) & COMMAND_MASK:
                 event.accept()
         return False
 

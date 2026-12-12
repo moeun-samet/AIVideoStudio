@@ -199,6 +199,24 @@ def generate_srt_file(segments: List[Dict[str, Any]], output_srt: str) -> str:
     out_p.write_text("\n".join(lines), encoding="utf-8")
     return str(out_p.resolve())
 
+def encode_attempts(has_bg: bool, is_hw: bool) -> List[tuple]:
+    """Order in which merge_narration tries the export, as (use_cpu, use_sidechain) pairs.
+
+    Ducking (sidechaincompress) is kept for as long as possible: a hardware encoder failure is
+    retried on the CPU with ducking first. Only if that fails too is ducking dropped, on the
+    hardware encoder first (in case the filter was the problem) and then on the CPU. Failures
+    usually happen at start-up, so the extra attempts cost little.
+    """
+    attempts = [(False, True)]
+    if is_hw:
+        attempts.append((True, True))
+    if has_bg:
+        attempts.append((False, False))
+        if is_hw:
+            attempts.append((True, False))
+    return attempts
+
+
 class VideoAudioProcessor:
     """Handles hardware-accelerated video rendering, studio audio mastering, subtitle burning, and MP4 export."""
 
@@ -403,23 +421,22 @@ class VideoAudioProcessor:
             notify("FFmpeg កំពុង Muxing វីដេអូរហ័ស (Direct Copy Stream)...")
 
         try:
-            rc, err_txt = self._run_ffmpeg_with_progress(
-                _build_cmd(v_codec_primary, use_sidechain=True),
-                duration, percent_cb=percent_cb, cancel_check=cancel_check
-            )
-            if rc != 0 and has_bg:
-                app_logger.warning("Retrying audio mix without sidechaincompress...")
+            is_hw = needs_reencode and hw.get("is_hw", False)
+            rc, err_txt = 1, ""
+            for step, (use_cpu, use_sidechain) in enumerate(encode_attempts(has_bg, is_hw)):
+                if step > 0:
+                    if use_cpu and is_hw:
+                        app_logger.warning(f"Hardware encoder {hw['codec']} failed; falling back to CPU libx264...")
+                        notify("កំពុងប្តូរទៅ CPU libx264 Encoder...")
+                    if has_bg and not use_sidechain:
+                        app_logger.warning("Retrying audio mix without sidechaincompress: the original audio will not duck under the narration")
+                        notify("កំពុងព្យាយាមម្តងទៀត ដោយមិនបន្ថយសំឡេងដើម (no ducking)...")
                 rc, err_txt = self._run_ffmpeg_with_progress(
-                    _build_cmd(v_codec_primary, use_sidechain=False),
+                    _build_cmd(v_codec_cpu if use_cpu else v_codec_primary, use_sidechain=use_sidechain),
                     duration, percent_cb=percent_cb, cancel_check=cancel_check
                 )
-            if rc != 0 and needs_reencode and hw.get("is_hw"):
-                app_logger.warning(f"Hardware encoder {hw['codec']} failed; falling back to CPU libx264...")
-                notify("កំពុងប្តូរទៅ CPU libx264 Encoder...")
-                rc, err_txt = self._run_ffmpeg_with_progress(
-                    _build_cmd(v_codec_cpu, use_sidechain=False),
-                    duration, percent_cb=percent_cb, cancel_check=cancel_check
-                )
+                if rc == 0:
+                    break
 
             if rc != 0:
                 app_logger.error(f"FFmpeg error: {err_txt}")

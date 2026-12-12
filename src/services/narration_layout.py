@@ -19,6 +19,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
+from src.core import timecode
 from src.utils.script_utils import format_timecode_precise
 
 GAP_S = 0.04            # silence kept between consecutive takes
@@ -29,21 +30,8 @@ FIT_MARGIN_S = 0.01     # a fitted take aims this much short of its room: real a
 
 
 def parse_timecode_s(tc_val: Any) -> float:
-    """Parse `MM:SS`, `HH:MM:SS` or plain seconds (fractions allowed). Bad input gives 0.0.
-
-    This is the parser the mixer and the ASS writer have always used. Phase 0 (P0-2) replaces
-    the app's three timecode parsers with one.
-    """
-    try:
-        tc = str(tc_val).strip()
-        parts = tc.split(":")
-        if len(parts) == 2:
-            return float(parts[0]) * 60 + float(parts[1])
-        elif len(parts) == 3:
-            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
-        return float(tc)
-    except Exception:
-        return 0.0
+    """Seconds from a segment's `MM:SS`, `MM:SS.cc`, `HH:MM:SS` or plain-seconds time; bad input gives 0.0."""
+    return timecode.us_to_s(timecode.parse_or(tc_val, 0))
 
 
 def master_length(video_dur_s: float, rate: int) -> int:

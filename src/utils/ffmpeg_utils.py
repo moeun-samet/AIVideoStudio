@@ -5,6 +5,7 @@ import shutil
 import re
 from pathlib import Path
 from typing import Dict, Any, Optional
+from src.core import timecode
 from src.core.logger import app_logger
 from src.core.constants import ROOT_DIR
 from src.core.exceptions import VideoProcessingError
@@ -156,10 +157,9 @@ def probe_video(video_path: str) -> Dict[str, Any]:
 
         # Extract Duration
         duration_sec = 0.0
-        dur_match = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", stderr_output)
+        dur_match = re.search(r"Duration:\s*(\d+:\d+:\d+\.\d+)", stderr_output)
         if dur_match:
-            h, m, s = dur_match.groups()
-            duration_sec = int(h) * 3600 + int(m) * 60 + float(s)
+            duration_sec = timecode.us_to_s(timecode.parse_or(dur_match.group(1), 0))
 
         # Extract Resolution
         res_match = re.search(r"Stream.*Video:.*,\s*(\d{3,4})x(\d{3,4})", stderr_output)

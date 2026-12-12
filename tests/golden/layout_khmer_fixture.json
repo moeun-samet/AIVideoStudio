@@ -79,10 +79,10 @@
  {
   "index": 8,
   "start": 984000,
-  "tempo": 1.35,
-  "length": 35556,
+  "tempo": 1.0,
+  "length": 48000,
   "end": 984000,
-  "cut": 35556,
+  "cut": 48000,
   "placed": false,
   "sub_start": null,
   "sub_end": null

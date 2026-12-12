@@ -25,7 +25,9 @@ from src.services.gemini_service import GeminiVideoAnalyzer
 from src.services.groq_service import GroqScriptGenerator
 from src.services.vocpm_service import VoCPMTTSService
 from src.services.video_processor import VideoAudioProcessor, generate_ass_file, generate_srt_file
-from src.services.narration_layout import LayoutPlanner, atempo_arg, master_length, subtitle_timecodes
+from src.services.narration_layout import (
+    LayoutPlanner, atempo_arg, cut_log_text, cut_warning_text, master_length, subtitle_timecodes,
+)
 from PIL import Image, ImageTk
 import cv2
 from src.utils.ffmpeg_utils import probe_video, extract_video_thumbnail, get_ffmpeg_binary, detect_hardware_encoder
@@ -3803,6 +3805,82 @@ class StudioTab(ctk.CTkFrame):
                 self.is_processing = False
                 self.after(0, lambda: self._set_buttons_state("normal"))
 
+    def _confirm_export_despite_cut(self, message: str) -> bool:
+        """Ask whether to export although narration would be cut at the video end.
+
+        Called from the export worker thread: the dialog runs on the UI thread and this call waits
+        for the answer. Closing the dialog counts as Cancel.
+        """
+        if threading.current_thread() is threading.main_thread():
+            return self._show_cut_warning_dialog(message)
+        answer = {"export": False}
+        done = threading.Event()
+
+        def _ask():
+            try:
+                answer["export"] = self._show_cut_warning_dialog(message)
+            except Exception as dlg_err:
+                app_logger.warning(f"Cut warning dialog failed: {dlg_err}")
+            finally:
+                done.set()
+
+        self.after(0, _ask)
+        done.wait()
+        return answer["export"]
+
+    def _show_cut_warning_dialog(self, message: str) -> bool:
+        """Modal dialog with the cut warning. Returns True for Export anyway, False for Cancel."""
+        result = {"export": False}
+        dlg = ctk.CTkToplevel(self)
+        dlg.title("សំឡេងលើសវីដេអូ (Narration past video end)")
+        dlg.configure(fg_color=BG_ROOT)
+        dlg.resizable(False, False)
+        dlg.transient(self.winfo_toplevel())
+
+        card = ctk.CTkFrame(dlg, fg_color=BG_CARD, border_width=1, border_color=BORDER_DEFAULT, corner_radius=14)
+        card.pack(fill="both", expand=True, padx=16, pady=16)
+        ctk.CTkLabel(
+            card, text=message, justify="left", anchor="w", wraplength=460,
+            font=ctk.CTkFont(family=FONT_FAMILY_KM, size=12), text_color=TEXT_BODY,
+        ).pack(fill="x", padx=16, pady=(16, 12))
+
+        def _close(export: bool):
+            result["export"] = export
+            try:
+                dlg.grab_release()
+            except Exception:
+                pass
+            dlg.destroy()
+
+        btn_row = ctk.CTkFrame(card, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=(0, 16))
+        btn_font = ctk.CTkFont(family=FONT_FAMILY_KM, size=12, weight="bold")
+        btn_cancel = ctk.CTkButton(
+            btn_row, text="បោះបង់ (Cancel)", font=btn_font, height=34,
+            fg_color=BTN_DARK, hover_color=BTN_DARK_HOVER, text_color=TEXT_TITLE,
+            command=lambda: _close(False),
+        )
+        btn_cancel.pack(side="right")
+        ctk.CTkButton(
+            btn_row, text="នាំចេញទោះយ៉ាងណា (Export anyway)", font=btn_font, height=34,
+            fg_color=DANGER, hover_color=DANGER_HOVER, text_color="#ffffff",
+            command=lambda: _close(True),
+        ).pack(side="right", padx=(0, 8))
+
+        dlg.protocol("WM_DELETE_WINDOW", lambda: _close(False))
+        dlg.bind("<Escape>", lambda e: _close(False))
+
+        def _grab():
+            try:
+                dlg.grab_set()
+                btn_cancel.focus_set()
+            except Exception:
+                pass
+
+        dlg.after(50, _grab)
+        dlg.wait_window()
+        return result["export"]
+
     def _execute_voice_and_merge(
         self,
         video_path: str,
@@ -3996,6 +4074,7 @@ class StudioTab(ctk.CTkFrame):
 
             # Mix in strict chronological order locked to video movement timestamps (ZERO overlap)
             planner = LayoutPlanner(rate, len(master_samples))
+            placements = []
             for pos, (idx, _) in enumerate(valid_segs):
                 if idx not in synthesized_results:
                     continue
@@ -4053,7 +4132,9 @@ class StudioTab(ctk.CTkFrame):
                                 except Exception:
                                     pass
 
-                        if actual_start < len(master_samples):
+                        placement = planner.commit(idx, actual_start, fit_ratio, len(seg_int32))
+                        placements.append(placement)
+                        if placement.placed:
                             # Soft 15ms fade-in/out on slice to prevent clicks/pops at boundaries
                             fade_n = min(int(0.015 * rate), len(seg_int32) // 6)
                             if fade_n > 8:
@@ -4061,7 +4142,6 @@ class StudioTab(ctk.CTkFrame):
                                 seg_f[:fade_n] *= np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
                                 seg_f[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
                                 seg_int32 = seg_f.astype(np.int32)
-                            placement = planner.commit(idx, actual_start, fit_ratio, len(seg_int32))
                             master_samples[placement.start:placement.end] = seg_int32[:placement.end - placement.start]
                             if 0 <= idx < len(synced_segments_for_subs):
                                 sub_start, sub_end = subtitle_timecodes(placement)
@@ -4084,6 +4164,21 @@ class StudioTab(ctk.CTkFrame):
                 wf.writeframes(master_clipped.tobytes())
 
             notify("សំឡេងត្រូវបានផ្គុំស៊ីចង្វាក់គ្នាតាមម៉ោងវីដេអូ ១០០%!")
+
+            # Narration that still runs past the video end is cut: say so before exporting.
+            cut_warning = cut_warning_text(placements)
+            if cut_warning:
+                cut_log = cut_log_text(placements)
+                app_logger.warning(cut_log)
+                self.log_viewer.append_log(cut_log, "WARNING")
+                if not self._confirm_export_despite_cut(cut_warning):
+                    try:
+                        os.remove(temp_audio)
+                    except Exception:
+                        pass
+                    self.log_viewer.append_log("Export cancelled: narration past video end", "WARNING")
+                    raise InterruptedError("បានបោះបង់ការនាំចេញ ព្រោះសំឡេងលើសវីដេអូ")
+                self.log_viewer.append_log("Export anyway: narration past video end will be cut", "WARNING")
         else:
             self.after(0, lambda: self._update_loading(0.60, "កំពុងផលិតសំឡេងភាសាខ្មែរ (Khmer TTS)..."))
             tts_service.synthesize(

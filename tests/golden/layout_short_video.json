@@ -24,10 +24,10 @@
  {
   "index": 3,
   "start": 312000,
-  "tempo": 1.35,
-  "length": 133333,
+  "tempo": 1.0,
+  "length": 180000,
   "end": 312000,
-  "cut": 133333,
+  "cut": 180000,
   "placed": false,
   "sub_start": null,
   "sub_end": null
@@ -35,10 +35,10 @@
  {
   "index": 4,
   "start": 456000,
-  "tempo": 1.35,
-  "length": 21333,
+  "tempo": 1.0,
+  "length": 28800,
   "end": 456000,
-  "cut": 21333,
+  "cut": 28800,
   "placed": false,
   "sub_start": null,
   "sub_end": null
@@ -46,10 +46,10 @@
  {
   "index": 5,
   "start": 480000,
-  "tempo": 1.35,
-  "length": 71111,
+  "tempo": 1.0,
+  "length": 96000,
   "end": 480000,
-  "cut": 71111,
+  "cut": 96000,
   "placed": false,
   "sub_start": null,
   "sub_end": null
@@ -57,10 +57,10 @@
  {
   "index": 6,
   "start": 648000,
-  "tempo": 1.35,
-  "length": 110222,
+  "tempo": 1.0,
+  "length": 148800,
   "end": 648000,
-  "cut": 110222,
+  "cut": 148800,
   "placed": false,
   "sub_start": null,
   "sub_end": null
@@ -68,10 +68,10 @@
  {
   "index": 7,
   "start": 798000,
-  "tempo": 1.35,
-  "length": 168889,
+  "tempo": 1.0,
+  "length": 228000,
   "end": 798000,
-  "cut": 168889,
+  "cut": 228000,
   "placed": false,
   "sub_start": null,
   "sub_end": null
@@ -79,10 +79,10 @@
  {
   "index": 8,
   "start": 984000,
-  "tempo": 1.35,
-  "length": 35556,
+  "tempo": 1.0,
+  "length": 48000,
   "end": 984000,
-  "cut": 35556,
+  "cut": 48000,
   "placed": false,
   "sub_start": null,
   "sub_end": null

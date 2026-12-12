@@ -46,12 +46,12 @@
  {
   "index": 4,
   "start": 384000,
-  "tempo": 1.037736,
-  "length": 101734,
-  "end": 485734,
+  "tempo": 1.0,
+  "length": 105600,
+  "end": 489600,
   "cut": 0,
   "placed": true,
   "sub_start": 16.0,
-  "sub_end": 20.238917
+  "sub_end": 20.4
  }
 ]

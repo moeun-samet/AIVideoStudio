@@ -8,7 +8,7 @@ Golden file history (each change is intended and made in the PR named):
 - 0a-1: legacy behaviour.
 - 0a-3: a take's room runs to the next line's desired start (capped at the video end) instead of
   its own slot, so pushes no longer build up. The last line keeps the legacy rule.
-- 0a-4 will change the last line (past-end overflow).
+- 0a-4: the last line's room runs to the video end; a line starting after the end is not sped up.
 """
 import json
 import random
@@ -159,16 +159,6 @@ def _run_planner(segs, lens, video_s):
     return got
 
 
-def test_last_line_keeps_the_legacy_rule_on_random_scripts():
-    rng = random.Random(20261212)
-    for _ in range(2000):
-        segs, lens, video_s = _random_script(rng)
-        seg, n = segs[-1], lens[-1] or RATE
-        seg = dict(seg, text="ឃ្លា")
-        got = [p for p, _, _ in _run_planner([seg], [n], video_s)]
-        assert _rows_from_placements(got) == _legacy_layout([seg], [n], RATE, video_s)
-
-
 def test_layout_invariants_on_random_scripts():
     rng = random.Random(20261213)
     gap = int(0.04 * RATE)
@@ -181,14 +171,19 @@ def test_layout_invariants_on_random_scripts():
             assert p.start >= desired
             if prev_end is not None:
                 assert p.start >= prev_end + gap
-            if p.placed:
-                prev_end = p.end
-            if nxt is None or not p.placed:
+            if not p.placed:
+                assert p.tempo == 1.0 and p.cut == p.length  # starts after the video end: reported whole
                 continue
-            room = min(int(parse_timecode_s(nxt["start"]) * RATE) - gap, master_length(video_s, RATE)) - p.start
+            prev_end = p.end
+            room_end = master_length(video_s, RATE)
+            if nxt is not None:
+                room_end = min(int(parse_timecode_s(nxt["start"]) * RATE) - gap, room_end)
             if p.tempo == MAX_TEMPO:
-                continue  # fastest allowed: may still overrun
-            assert p.length <= room + 1  # ends before the next line (atempo rounding: 1 sample)
+                assert p.end + p.cut == p.start + p.length  # may overrun; any loss is in .cut
+                continue
+            # ends before the next line (or the video end) and nothing is cut (rounding: 1 sample)
+            assert p.length <= room_end - p.start + 1
+            assert p.cut <= 1
 
 
 def test_commit_uses_the_rendered_length_for_the_next_start():

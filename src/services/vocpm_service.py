@@ -21,6 +21,7 @@ from src.services.voxcpm_engine_installer import ENGINE_DIR, resolve_engine, ven
 from src.core.logger import app_logger
 from src.core.config import config_manager
 from src.core.exceptions import VoCPMTTSError
+from src.core import takes
 from src.core.constants import APP_CACHE_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICES
 from src.utils.ffmpeg_utils import get_ffmpeg_binary
 
@@ -394,13 +395,10 @@ class VoCPMTTSService:
         if not config_manager.get("tts_cache_enabled", True):
             return None
         try:
-            ref_sig = ""
-            if is_cloning and ref_path and os.path.exists(str(ref_path)):
-                st = os.stat(str(ref_path))
-                ref_sig = f"{os.path.basename(str(ref_path))}|{st.st_mtime_ns}|{st.st_size}"
-            raw_key = f"{'clone' if is_cloning else 'std_v4_edge'}|{voice_tag}|{text.strip()}|{round(float(speed or 1.0), 2)}|{pitch}|{ref_sig}|{str(prompt_text or '').strip()}|{steps if is_cloning else 0}"
-            digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:24]
-            return _tts_cache_dir() / f"tts_{digest}.wav"
+            # The name formula is shared with the v1 -> v2 migration, which looks these files up.
+            name = takes.v1_cache_name(is_cloning, voice_tag, text, speed, pitch,
+                                       ref_path, prompt_text, steps)
+            return _tts_cache_dir() / name
         except Exception:
             return None
 

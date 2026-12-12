@@ -185,6 +185,86 @@ def probe_video(video_path: str) -> Dict[str, Any]:
             "raw_info": str(e)
         }
 
+_COMMON_FPS = {23.976: (24000, 1001), 23.98: (24000, 1001), 29.97: (30000, 1001),
+               59.94: (60000, 1001), 47.95: (48000, 1001), 119.88: (120000, 1001)}
+
+
+def fps_fraction(value: float) -> tuple:
+    """A frame rate as [num, den]: whole rates over 1, NTSC rates over 1001."""
+    from fractions import Fraction
+    if value <= 0:
+        return (30, 1)
+    for known, frac in _COMMON_FPS.items():
+        if abs(value - known) < 0.006:
+            return frac
+    if abs(value - round(value)) < 0.001:
+        return (int(round(value)), 1)
+    f = Fraction(value).limit_denominator(1001)
+    return (f.numerator, f.denominator)
+
+
+def _channel_count(layout: str) -> int:
+    layout = layout.strip().lower()
+    if layout == "mono":
+        return 1
+    if layout == "stereo":
+        return 2
+    m = re.match(r"(\d+)\s*channels", layout)
+    if m:
+        return int(m.group(1))
+    m = re.match(r"(\d+)\.(\d+)", layout)          # 5.1, 7.1(side)
+    if m:
+        return int(m.group(1)) + int(m.group(2))
+    return 0
+
+
+def parse_ffmpeg_info(stderr_output: str) -> Dict[str, Any]:
+    """Media facts from `ffmpeg -i` output: duration_us, the first video stream (codec, w, h,
+    fps as [num, den], rotation) and the first audio stream (sample_rate, channels)."""
+    info: Dict[str, Any] = {"duration_us": 0, "has_video": False, "has_audio": False,
+                            "codec": "", "w": 0, "h": 0, "fps": (30, 1), "rotation": 0,
+                            "sample_rate": 0, "channels": 0}
+    m = re.search(r"Duration:\s*(\d+:\d+:\d+(?:\.\d+)?)", stderr_output)
+    if m:
+        info["duration_us"] = timecode.parse_or(m.group(1), 0)
+    for line in stderr_output.splitlines():
+        if not info["has_video"] and re.search(r"Stream #.*?: Video: ", line) and "attached pic" not in line:
+            info["has_video"] = True
+            info["codec"] = re.search(r"Video: (\w+)", line).group(1)
+            size = re.search(r"[ ,](\d{2,5})x(\d{2,5})(?=[ ,\[]|$)", line)
+            if size:
+                info["w"], info["h"] = int(size.group(1)), int(size.group(2))
+            rate = re.search(r"([\d.]+) fps", line) or re.search(r"([\d.]+) tbr", line)
+            if rate:
+                info["fps"] = fps_fraction(float(rate.group(1)))
+        elif not info["has_audio"] and re.search(r"Stream #.*?: Audio: ", line):
+            info["has_audio"] = True
+            a = re.search(r"(\d+) Hz, ([^,]+)", line)
+            if a:
+                info["sample_rate"] = int(a.group(1))
+                info["channels"] = _channel_count(a.group(2))
+    rot = re.search(r"rotation of (-?[\d.]+) degrees", stderr_output)
+    if rot:
+        info["rotation"] = int(round(-float(rot.group(1)))) % 360
+    return info
+
+
+def probe_media(path: str) -> Optional[Dict[str, Any]]:
+    """`parse_ffmpeg_info` for a file, or None when FFmpeg cannot read it."""
+    try:
+        res = subprocess.run(
+            [get_ffmpeg_binary(), "-hide_banner", "-i", path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+            errors="ignore", creationflags=no_window_flags(), timeout=60)
+    except Exception as e:
+        app_logger.error(f"Error probing media {path}: {e}")
+        return None
+    info = parse_ffmpeg_info(res.stderr)
+    if not info["has_video"] and not info["has_audio"]:
+        return None
+    return info
+
+
 def extract_video_thumbnail(video_path: str, output_thumb_path: str, time_offset: str = "00:00:01", max_width: int = 480) -> Optional[str]:
     """
     Extracts a frame from the video as JPEG image using ffmpeg.

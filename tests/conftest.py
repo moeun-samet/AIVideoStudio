@@ -18,6 +18,20 @@ GOLDEN = Path(__file__).resolve().parent / "golden"
 UPDATE_GOLDEN = os.environ.get("UPDATE_GOLDEN") == "1"
 
 
+@pytest.fixture(scope="session")
+def media(tmp_path_factory):
+    """Test clips built with lavfi on first use: media["clip_16x9"] -> Path. See tests/media.py."""
+    from tests.media import MediaLibrary
+    return MediaLibrary(tmp_path_factory.mktemp("media"))
+
+
+@pytest.fixture(scope="session")
+def khmer_corpus():
+    """Khmer test strings by id: khmer_corpus["coeng_double"]["text"]. See fixtures/khmer_corpus.json."""
+    data = json.loads((FIXTURES / "khmer_corpus.json").read_text(encoding="utf-8"))
+    return {e["id"]: e for e in data["entries"]}
+
+
 @pytest.fixture
 def khmer_segments():
     """Script segments with Khmer text, long unspaced tokens, empty and zero-length lines."""

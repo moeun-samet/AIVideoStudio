@@ -1,0 +1,24 @@
+{
+  "about": "Khmer text for subtitle breaking, shaping, editing and stream-parsing tests. Each entry has an id, the text and what it exercises. Keep entries short and real; add new cases instead of changing old ones, because tests key on ids.",
+  "entries": [
+    {"id": "greeting", "text": "សួស្តី បងប្អូន ទាំងអស់គ្នា", "tags": ["spaced", "coeng"], "notes": "ordinary spaced sentence"},
+    {"id": "coeng_double", "text": "ស្ត្រី ស្រ្តី ក្ស័យ", "tags": ["coeng"], "notes": "two subscripts on one base (both spellings of 'woman')"},
+    {"id": "coeng_ro", "text": "ក្រុមហ៊ុន ប្រទេស ទ្រព្យសម្បត្តិ", "tags": ["coeng"], "notes": "subscript RO, which is drawn before the base"},
+    {"id": "vowels_split", "text": "កៀក គឿង ពោធិ៍ សៀវភៅ", "tags": ["vowels"], "notes": "split vowels drawn on both sides of the base"},
+    {"id": "vowels_above_below", "text": "ពិសេស ពឺ ស៊ូ ប៉ុន្តែ ប្ដី", "tags": ["vowels", "signs"], "notes": "vowels and signs above and below, MUUSIKATOAN and TRIISAP"},
+    {"id": "robat", "text": "ធម៌ កម៌ សូរ្យ", "tags": ["signs"], "notes": "ROBAT and coeng YO"},
+    {"id": "independent_vowels", "text": "ឥឡូវ ឧទាហរណ៍ ឯកសារ ឱកាស", "tags": ["independent"], "notes": "independent vowels as cluster bases"},
+    {"id": "digits_punct", "text": "ជំហានទី ២៖ តម្លៃ ១.៥០០៛ ។ ចប់ ៕", "tags": ["digits", "punctuation"], "notes": "Khmer digits, colon, riel sign, KHAN and BARIYOOSAN"},
+    {"id": "mixed_latin", "text": "ចុចប៊ូតុង Export ហើយជ្រើស 1080p (MP4) ដើម្បីបន្ត", "tags": ["mixed"], "notes": "Khmer with Latin words, digits and brackets"},
+    {"id": "zwsp", "text": "ការ​រៀបចំ​គម្រោង​ថ្មី​ត្រូវ​ចំណាយ​ពេល​តិច", "tags": ["zwsp", "unspaced"], "notes": "words separated by U+200B ZERO WIDTH SPACE only"},
+    {"id": "long_unspaced", "text": "ថ្ងៃនេះយើងនឹងបង្ហាញអ្នកពីរបៀបចូលទៅកាន់គេហទំព័រផ្លូវការរបស់កម្មវិធីនេះដើម្បីទាញយកវីដេអូនិងរក្សាទុកនៅក្នុងកុំព្យូទ័ររបស់អ្នក", "tags": ["unspaced", "long"], "notes": "one long token with no spaces; must be broken between clusters"},
+    {"id": "long_no_hints", "text": "ស្ត្រីក្មេងៗសៀវភៅខោអាវគ្រួសារប្រពន្ធកូនចៅញាតិមិត្តទាំងឡាយក្នុងភូមិស្រុកខេត្តក្រុងនានា", "tags": ["unspaced", "long", "coeng"], "notes": "long token with none of the breaker's word hints, so it can only be cut between clusters"},
+    {"id": "long_spaced", "text": "អរគុណសម្រាប់ការទស្សនា សូមចុច Subscribe និងចែករំលែកវីដេអូនេះទៅកាន់មិត្តភក្តិរបស់អ្នក ហើយកុំភ្លេចចុចកណ្ដឹងដើម្បីទទួលបានដំណឹងថ្មីៗ", "tags": ["spaced", "long", "mixed"], "notes": "long narration line"},
+    {"id": "repeat_sign", "text": "ក្មេងៗ ថ្មីៗ ល្អៗ", "tags": ["signs"], "notes": "LEK TOO repetition sign"},
+    {"id": "single_cluster", "text": "ស្ត្រី", "tags": ["coeng", "short"], "notes": "one word, several clusters"},
+    {"id": "one_letter", "text": "ក", "tags": ["short"], "notes": "shortest possible line"},
+    {"id": "whitespace_only", "text": "   ", "tags": ["edge"], "notes": "nothing to show"},
+    {"id": "empty", "text": "", "tags": ["edge"], "notes": "empty line"},
+    {"id": "json_specials", "text": "គាត់និយាយថា \"សួស្តី\" \\ រួចចាកចេញ\nបន្ទាត់ថ្មី", "tags": ["escapes", "edge"], "notes": "quote, backslash and newline: JSON escapes for stream-parser tests"}
+  ]
+}

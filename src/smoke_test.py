@@ -19,7 +19,7 @@ from typing import Any, Dict, List
 REQUIRED_MODULES = [
     "src.core.paths", "src.core.constants", "src.core.config", "src.core.logger",
     "src.core.voice_manager", "src.core.project_manager", "src.core.licences",
-    "src.core.timecode", "src.core.timeline",
+    "src.core.timecode", "src.core.timeline", "src.core.commands",
     "src.services.gemini_service", "src.services.groq_service",
     "src.services.vocpm_service", "src.services.voxcpm_engine_installer", "src.services.video_processor",
     "src.services.narration_layout", "src.services.subtitle_cues",

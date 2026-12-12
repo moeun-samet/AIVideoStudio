@@ -1,0 +1,29 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Kantumruy Pro,44,&H00FFFFFF&,&H000000FF,&H00000000,&H96090B12,0,0,0,0,100,100,0,0,3,6,0,5,36,36,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,{\c&H0000FFFF&}សួស្តី បងប្អូន ទាំងអស់គ្នា
+Dialogue: 0,0:00:04.00,0:00:07.09,Default,,0,0,0,,{\c&H0000FFFF&}ថ្ងៃនេះយើងនឹងបង្ហាញអ្នកពីរបៀបចូលទៅកាន់
+Dialogue: 0,0:00:07.09,0:00:11.00,Default,,0,0,0,,{\c&H0000FFFF&}គេហទំព័រផ្លូវការរបស់កម្មវិធីនេះ ដើម្បីទាញយកវីដេអូ
+Dialogue: 0,0:00:13.00,0:00:16.00,Default,,0,0,0,,{\c&H0000FFFF&}ការរៀបចំគម្រោងថ្មីត្រូវចំណាយពេលតិចជាង
+Dialogue: 0,0:00:16.00,0:00:19.00,Default,,0,0,0,,{\c&H0000FFFF&}មុនច្រើនណាស់សម្រាប់អ្នកប្រើប្រាស់ទូទៅ
+Dialogue: 0,0:00:19.00,0:00:19.00,Default,,0,0,0,,{\c&H0000FFFF&}ចុចប៊ូតុង Export
+Dialogue: 0,0:00:20.00,0:00:22.55,Default,,0,0,0,,{\c&H0000FFFF&}ជំហានទី 2: ជ្រើសរើស
+Dialogue: 0,0:00:22.55,0:00:24.50,Default,,0,0,0,,{\c&H0000FFFF&}1080p ហើយចុច OK
+Dialogue: 0,0:00:24.50,0:00:26.00,Default,,0,0,0,,{\c&H0000FFFF&}ដើម្បីបន្ត
+Dialogue: 0,0:00:27.00,0:00:29.01,Default,,0,0,0,,{\c&H0000FFFF&}ស្ត្រី ក្មេងៗ សៀវភៅ
+Dialogue: 0,0:00:29.01,0:00:31.50,Default,,0,0,0,,{\c&H0000FFFF&}ខោអាវ ប៉ុន្តែ គ្រប់គ្នា
+Dialogue: 0,0:00:33.25,0:00:36.29,Default,,0,0,0,,{\c&H0000FFFF&}អរគុណសម្រាប់ការទស្សនា សូមចុច Subscribe
+Dialogue: 0,0:00:36.29,0:00:39.33,Default,,0,0,0,,{\c&H0000FFFF&}និងចែករំលែកវីដេអូនេះទៅកាន់មិត្តភក្តិ
+Dialogue: 0,0:00:39.33,0:00:40.00,Default,,0,0,0,,{\c&H0000FFFF&}របស់អ្នក
+Dialogue: 0,0:00:41.00,0:00:41.40,Default,,0,0,0,,{\c&H0000FFFF&}ចុច ប៊ូតុង នេះ
+Dialogue: 0,0:00:41.40,0:00:41.80,Default,,0,0,0,,{\c&H0000FFFF&}រួច ជ្រើស ឯកសារ
+Dialogue: 0,0:00:41.80,0:00:42.20,Default,,0,0,0,,{\c&H0000FFFF&}ហើយ រក្សាទុក ឥឡូវ

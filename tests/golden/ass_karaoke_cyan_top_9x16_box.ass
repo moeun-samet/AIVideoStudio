@@ -1,0 +1,50 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Kantumruy Pro,56,&H00FFFFFF&,&H000000FF,&H00000000,&H96090B12,0,0,0,0,100,100,0,0,3,6,0,8,36,36,65,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\c&H00FFFF00&\b1}សួស្តី{\b0} {\c&H00FFFFFF&}បងប្អូន {\c&H00FFFFFF&}ទាំងអស់គ្នា
+Dialogue: 0,0:00:01.00,0:00:02.17,Default,,0,0,0,,{\c&H70FFFFFF&}សួស្តី {\c&H00FFFF00&\b1}បងប្អូន{\b0} {\c&H00FFFFFF&}ទាំងអស់គ្នា
+Dialogue: 0,0:00:02.17,0:00:04.00,Default,,0,0,0,,{\c&H70FFFFFF&}សួស្តី {\c&H70FFFFFF&}បងប្អូន {\c&H00FFFF00&\b1}ទាំងអស់គ្នា{\b0}
+Dialogue: 0,0:00:04.00,0:00:07.09,Default,,0,0,0,,{\c&H00FFFF00&\b1}ថ្ងៃនេះយើងនឹងបង្ហាញអ្នកពីរបៀបចូលទៅកាន់{\b0}
+Dialogue: 0,0:00:07.09,0:00:09.62,Default,,0,0,0,,{\c&H00FFFF00&\b1}គេហទំព័រផ្លូវការរបស់កម្មវិធីនេះ{\b0} {\c&H00FFFFFF&}ដើម្បីទាញយកវីដេអូ
+Dialogue: 0,0:00:09.62,0:00:11.00,Default,,0,0,0,,{\c&H70FFFFFF&}គេហទំព័រផ្លូវការរបស់កម្មវិធីនេះ {\c&H00FFFF00&\b1}ដើម្បីទាញយកវីដេអូ{\b0}
+Dialogue: 0,0:00:13.00,0:00:16.00,Default,,0,0,0,,{\c&H00FFFF00&\b1}ការរៀបចំគម្រោងថ្មីត្រូវចំណាយពេលតិចជាង{\b0}
+Dialogue: 0,0:00:16.00,0:00:16.97,Default,,0,0,0,,{\c&H00FFFF00&\b1}មុនច្រើនណាស់{\b0}{\c&H00FFFFFF&}សម្រាប់អ្នកប្រើប្រាស់ទូទៅ
+Dialogue: 0,0:00:16.97,0:00:19.00,Default,,0,0,0,,{\c&H70FFFFFF&}មុនច្រើនណាស់{\c&H00FFFF00&\b1}សម្រាប់អ្នកប្រើប្រាស់ទូទៅ{\b0}
+Dialogue: 0,0:00:19.00,0:00:19.00,Default,,0,0,0,,{\c&H00FFFF00&\b1}ចុចប៊ូតុង{\b0} {\c&H00FFFFFF&}Export
+Dialogue: 0,0:00:19.00,0:00:19.00,Default,,0,0,0,,{\c&H70FFFFFF&}ចុចប៊ូតុង {\c&H00FFFF00&\b1}Export{\b0}
+Dialogue: 0,0:00:20.00,0:00:21.05,Default,,0,0,0,,{\c&H00FFFF00&\b1}ជំហានទី{\b0} {\c&H00FFFFFF&}2: {\c&H00FFFFFF&}ជ្រើសរើស
+Dialogue: 0,0:00:21.05,0:00:21.35,Default,,0,0,0,,{\c&H70FFFFFF&}ជំហានទី {\c&H00FFFF00&\b1}2:{\b0} {\c&H00FFFFFF&}ជ្រើសរើស
+Dialogue: 0,0:00:21.35,0:00:22.55,Default,,0,0,0,,{\c&H70FFFFFF&}ជំហានទី {\c&H70FFFFFF&}2: {\c&H00FFFF00&\b1}ជ្រើសរើស{\b0}
+Dialogue: 0,0:00:22.55,0:00:23.30,Default,,0,0,0,,{\c&H00FFFF00&\b1}1080p{\b0} {\c&H00FFFFFF&}ហើយចុច {\c&H00FFFFFF&}OK
+Dialogue: 0,0:00:23.30,0:00:24.20,Default,,0,0,0,,{\c&H70FFFFFF&}1080p {\c&H00FFFF00&\b1}ហើយចុច{\b0} {\c&H00FFFFFF&}OK
+Dialogue: 0,0:00:24.20,0:00:24.50,Default,,0,0,0,,{\c&H70FFFFFF&}1080p {\c&H70FFFFFF&}ហើយចុច {\c&H00FFFF00&\b1}OK{\b0}
+Dialogue: 0,0:00:24.50,0:00:26.00,Default,,0,0,0,,{\c&H00FFFF00&\b1}ដើម្បីបន្ត{\b0}
+Dialogue: 0,0:00:27.00,0:00:27.71,Default,,0,0,0,,{\c&H00FFFF00&\b1}ស្ត្រី{\b0} {\c&H00FFFFFF&}ក្មេងៗ {\c&H00FFFFFF&}សៀវភៅ
+Dialogue: 0,0:00:27.71,0:00:28.42,Default,,0,0,0,,{\c&H70FFFFFF&}ស្ត្រី {\c&H00FFFF00&\b1}ក្មេងៗ{\b0} {\c&H00FFFFFF&}សៀវភៅ
+Dialogue: 0,0:00:28.42,0:00:29.01,Default,,0,0,0,,{\c&H70FFFFFF&}ស្ត្រី {\c&H70FFFFFF&}ក្មេងៗ {\c&H00FFFF00&\b1}សៀវភៅ{\b0}
+Dialogue: 0,0:00:29.01,0:00:29.61,Default,,0,0,0,,{\c&H00FFFF00&\b1}ខោអាវ{\b0} {\c&H00FFFFFF&}ប៉ុន្តែ {\c&H00FFFFFF&}គ្រប់គ្នា
+Dialogue: 0,0:00:29.61,0:00:30.43,Default,,0,0,0,,{\c&H70FFFFFF&}ខោអាវ {\c&H00FFFF00&\b1}ប៉ុន្តែ{\b0} {\c&H00FFFFFF&}គ្រប់គ្នា
+Dialogue: 0,0:00:30.43,0:00:31.50,Default,,0,0,0,,{\c&H70FFFFFF&}ខោអាវ {\c&H70FFFFFF&}ប៉ុន្តែ {\c&H00FFFF00&\b1}គ្រប់គ្នា{\b0}
+Dialogue: 0,0:00:33.25,0:00:35.02,Default,,0,0,0,,{\c&H00FFFF00&\b1}អរគុណសម្រាប់ការទស្សនា{\b0} {\c&H00FFFFFF&}សូមចុច {\c&H00FFFFFF&}Subscribe
+Dialogue: 0,0:00:35.02,0:00:35.53,Default,,0,0,0,,{\c&H70FFFFFF&}អរគុណសម្រាប់ការទស្សនា {\c&H00FFFF00&\b1}សូមចុច{\b0} {\c&H00FFFFFF&}Subscribe
+Dialogue: 0,0:00:35.53,0:00:36.29,Default,,0,0,0,,{\c&H70FFFFFF&}អរគុណសម្រាប់ការទស្សនា {\c&H70FFFFFF&}សូមចុច {\c&H00FFFF00&\b1}Subscribe{\b0}
+Dialogue: 0,0:00:36.29,0:00:39.33,Default,,0,0,0,,{\c&H00FFFF00&\b1}និងចែករំលែកវីដេអូនេះទៅកាន់មិត្តភក្តិ{\b0}
+Dialogue: 0,0:00:39.33,0:00:40.00,Default,,0,0,0,,{\c&H00FFFF00&\b1}របស់អ្នក{\b0}
+Dialogue: 0,0:00:41.00,0:00:41.15,Default,,0,0,0,,{\c&H00FFFF00&\b1}ចុច{\b0} {\c&H00FFFFFF&}ប៊ូតុង {\c&H00FFFFFF&}នេះ
+Dialogue: 0,0:00:41.15,0:00:41.35,Default,,0,0,0,,{\c&H70FFFFFF&}ចុច {\c&H00FFFF00&\b1}ប៊ូតុង{\b0} {\c&H00FFFFFF&}នេះ
+Dialogue: 0,0:00:41.35,0:00:41.40,Default,,0,0,0,,{\c&H70FFFFFF&}ចុច {\c&H70FFFFFF&}ប៊ូតុង {\c&H00FFFF00&\b1}នេះ{\b0}
+Dialogue: 0,0:00:41.40,0:00:41.55,Default,,0,0,0,,{\c&H00FFFF00&\b1}រួច{\b0} {\c&H00FFFFFF&}ជ្រើស {\c&H00FFFFFF&}ឯកសារ
+Dialogue: 0,0:00:41.55,0:00:41.70,Default,,0,0,0,,{\c&H70FFFFFF&}រួច {\c&H00FFFF00&\b1}ជ្រើស{\b0} {\c&H00FFFFFF&}ឯកសារ
+Dialogue: 0,0:00:41.70,0:00:41.80,Default,,0,0,0,,{\c&H70FFFFFF&}រួច {\c&H70FFFFFF&}ជ្រើស {\c&H00FFFF00&\b1}ឯកសារ{\b0}
+Dialogue: 0,0:00:41.80,0:00:41.95,Default,,0,0,0,,{\c&H00FFFF00&\b1}ហើយ{\b0} {\c&H00FFFFFF&}រក្សាទុក {\c&H00FFFFFF&}ឥឡូវ
+Dialogue: 0,0:00:41.95,0:00:42.19,Default,,0,0,0,,{\c&H70FFFFFF&}ហើយ {\c&H00FFFF00&\b1}រក្សាទុក{\b0} {\c&H00FFFFFF&}ឥឡូវ
+Dialogue: 0,0:00:42.19,0:00:42.20,Default,,0,0,0,,{\c&H70FFFFFF&}ហើយ {\c&H70FFFFFF&}រក្សាទុក {\c&H00FFFF00&\b1}ឥឡូវ{\b0}

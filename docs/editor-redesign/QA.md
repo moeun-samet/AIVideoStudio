@@ -1,0 +1,22 @@
+# Manual QA checklist
+
+Run before each Phase 0a patch release and at the end of each editor phase, on Windows 11 and macOS (Apple Silicon). Automated tests cover the maths. This list covers what only a real export can show.
+
+For each run, record:
+- app version and OS;
+- encoder used (from the log);
+- pass or fail;
+- a note for anything odd.
+
+| # | Scenario | Check |
+|---|----------|-------|
+| 1 | A 4-minute 3456x2164 screen recording, Gemini script, Piseth voice, karaoke yellow subtitles, 16:9 | Narration lines start on their video moments. Subtitles follow the voice. Original audio ducks under the voice. Export finishes with the HW encoder. |
+| 2 | The same project with a clone voice | Clone daemon starts. Voice is clear and at the same level as Edge lines. The daemon is gone after the app closes (0a-9). |
+| 3 | 9:16 with box subtitle style | Box stays inside the frame. Khmer stacks (coeng, vowels above and below) are not clipped. |
+| 4 | Video with no original audio track | Export succeeds. Narration only. |
+| 5 | HW encoder forced to fail (rename the encoder or use a machine without one) | CPU fallback is used. **Ducking is still applied** (0a-6). |
+| 6 | Script whose last line runs past the video end | A warning lists the line and the seconds that would be cut, before export (0a-4). |
+| 7 | Cancel at each stage: script generation, voice generation, mixing, export | The app returns to an idle state. No half-written output file is left. A new run works. |
+| 8 | Reopen from the Library. Then move the source video and reopen. | Script, voice and settings come back, including speed (0a-8). The relink flow applies only to the new editor (Phase 2). |
+
+A PR id in parentheses, such as (0a-6), names the Phase 0a fix that the scenario checks. Until that PR is merged, the scenario shows the old behaviour.

@@ -21,6 +21,7 @@ REQUIRED_MODULES = [
     "src.core.voice_manager", "src.core.project_manager",
     "src.services.gemini_service", "src.services.groq_service",
     "src.services.vocpm_service", "src.services.voxcpm_engine_installer", "src.services.video_processor",
+    "src.services.narration_layout", "src.services.subtitle_cues",
     "src.utils.ffmpeg_utils", "src.utils.platform_utils", "src.utils.file_utils", "src.utils.script_utils",
     "src.ui.theme", "src.ui.icons", "src.ui.ui_utils", "src.ui.khmer_ime", "src.ui.liquid_glass",
     "src.ui.main_window",

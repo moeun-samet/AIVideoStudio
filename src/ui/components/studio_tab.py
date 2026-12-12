@@ -25,6 +25,7 @@ from src.services.gemini_service import GeminiVideoAnalyzer
 from src.services.groq_service import GroqScriptGenerator
 from src.services.vocpm_service import VoCPMTTSService
 from src.services.video_processor import VideoAudioProcessor, generate_ass_file, generate_srt_file
+from src.services.narration_layout import LayoutPlanner, atempo_arg, master_length
 from PIL import Image, ImageTk
 import cv2
 from src.utils.ffmpeg_utils import probe_video, extract_video_thumbnail, get_ffmpeg_binary, detect_hardware_encoder
@@ -3863,18 +3864,6 @@ class StudioTab(ctk.CTkFrame):
             else:
                 voice = "piseth"
 
-        def _parse_tc_to_sec(tc_val) -> float:
-            try:
-                tc = str(tc_val).strip()
-                parts = tc.split(":")
-                if len(parts) == 2:
-                    return float(parts[0]) * 60 + float(parts[1])
-                elif len(parts) == 3:
-                    return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
-                return float(tc)
-            except Exception:
-                return 0.0
-
         v_meta = probe_video(video_path)
         v_duration = float(v_meta.get("duration", 60.0))
 
@@ -3886,7 +3875,7 @@ class StudioTab(ctk.CTkFrame):
             temp_seg_dir.mkdir(parents=True, exist_ok=True)
 
             rate = 24000
-            total_samples = max(int(v_duration * rate), rate)
+            total_samples = master_length(v_duration, rate)
             import numpy as np
             import wave
             master_samples = np.zeros(total_samples, dtype=np.int32)
@@ -3993,8 +3982,7 @@ class StudioTab(ctk.CTkFrame):
                     synthesized_results[idx] = (seg, seg_wav)
 
             # Mix in strict chronological order locked to video movement timestamps (ZERO overlap)
-            prev_end_sample = 0
-            gap_samples = int(0.04 * rate)
+            planner = LayoutPlanner(rate, len(master_samples))
             for idx, _ in valid_segs:
                 if idx not in synthesized_results:
                     continue
@@ -4020,50 +4008,36 @@ class StudioTab(ctk.CTkFrame):
                             seg_pcm = seg_pcm * (28000.0 / peak)
                         seg_int32 = np.clip(seg_pcm, -32768, 32767).astype(np.int32)
 
-                        desired_start = int(_parse_tc_to_sec(s.get("start", "00:00")) * rate)
-                        # Anchor directly to video action timestamp without overlapping previous speech
-                        if prev_end_sample == 0:
-                            actual_start = desired_start
-                        else:
-                            actual_start = max(desired_start, prev_end_sample + gap_samples)
-
-                        # Protect motion sync: if speech is longer than its video action slot,
-                        # apply gentle pitch-preserving atempo (up to 1.35x) so next actions stay on cue.
-                        seg_end_sec = _parse_tc_to_sec(s.get("end", "00:00"))
-                        seg_start_sec = _parse_tc_to_sec(s.get("start", "00:00"))
-                        slot_budget = max(int((seg_end_sec - seg_start_sec) * rate), int(1.4 * rate))
-                        if seg_end_sec <= seg_start_sec:
-                            slot_budget = len(seg_int32)
-                        avail_room = max(slot_budget, min(len(master_samples) - actual_start, int(slot_budget * 1.06)))
-                        if len(seg_int32) > avail_room and avail_room > rate:
-                            fit_ratio = min(1.35, len(seg_int32) / float(avail_room))
-                            if fit_ratio >= 1.03:
-                                fitted_wav = wav_path + ".fit.wav"
+                        # Start at the video timestamp without overlapping the previous take, and
+                        # speed up (atempo, at most 1.35x) a take that is longer than its room.
+                        actual_start, fit_ratio = planner.propose(s, len(seg_int32))
+                        if fit_ratio != 1.0:
+                            fitted_wav = wav_path + ".fit.wav"
+                            try:
+                                ff_flags = no_window_flags()
+                                subprocess.run(
+                                    [get_ffmpeg_binary(), "-y", "-i", wav_path, "-ac", "1", "-ar", str(rate), "-filter:a", f"atempo={atempo_arg(fit_ratio)}", fitted_wav],
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    creationflags=ff_flags,
+                                    check=True,
+                                )
+                                if os.path.exists(fitted_wav) and os.path.getsize(fitted_wav) > 100:
+                                    with wave.open(fitted_wav, "rb") as fwf:
+                                        f_raw = fwf.readframes(fwf.getnframes())
+                                    f_pcm = np.frombuffer(f_raw, dtype=np.int16).astype(np.float32)
+                                    f_peak = float(np.max(np.abs(f_pcm))) if len(f_pcm) > 0 else 0.0
+                                    if f_peak > 200.0:
+                                        f_pcm = f_pcm * (28000.0 / f_peak)
+                                    seg_int32 = np.clip(f_pcm, -32768, 32767).astype(np.int32)
+                            except Exception:
+                                pass
+                            finally:
                                 try:
-                                    ff_flags = no_window_flags()
-                                    subprocess.run(
-                                        [get_ffmpeg_binary(), "-y", "-i", wav_path, "-ac", "1", "-ar", str(rate), "-filter:a", f"atempo={fit_ratio:.3f}", fitted_wav],
-                                        stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL,
-                                        creationflags=ff_flags,
-                                        check=True,
-                                    )
-                                    if os.path.exists(fitted_wav) and os.path.getsize(fitted_wav) > 100:
-                                        with wave.open(fitted_wav, "rb") as fwf:
-                                            f_raw = fwf.readframes(fwf.getnframes())
-                                        f_pcm = np.frombuffer(f_raw, dtype=np.int16).astype(np.float32)
-                                        f_peak = float(np.max(np.abs(f_pcm))) if len(f_pcm) > 0 else 0.0
-                                        if f_peak > 200.0:
-                                            f_pcm = f_pcm * (28000.0 / f_peak)
-                                        seg_int32 = np.clip(f_pcm, -32768, 32767).astype(np.int32)
+                                    if os.path.exists(fitted_wav):
+                                        os.remove(fitted_wav)
                                 except Exception:
                                     pass
-                                finally:
-                                    try:
-                                        if os.path.exists(fitted_wav):
-                                            os.remove(fitted_wav)
-                                    except Exception:
-                                        pass
 
                         if actual_start < len(master_samples):
                             # Soft 15ms fade-in/out on slice to prevent clicks/pops at boundaries
@@ -4073,12 +4047,12 @@ class StudioTab(ctk.CTkFrame):
                                 seg_f[:fade_n] *= np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
                                 seg_f[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
                                 seg_int32 = seg_f.astype(np.int32)
-                            end_samples = min(len(master_samples), actual_start + len(seg_int32))
-                            master_samples[actual_start:end_samples] = seg_int32[:end_samples - actual_start]
-                            prev_end_sample = end_samples
+                            placement = planner.commit(idx, actual_start, fit_ratio, len(seg_int32))
+                            master_samples[placement.start:placement.end] = seg_int32[:placement.end - placement.start]
                             if 0 <= idx < len(synced_segments_for_subs):
-                                synced_segments_for_subs[idx]["start"] = format_sec_timecode(actual_start / float(rate))
-                                synced_segments_for_subs[idx]["end"] = format_sec_timecode(max((actual_start / float(rate)) + 0.8, end_samples / float(rate)))
+                                sub_start_s, sub_end_s = placement.subtitle_span_s()
+                                synced_segments_for_subs[idx]["start"] = format_sec_timecode(sub_start_s)
+                                synced_segments_for_subs[idx]["end"] = format_sec_timecode(sub_end_s)
                     except Exception as mix_e:
                         app_logger.warning(f"Error mixing segment {idx}: {mix_e}")
                     finally:

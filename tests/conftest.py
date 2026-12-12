@@ -1,0 +1,36 @@
+"""Shared test setup: repo root on sys.path, fixture loading and golden-file helpers."""
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+GOLDEN = Path(__file__).resolve().parent / "golden"
+
+# Set UPDATE_GOLDEN=1 to rewrite golden files instead of comparing against them.
+# Only do this when a behaviour change is intended, and say so in the PR.
+UPDATE_GOLDEN = os.environ.get("UPDATE_GOLDEN") == "1"
+
+
+@pytest.fixture
+def khmer_segments():
+    """Script segments with Khmer text, long unspaced tokens, empty and zero-length lines."""
+    return json.loads((FIXTURES / "khmer_segments.json").read_text(encoding="utf-8"))
+
+
+def check_golden(name: str, actual: str) -> None:
+    """Compare text with tests/golden/<name>, byte for byte."""
+    path = GOLDEN / name
+    if UPDATE_GOLDEN:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(actual, encoding="utf-8", newline="")
+        return
+    assert path.exists(), f"missing golden file {path}; run with UPDATE_GOLDEN=1 to create it"
+    expected = path.read_text(encoding="utf-8")
+    assert actual == expected, f"output differs from golden file {name}"

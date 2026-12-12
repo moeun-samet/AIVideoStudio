@@ -11,18 +11,10 @@ from src.core.config import config_manager
 from src.core.constants import ASSETS_DIR
 from src.core.exceptions import VideoProcessingError
 from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video, detect_hardware_encoder
+from src.services.narration_layout import parse_timecode_s
+from src.services.subtitle_cues import build_cues
 
-def _parse_tc_to_sec(tc_val) -> float:
-    try:
-        tc = str(tc_val).strip()
-        parts = tc.split(":")
-        if len(parts) == 2:
-            return float(parts[0]) * 60 + float(parts[1])
-        elif len(parts) == 3:
-            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
-        return float(tc)
-    except Exception:
-        return 0.0
+_parse_tc_to_sec = parse_timecode_s  # used by generate_srt_file until 0a-7
 
 def _format_ass_time(sec: float) -> str:
     h = int(sec // 3600)
@@ -101,138 +93,27 @@ def generate_ass_file(
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     ]
 
-    import re
-
-    _khmer_cluster_re = re.compile(
-        r"[\u1780-\u17B3](?:\u17D2[\u1780-\u17A2])*[\u17B4-\u17D1\u17D3\u17DD]*|."
-    )
-
-    _khmer_word_hints = (
-        "ដើម្បី", "បន្ទាប់មក", "ដំបូង", "ចូលទៅកាន់", "គេហទំព័រ", "ផ្លូវការ",
-        "របស់", "សម្រាប់", "ជាមួយ", "នៅលើ", "នៅក្នុង", "ត្រង់", "ហើយ",
-        "និង", "ដែល", "ព្រោះ", "ដោយសារ", "ប៉ុន្តែ", "ដូច្នេះ", "ឥឡូវនេះ",
-        "អ្នកអាច", "យើង", "ពាក្យថា", "ប៊ូតុង", "កម្មវិធី", "វីដេអូ"
-    )
-
-    def _split_khmer_safe_pieces(txt: str, max_piece_len: int = 38) -> List[tuple]:
-        tokens = [w.strip() for w in re.split(r'\s+', txt) if w.strip()]
-        pieces = []
-        for t_idx, tok in enumerate(tokens):
-            is_last_tok = (t_idx == len(tokens) - 1)
-            if len(tok) <= max_piece_len:
-                pieces.append((tok, "" if is_last_tok else " "))
-            else:
-                # Split at known Khmer word boundaries first so words like 'ផ្លូវការ' are never cut in half
-                marked = tok
-                for hw in _khmer_word_hints:
-                    marked = marked.replace(hw, f"\u200b{hw}")
-                word_parts = [p for p in marked.split("\u200b") if p]
-
-                sub_parts = []
-                cur = ""
-                for wp in word_parts:
-                    if cur and len(cur) + len(wp) > max_piece_len:
-                        sub_parts.append(cur)
-                        cur = wp
-                    else:
-                        cur += wp
-                if cur:
-                    sub_parts.append(cur)
-
-                # If any single part is still huge, split only at cluster boundaries
-                final_parts = []
-                for sp in sub_parts:
-                    if len(sp) <= max_piece_len:
-                        final_parts.append(sp)
-                    else:
-                        clusters = _khmer_cluster_re.findall(sp)
-                        c_cur = ""
-                        for cl in clusters:
-                            if c_cur and len(c_cur) + len(cl) > max_piece_len:
-                                final_parts.append(c_cur)
-                                c_cur = cl
-                            else:
-                                c_cur += cl
-                        if c_cur:
-                            final_parts.append(c_cur)
-
-                for s_idx, sp in enumerate(final_parts):
-                    sep = ("" if is_last_tok else " ") if s_idx == len(final_parts) - 1 else ""
-                    pieces.append((sp, sep))
-        return pieces
-
-    def _group_pieces(pieces: List[tuple]) -> List[List[tuple]]:
-        chunks = []
-        cur_chk = []
-        cur_len = 0
-        for piece, sep in pieces:
-            cur_chk.append((piece, sep))
-            cur_len += len(piece)
-            if len(cur_chk) >= 3 or cur_len >= 34:
-                chunks.append(cur_chk)
-                cur_chk = []
-                cur_len = 0
-        if cur_chk:
-            chunks.append(cur_chk)
-        return chunks
-
-    for seg in segments:
-        raw_text = seg.get("text", "").strip()
-        if not raw_text:
-            continue
-        start_s = _parse_tc_to_sec(seg.get("start", "00:00"))
-        end_s = _parse_tc_to_sec(seg.get("end", "00:05"))
-        total_dur = max(0.6, end_s - start_s)
-
-        pieces = _split_khmer_safe_pieces(raw_text)
-        if not pieces:
+    for cue in build_cues(segments):
+        if not karaoke_highlight:
+            lines.append(
+                f"Dialogue: 0,{_format_ass_time(cue.start_s)},{_format_ass_time(cue.end_s)},Default,,0,0,0,,{{\\c{c_highlight}}}{cue.text}"
+            )
             continue
 
-        chunks = _group_pieces(pieces)
-        total_weight = sum(sum(max(1, len(p)) for p, _ in chk) for chk in chunks)
-        c_start = start_s
+        chk = cue.pieces
+        for w_idx, (w_start, w_end) in enumerate(cue.word_spans()):
+            parts = []
+            for j, (other_w, sep) in enumerate(chk):
+                sep_out = "" if j == len(chk) - 1 else sep
+                if j < w_idx:
+                    parts.append(f"{{\\c{c_past}}}{other_w}{sep_out}")
+                elif j == w_idx:
+                    parts.append(f"{{\\c{c_highlight}\\b1}}{other_w}{{\\b0}}{sep_out}")
+                else:
+                    parts.append(f"{{\\c{c_base}}}{other_w}{sep_out}")
 
-        for chk in chunks:
-            chk_weight = sum(max(1, len(p)) for p, _ in chk)
-            chk_dur = max(0.4, total_dur * (chk_weight / max(1, total_weight)))
-            c_end = min(end_s, c_start + chk_dur)
-
-            if not karaoke_highlight:
-                plain_text = "".join(
-                    f"{w}{'' if j == len(chk) - 1 else sep}"
-                    for j, (w, sep) in enumerate(chk)
-                )
-                lines.append(
-                    f"Dialogue: 0,{_format_ass_time(c_start)},{_format_ass_time(c_end)},Default,,0,0,0,,{{\\c{c_highlight}}}{plain_text}"
-                )
-                c_start = c_end
-                continue
-
-            w_start = c_start
-            w_total_weight = sum(max(1, len(p)) for p, _ in chk)
-
-            for w_idx, (w, _) in enumerate(chk):
-                w_frac = max(1, len(w)) / max(1, w_total_weight)
-                w_dur = max(0.15, chk_dur * w_frac)
-                w_end = min(c_end, w_start + w_dur)
-                if w_idx == len(chk) - 1:
-                    w_end = c_end
-
-                parts = []
-                for j, (other_w, sep) in enumerate(chk):
-                    sep_out = "" if j == len(chk) - 1 else sep
-                    if j < w_idx:
-                        parts.append(f"{{\\c{c_past}}}{other_w}{sep_out}")
-                    elif j == w_idx:
-                        parts.append(f"{{\\c{c_highlight}\\b1}}{other_w}{{\\b0}}{sep_out}")
-                    else:
-                        parts.append(f"{{\\c{c_base}}}{other_w}{sep_out}")
-
-                line_text = "".join(parts)
-                lines.append(f"Dialogue: 0,{_format_ass_time(w_start)},{_format_ass_time(w_end)},Default,,0,0,0,,{line_text}")
-                w_start = w_end
-
-            c_start = c_end
+            line_text = "".join(parts)
+            lines.append(f"Dialogue: 0,{_format_ass_time(w_start)},{_format_ass_time(w_end)},Default,,0,0,0,,{line_text}")
 
     out_p = Path(output_ass)
     out_p.parent.mkdir(parents=True, exist_ok=True)

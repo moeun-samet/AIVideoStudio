@@ -1,5 +1,5 @@
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.core.constants import NARRATION_STYLES, NARRATION_TONE_PRESETS
 
@@ -19,9 +19,50 @@ def parse_timecode_sec(tc_val: Any) -> float:
 
 
 def format_sec_timecode(sec: float) -> str:
-    """Format seconds as MM:SS."""
+    """Format seconds as MM:SS, rounded to whole seconds. For prompts and display only:
+    segment times use format_timecode_precise so they keep hundredths."""
     total = max(0, int(round(sec)))
     return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def format_timecode_precise(sec: float) -> str:
+    """Format seconds as MM:SS.cc (hundredths), or MM:SS when the hundredths are zero.
+
+    Used for every segment start and end that the app writes, so subtitles and saved projects
+    stay within 5 ms of the audio. Negative values become 00:00.
+    """
+    total_cs = max(0, int(round(float(sec) * 100)))
+    minutes, rest_cs = divmod(total_cs, 6000)
+    seconds, cs = divmod(rest_cs, 100)
+    if cs:
+        return f"{minutes:02d}:{seconds:02d}.{cs:02d}"
+    return f"{minutes:02d}:{seconds:02d}"
+
+
+_TIMECODE_INPUT_RE = re.compile(r"^\s*(?:(\d+):)?(?:(\d+):)?(\d+(?:[.,]\d*)?)\s*$")
+
+
+def parse_timecode_input(text: str) -> Optional[float]:
+    """Parse a timecode typed by the user. Returns None when it is not a valid timecode.
+
+    Accepts SS, SS.cc, MM:SS, MM:SS.cc and HH:MM:SS(.cc). A comma works as the decimal mark.
+    Seconds (and minutes, when hours are given) must be below 60.
+    """
+    m = _TIMECODE_INPUT_RE.match(str(text or ""))
+    if not m:
+        return None
+    a, b, sec_txt = m.groups()
+    seconds = float(sec_txt.replace(",", "."))
+    if a is not None and b is not None:
+        hours, minutes = int(a), int(b)
+        if minutes >= 60 or seconds >= 60:
+            return None
+        return hours * 3600 + minutes * 60 + seconds
+    if a is not None:
+        if seconds >= 60:
+            return None
+        return int(a) * 60 + seconds
+    return seconds
 
 
 def get_tone_preset(tone: str) -> Dict[str, Any]:
@@ -183,8 +224,8 @@ def polish_script_data(data: Any, video_duration_sec: float) -> Dict[str, Any]:
             slice_dur = dur / len(sentences)
             for idx, sent in enumerate(sentences):
                 cleaned_segs.append({
-                    "start": format_sec_timecode(idx * slice_dur),
-                    "end": format_sec_timecode(min(dur, (idx + 1) * slice_dur)),
+                    "start": format_timecode_precise(idx * slice_dur),
+                    "end": format_timecode_precise(min(dur, (idx + 1) * slice_dur)),
                     "text": sent,
                 })
 
@@ -203,8 +244,8 @@ def polish_script_data(data: Any, video_duration_sec: float) -> Dict[str, Any]:
         if idx == n - 1 and e_sec < dur - 2.0 and dur - s_sec <= 12.0:
             e_sec = dur
         e_sec = min(dur, max(s_sec + 0.5, e_sec))
-        seg["start"] = format_sec_timecode(s_sec)
-        seg["end"] = format_sec_timecode(e_sec)
+        seg["start"] = format_timecode_precise(s_sec)
+        seg["end"] = format_timecode_precise(e_sec)
         prev_end = e_sec
 
     data["segments"] = cleaned_segs

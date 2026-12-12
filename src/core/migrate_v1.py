@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from src.core import atomic, takes, timecode
 from src.core.media_info import media_from_probe
 from src.core.project_store import ProjectStore, read_index, update_index
-from src.core.timeline import (Anchor, Project, Segment, SubtitleClip, Take, VideoClip, VoiceClip,
+from src.core.timeline import (Anchor, canvas_for, Project, Segment, SubtitleClip, Take, VideoClip, VoiceClip,
                                check, default_settings, new_project)
 
 V1_BACKUP_FILE = "projects.v1.bak.json"
@@ -245,16 +245,7 @@ def build_project(record: Mapping[str, Any], ctx: MigrationContext) -> Tuple[Pro
     if media and length:
         p.timeline.video.clips.append(VideoClip(id=VIDEO_CLIP_ID, media=MEDIA_ID, src_in_us=0,
                                                 src_out_us=length, start_us=0))
-    if media:
-        canvas_w, canvas_h = (media.video.w, media.video.h) if media.video and media.video.w else (1920, 1080)
-    else:
-        canvas_w, canvas_h = 1920, 1080
-    aspect = aspect_of(ctx.config)
-    if aspect == "9:16":
-        canvas_w, canvas_h = 1080, 1920
-    elif aspect == "16:9":
-        canvas_w, canvas_h = 1920, 1080
-    p.settings["canvas"] = {"aspect": aspect, "w": canvas_w, "h": canvas_h}
+    p.settings["canvas"] = canvas_for(aspect_of(ctx.config), media)
 
     recovered: List[_Recovered] = []
     is_clone = voice["engine"] == "voxcpm"

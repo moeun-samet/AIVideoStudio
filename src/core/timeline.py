@@ -970,3 +970,62 @@ def reanchor(p: Project, segment_id: str, t_us: Optional[int] = None) -> Project
 def orphaned_clips(p: Project) -> List[VoiceClip]:
     return [c for c in p.timeline.voice.clips if c.orphaned]
 
+
+
+# ------------------------------------------------------------------ project edits (P1-4)
+ASPECTS = ("original", "16:9", "9:16")
+
+
+def canvas_for(aspect: str, media: Optional[Media]) -> Dict[str, Any]:
+    """The export canvas for an aspect preset: 16:9 is 1920x1080, 9:16 is 1080x1920 and
+    original is the source frame (1920x1080 when there is no video)."""
+    if aspect == "9:16":
+        w, h = 1080, 1920
+    elif aspect == "16:9":
+        w, h = 1920, 1080
+    elif media is not None and media.video is not None and media.video.w:
+        w, h = media.video.w, media.video.h
+    else:
+        w, h = 1920, 1080
+    return {"aspect": aspect, "w": w, "h": h}
+
+
+def primary_media(p: Project) -> Optional[Media]:
+    """The media of the first video clip, else the first media."""
+    clips = p.timeline.video.clips
+    if clips:
+        try:
+            return p.media_by_id(clips[0].media)
+        except TimelineError:
+            pass
+    return p.media[0] if p.media else None
+
+
+def set_title(p: Project, title: str) -> Project:
+    q = p.copy()
+    q.title = " ".join(str(title).split())
+    return q
+
+
+def set_aspect(p: Project, aspect: str) -> Project:
+    if aspect not in ASPECTS:
+        raise TimelineError(f"unknown aspect {aspect!r}")
+    q = p.copy()
+    q.settings["canvas"] = canvas_for(aspect, primary_media(q))
+    return q
+
+
+def import_media(p: Project, media: Media) -> Project:
+    """Add a media item (it gets the next media id). The first readable video also becomes
+    the video track's clip, and the canvas follows it when the aspect is original."""
+    q = p.copy()
+    m = copy.deepcopy(media)
+    m.id = q.next_id("media")
+    q.media.append(m)
+    if not q.timeline.video.clips and m.status == "ok" and m.duration_us > 0:
+        _editable(q, "video")
+        q.timeline.video.clips.append(VideoClip(id=q.next_id("video_clip"), media=m.id, src_in_us=0,
+                                                src_out_us=m.duration_us, start_us=0))
+    aspect = (q.settings.get("canvas") or {}).get("aspect", "original")
+    q.settings["canvas"] = canvas_for(aspect, primary_media(q))
+    return check(q)

@@ -1,0 +1,220 @@
+"""Preview area (plan 4.2): the frame (drop zone while the project has no media) and the
+transport bar. The player (libmpv) replaces the frame placeholder in P1-5."""
+import os
+from typing import List, Optional
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QStackedLayout,
+                               QToolButton, QVBoxLayout, QWidget)
+
+from src.core import timecode
+from src.ui_qt.document import is_video_path
+from src.ui_qt.theme import fonts, icons, tokens
+from src.ui_qt import widgets as W
+
+C = tokens.color
+
+DROP_TITLE = "អូសវីដេអូមកទីនេះ"
+DROP_HINT = "ឬចុចដើម្បីជ្រើសរើស · Drop a screen recording to start"
+DROP_BUTTON = "ជ្រើសរើសវីដេអូ"
+FRAME_SIZE = {"16:9": (724, 407), "9:16": (248, 440)}
+
+
+def local_video_paths(mime) -> List[str]:
+    """Local video files in a drop, with native separators (Qt gives C:/... on Windows)."""
+    if not mime.hasUrls():
+        return []
+    return [os.path.normpath(u.toLocalFile()) for u in mime.urls()
+            if u.isLocalFile() and is_video_path(u.toLocalFile())]
+
+
+class DropZone(W.DashedFrame):
+    """640x360, 1.5 px dashed border.strong, radius 8, bg.timeline (editor-01)."""
+    filesDropped = Signal(list)
+    browseRequested = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(radius=8, border="border.strong", fill="bg.timeline", width=1.5, parent=parent)
+        self.setFixedSize(640, 360)
+        self.setAcceptDrops(True)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(12)
+        lay.addStretch(1)
+        badge = QLabel()
+        badge.setFixedSize(56, 56)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setPixmap(icons.pixmap("upload", C("accent.link"), 26))
+        badge.setStyleSheet(f"background: {C('accent.soft.bg')}; border-radius: {tokens.RADIUS['card']}px;")
+        lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.title = W.label(DROP_TITLE, tokens.TYPE_SIZE["drop_title"], 700)
+        lay.addWidget(self.title, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(W.label(DROP_HINT, tokens.TYPE_SIZE["body"], 400, "text.secondary"), 0,
+                      Qt.AlignmentFlag.AlignHCenter)
+        self.button = W.primary_button(DROP_BUTTON, height=36)
+        self.button.setStyleSheet("QPushButton { padding: 0 16px; min-height: 36px; max-height: 36px; }")
+        self.button.clicked.connect(self.browseRequested)
+        lay.addWidget(self.button, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addStretch(1)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.browseRequested.emit()
+        super().mousePressEvent(event)
+
+    def dragEnterEvent(self, event) -> None:
+        if local_video_paths(event.mimeData()):
+            event.acceptProposedAction()
+            self.set_highlight(True)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self.set_highlight(False)
+
+    def dropEvent(self, event) -> None:
+        self.set_highlight(False)
+        paths = local_video_paths(event.mimeData())
+        if paths:
+            event.acceptProposedAction()
+            self.filesDropped.emit(paths)
+
+
+class FramePlaceholder(QWidget):
+    """The canvas-shaped preview frame (black) until the player arrives."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.aspect = (16, 9)
+
+    def set_canvas(self, w: int, h: int) -> None:
+        self.aspect = (w or 16, h or 9)
+        self.update()
+
+    def frame_rect(self):
+        aw, ah = self.aspect
+        W_, H_ = self.width() - 40, self.height() - 40
+        scale = min(W_ / aw, H_ / ah) if aw and ah else 1
+        w, h = int(aw * scale), int(ah * scale)
+        return (self.width() - w) // 2, (self.height() - h) // 2, w, h
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        x, y, w, h = self.frame_rect()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#000000"))
+        p.drawRoundedRect(x, y, w, h, tokens.RADIUS["clip"], tokens.RADIUS["clip"])
+        p.end()
+
+
+class TransportBar(QFrame):
+    """48 h, bg.timeline, top border: timecode, previous frame, round Play, next frame,
+    safe-area toggle, Fit. The player wires these up in P1-5."""
+    playRequested = Signal()
+    stepRequested = Signal(int)
+    safeAreaToggled = Signal(bool)
+    fitRequested = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("TransportBar")
+        self.setFixedHeight(tokens.LAYOUT["transport.h"])
+        self.setStyleSheet(f"#TransportBar {{ background: {C('bg.timeline')}; border: none;"
+                           f" border-top: 1px solid {C('border.default')}; }}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 0, 12, 0)
+        lay.setSpacing(4)
+        self.timecode = QLabel()
+        self.timecode.setFont(fonts.mono_font(tokens.TYPE_SIZE["body"]))
+        self.timecode.setMinimumWidth(190)
+        self.timecode.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(self.timecode)
+        lay.addStretch(1)
+        self.prev = W.icon_button("prev_frame", "Previous frame")
+        self.play = QToolButton()
+        self.play.setFixedSize(36, 36)
+        self.play.setIcon(icons.icon("play", C("bg.app"), 14))
+        self.play.setIconSize(QSize(14, 14))
+        self.play.setToolTip("Play · Space")
+        self.play.setAccessibleName("Play")
+        self.play.setStyleSheet(f"QToolButton {{ background: {C('text.primary')}; border: none;"
+                                f" border-radius: 18px; }}"
+                                f"QToolButton:disabled {{ background: {C('bg.disabled')}; }}")
+        self.next = W.icon_button("next_frame", "Next frame")
+        self.prev.clicked.connect(lambda: self.stepRequested.emit(-1))
+        self.next.clicked.connect(lambda: self.stepRequested.emit(1))
+        self.play.clicked.connect(self.playRequested)
+        for b in (self.prev, self.play, self.next):
+            lay.addWidget(b)
+        lay.addStretch(1)
+        self.safe = W.icon_button("safe_area", "Safe area guides")
+        self.safe.setCheckable(True)
+        self.safe.toggled.connect(self.safeAreaToggled)
+        lay.addWidget(self.safe)
+        self.fit = QPushButton("Fit")
+        self.fit.setFixedHeight(30)
+        self.fit.setStyleSheet(f"QPushButton {{ border: 1px solid {C('border.default')};"
+                               f" border-radius: {tokens.RADIUS['control']}px; background: transparent;"
+                               f" color: {C('text.icon')}; padding: 0 10px; min-height: 30px; max-height: 30px; }}"
+                               f"QPushButton:hover {{ background: {C('bg.hover')}; }}")
+        self.fit.clicked.connect(self.fitRequested)
+        lay.addWidget(self.fit)
+        self.set_time(0, 0)
+        self.set_enabled(False)
+
+    def set_time(self, pos_us: int, total_us: int) -> None:
+        cur = timecode.format_cc(pos_us, always_cc=True)
+        tot = timecode.format_cc(total_us, always_cc=True)
+        self.timecode.setText(f'<span style="color:{C("text.primary")}">{cur} </span>'
+                              f'<span style="color:{C("text.tertiary")}">/ {tot}</span>')
+
+    def set_enabled(self, on: bool) -> None:
+        for b in (self.prev, self.play, self.next, self.safe, self.fit):
+            b.setEnabled(on)
+
+
+class PreviewPanel(QFrame):
+    importRequested = Signal()
+    filesDropped = Signal(list)
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("PreviewPanel")
+        self.setStyleSheet(f"#PreviewPanel {{ background: {C('bg.app')}; border: none; }}")
+        self.setAcceptDrops(True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.stage = QWidget()
+        self.stack = QStackedLayout(self.stage)
+        empty = QWidget()
+        e = QVBoxLayout(empty)
+        e.addStretch(1)
+        self.drop_zone = DropZone()
+        self.drop_zone.browseRequested.connect(self.importRequested)
+        self.drop_zone.filesDropped.connect(self.filesDropped)
+        e.addWidget(self.drop_zone, 0, Qt.AlignmentFlag.AlignHCenter)
+        e.addStretch(1)
+        self.stack.addWidget(empty)
+        self.frame = FramePlaceholder()
+        self.stack.addWidget(self.frame)
+        lay.addWidget(self.stage, 1)
+        self.transport = TransportBar()
+        lay.addWidget(self.transport)
+
+    def set_has_media(self, has_media: bool, canvas=(1920, 1080), total_us: int = 0) -> None:
+        self.stack.setCurrentIndex(1 if has_media else 0)
+        self.frame.set_canvas(*canvas)
+        self.transport.set_time(0, total_us)
+
+    # dropping a file anywhere on the preview imports it
+    def dragEnterEvent(self, event) -> None:
+        if local_video_paths(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        paths = local_video_paths(event.mimeData())
+        if paths:
+            event.acceptProposedAction()
+            self.filesDropped.emit(paths)

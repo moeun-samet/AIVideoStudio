@@ -23,7 +23,7 @@ REQUIRED_MODULES = [
     "src.core.project_store",
     "src.core.takes",
     "src.core.media_info",
-    "src.core.migrate_v1",
+    "src.core.migrate_v1", "src.core.segment_status",
     "src.services.gemini_service", "src.services.groq_service",
     "src.services.vocpm_service", "src.services.voxcpm_engine_installer", "src.services.video_processor",
     "src.services.narration_layout", "src.services.subtitle_cues", "src.services.tts_engine",

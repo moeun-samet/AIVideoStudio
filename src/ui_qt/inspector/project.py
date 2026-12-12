@@ -1,0 +1,95 @@
+"""Project inspector (plan 4.1 editor-01): length, canvas size, default voice and speed,
+original audio, the 2x2 segment-status tiles and a hint."""
+from typing import Dict, Optional
+
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+from src.core import segment_status, timecode, timeline
+from src.core.timeline import Project
+from src.ui_qt.panels.base import Panel
+from src.ui_qt.theme import tokens
+from src.ui_qt import widgets as W
+
+C = tokens.color
+
+VOICE_LABELS = {"piseth": "ពិសិដ្ឋ", "sreymom": "ស្រីមុំ"}
+TILES = (
+    (segment_status.READY, "រួចរាល់ (Ready)", "status.ready.wave"),
+    (segment_status.STALE, "ត្រូវផលិតឡើងវិញ", "status.stale.fg"),
+    (segment_status.DRAFT, "ព្រាង (Draft)", "status.draft.fg"),
+    (segment_status.ERROR, "បញ្ហា (Error/Overflow)", "status.error.fg"),
+)
+HINT = "ជ្រើសរើសឃ្លា ឬឃ្លីបនៅលើ Timeline ដើម្បីកែលម្អិត។"
+
+
+def voice_text(p: Project) -> str:
+    v = p.settings.get("default_voice") or {}
+    name = v.get("label") or VOICE_LABELS.get(v.get("voice_id", ""), v.get("voice_id") or "—")
+    speed = float(p.settings.get("default_speed", 1.0) or 1.0)
+    return f"{name} · {speed:.2f}×"
+
+
+def orig_audio_text(p: Project) -> str:
+    t = p.timeline.track("orig_audio")
+    if t.muted:
+        return "បិទ (Muted)"
+    pct = f"{round(t.gain * 100)}%"
+    return f"Duck {pct}" if (t.duck or {}).get("enabled") else pct
+
+
+def size_text(p: Project) -> str:
+    if not p.media:
+        return "—"
+    c = p.settings.get("canvas") or {}
+    return f"{c.get('w')}×{c.get('h')}" if c.get("w") else "—"
+
+
+class InfoRow(QWidget):
+    def __init__(self, caption: str, mono: bool = False, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(W.label(caption, tokens.TYPE_SIZE["body"], 400, "text.secondary"))
+        lay.addStretch(1)
+        self.value: QLabel = W.label("", tokens.TYPE_SIZE["body"], 400, "text.primary", mono=mono)
+        lay.addWidget(self.value)
+
+
+class ProjectInspector(Panel):
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__("គម្រោង (Project)", "", parent)
+        self.header.meta.hide()
+        lay = QVBoxLayout(self.body)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(10)
+        lay.addWidget(W.label("គម្រោង (Project)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.length = InfoRow("រយៈពេល", mono=True)
+        self.size = InfoRow("ទំហំ")
+        self.voice = InfoRow("សំឡេងលំនាំដើម")
+        self.orig = InfoRow("សំឡេងដើម")
+        for row in (self.length, self.size, self.voice, self.orig):
+            lay.addWidget(row)
+        lay.addSpacing(4)
+        lay.addWidget(W.divider(False))
+        lay.addSpacing(4)
+        lay.addWidget(W.label("ស្ថានភាពឃ្លា (Segments)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self.tiles: Dict[str, W.StatTile] = {}
+        for i, (key, caption, color) in enumerate(TILES):
+            tile = W.StatTile(caption, "0", color)
+            grid.addWidget(tile, i // 2, i % 2)
+            self.tiles[key] = tile
+        lay.addLayout(grid)
+        self.hint = W.label(HINT, tokens.TYPE_SIZE["body"], 400, "text.secondary")
+        self.hint.setWordWrap(True)
+        lay.addWidget(self.hint)
+        lay.addStretch(1)
+
+    def update_project(self, p: Project) -> None:
+        self.length.value.setText(timecode.format_cc(timeline.timeline_length(p), always_cc=True))
+        self.size.value.setText(size_text(p))
+        self.voice.value.setText(voice_text(p))
+        self.orig.value.setText(orig_audio_text(p))
+        for key, n in segment_status.status_counts(p).items():
+            self.tiles[key].set_value(str(n))

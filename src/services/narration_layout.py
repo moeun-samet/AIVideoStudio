@@ -7,12 +7,11 @@ Phase 0a-1 moved this out of the `StudioTab` mixer loop. The rules:
 - a take's room runs from where it actually starts to 40 ms before the next line's desired start,
   or to the end of the video if that is sooner (0a-3; before that the room came from the take's
   own slot, so pushes built up into drift);
+- the last take's room runs to the end of the video (0a-4);
 - a take longer than its room is sped up with atempo, at most 1.35x;
-- the last take keeps the old slot-based room (and only fits when 3% or more over) until 0a-4;
-- whatever is left past the end of the video is cut.
-
-Known issue kept on purpose here and fixed in a later Phase 0a PR, with its own test:
-- 0a-4: overflow past the video end is cut without warning.
+- whatever is still past the end of the video is cut, and reported: `cut_lines()` and
+  `cut_warning_text()` feed the warning shown before export (0a-4; before that it was silent).
+  A take that starts after the video ends is not sped up and is reported whole.
 """
 from __future__ import annotations
 
@@ -24,9 +23,6 @@ from src.utils.script_utils import format_timecode_precise
 
 GAP_S = 0.04            # silence kept between consecutive takes
 MAX_TEMPO = 1.35        # fastest atempo used to fit a take into its room
-MIN_TEMPO = 1.03        # last take only: below this it is left at normal speed
-MIN_SLOT_S = 1.4        # last take only: a slot is never treated as shorter than this
-ROOM_SLACK = 1.06       # last take only: it may run up to 6% past its slot before it is fitted
 MIN_SUBTITLE_S = 0.8    # synced subtitle spans are at least this long
 FIT_MARGIN_S = 0.01     # a fitted take aims this much short of its room: real atempo output
                         # measured up to 4.5 ms longer than the estimate
@@ -140,6 +136,9 @@ class LayoutPlanner:
         """Start sample and tempo for a take of `take_len` samples. Changes no state.
 
         `next_segment` is the next line in the script that has text, or None for the last line.
+        The room runs to 40 ms before the next line, or to the end of the video, whichever is
+        sooner. A take that starts at or after the end of the video is left at normal speed: it
+        is not placed, and it is reported as cut.
         """
         rate = self.rate
         desired_start = int(parse_timecode_s(segment.get("start", "00:00")) * rate)
@@ -148,25 +147,13 @@ class LayoutPlanner:
         else:
             start = max(desired_start, self.prev_end + self.gap)
 
+        if start >= self.master_len:
+            return start, 1.0
+        room_end = self.master_len
         if next_segment is not None:
             next_start = int(parse_timecode_s(next_segment.get("start", "00:00")) * rate)
             room_end = min(next_start - self.gap, self.master_len)
-            return start, fit_tempo(take_len, room_end - start, int(FIT_MARGIN_S * rate))
-
-        # Last line: room from its own slot (changed in 0a-4).
-        seg_end_sec = parse_timecode_s(segment.get("end", "00:00"))
-        seg_start_sec = parse_timecode_s(segment.get("start", "00:00"))
-        slot_budget = max(int((seg_end_sec - seg_start_sec) * rate), int(MIN_SLOT_S * rate))
-        if seg_end_sec <= seg_start_sec:
-            slot_budget = take_len
-        avail_room = max(slot_budget, min(self.master_len - start, int(slot_budget * ROOM_SLACK)))
-
-        tempo = 1.0
-        if take_len > avail_room and avail_room > rate:
-            fit_ratio = min(MAX_TEMPO, take_len / float(avail_room))
-            if fit_ratio >= MIN_TEMPO:
-                tempo = fit_ratio
-        return start, tempo
+        return start, fit_tempo(take_len, room_end - start, int(FIT_MARGIN_S * rate))
 
     def commit(self, index: int, start: int, tempo: float, placed_len: int) -> Placement:
         """Record a rendered take of `placed_len` samples at `start` and return its placement.
@@ -203,3 +190,43 @@ def plan_layout(
         start, tempo = planner.propose(seg, take_len, next_seg)
         out.append(planner.commit(idx, start, tempo, estimated_length(take_len, tempo)))
     return out
+
+
+@dataclass(frozen=True)
+class CutLine:
+    """A script line whose narration does not fit before the end of the video."""
+
+    line_no: int    # 1-based, as numbered in the script panel
+    cut_s: float    # seconds of narration that will not be heard
+    whole: bool     # True when the line starts after the video ends
+
+
+def cut_lines(placements: Sequence[Placement]) -> List[CutLine]:
+    """Lines that lose narration at the end of the video, in script order."""
+    return [CutLine(p.index + 1, p.cut_s, not p.placed) for p in placements if p.cut > 0]
+
+
+def cut_warning_text(placements: Sequence[Placement]) -> Optional[str]:
+    """Warning shown before export when narration would be cut, or None when nothing is cut."""
+    lines = cut_lines(placements)
+    if not lines:
+        return None
+    rows = []
+    for c in lines:
+        note = " (ទាំងមូល: ចាប់ផ្តើមក្រោយវីដេអូចប់)" if c.whole else ""
+        rows.append(f"• ឃ្លា {c.line_no:02d}: កាត់ {c.cut_s:.2f}s{note}")
+    total = sum(c.cut_s for c in lines)
+    return (
+        "សំឡេងខ្លះវែងជាងវីដេអូ ហើយនឹងត្រូវកាត់ចោលនៅចុងវីដេអូ (Narration past video end):\n\n"
+        + "\n".join(rows)
+        + f"\n\nសរុប {total:.2f}s ។ សូមកាត់អត្ថបទឲ្យខ្លី ឬប្តូរម៉ោងចាប់ផ្តើម មុននឹងនាំចេញ។"
+    )
+
+
+def cut_log_text(placements: Sequence[Placement]) -> Optional[str]:
+    """One-line summary for the log, or None when nothing is cut."""
+    lines = cut_lines(placements)
+    if not lines:
+        return None
+    parts = [f"{c.line_no:02d} {c.cut_s:.2f}s" + (" (whole line)" if c.whole else "") for c in lines]
+    return "Narration past video end will be cut: " + ", ".join(parts)

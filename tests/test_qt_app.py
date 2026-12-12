@@ -13,9 +13,16 @@ pytest.importorskip("PySide6")
 from src.core import project_store as ps  # noqa: E402
 from src.ui_qt import app as qt_app  # noqa: E402
 from src.ui_qt.editor_window import window_title  # noqa: E402
+from src.ui_qt.document import NEW_TITLE  # noqa: E402
 from src.utils import editor_launch  # noqa: E402
 from tests.conftest import ROOT  # noqa: E402
 from tests.test_timeline import make_project  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def tmp_prefs(tmp_path, monkeypatch):
+    from src.ui_qt import prefs as prefs_mod
+    monkeypatch.setattr(prefs_mod, "prefs_path", lambda: tmp_path / "editor_prefs.json")
 
 
 @pytest.fixture
@@ -70,7 +77,7 @@ def test_boots_without_a_project(store, qtbot):
     code, window, session, errors = boot(["--editor"], store, qtbot)
     assert code == qt_app.EXIT_OK and not errors.shown
     assert window.isVisible()
-    assert window.windowTitle() == window_title("")
+    assert window.windowTitle() == window_title(NEW_TITLE)          # a new, unsaved project
     assert session.project is None
     assert store.list_ids() == []
 

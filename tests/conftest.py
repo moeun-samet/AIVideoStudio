@@ -22,6 +22,26 @@ UPDATE_GOLDEN = os.environ.get("UPDATE_GOLDEN") == "1"
 
 
 @pytest.fixture(autouse=True)
+def delete_qt_windows():
+    """Delete every top-level widget after a Qt test. Closed windows otherwise stay alive
+    until garbage collection, thousands of them pile up across test files, and each later
+    apply_theme()/setStyleSheet() re-polishes all of them (minutes, or a stack overflow)."""
+    yield
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is None:
+        return
+    for w in app.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+@pytest.fixture(autouse=True)
 def no_background_indexing(monkeypatch):
     """Editor windows in tests do not index their (fake) media in the background; the
     indexing tests pass their own IndexController."""

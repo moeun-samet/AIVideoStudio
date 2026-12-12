@@ -455,9 +455,18 @@ class VoCPMTTSService:
         reference_audio: Optional[str] = None,
         prompt_text: Optional[str] = None,
         control_instruction: Optional[str] = None,
-        pitch: str = "+0Hz"
+        pitch: str = "+0Hz",
+        steps: Optional[int] = None,
+        result_info: Optional[Dict[str, Any]] = None,
     ) -> str:
-        
+        """Write `text` as speech to `output_file_path` and return the path.
+
+        `steps` overrides the voxcpm_steps setting for a clone. When `result_info` is given it
+        receives "authentic": False if the offline fallback voice was used instead of Edge.
+        """
+        info = result_info if result_info is not None else {}
+        info["authentic"] = True
+
         def notify(msg: str):
             app_logger.info(msg)
             if progress_cb:
@@ -481,7 +490,7 @@ class VoCPMTTSService:
             notify("កំពុងផលិតសំឡេងតាមប្រព័ន្ធ AI Voice Cloning (VoxCPM)...")
             if not reference_audio or not os.path.exists(str(reference_audio)):
                 raise VoCPMTTSError("Voice Clone (VoxCPM) ត្រូវការឯកសារសំឡេងគំរូ (Reference Audio) ជាមុនសិន!")
-            steps = int(config_manager.get("voxcpm_steps", 8) or 8)
+            steps = int(steps or config_manager.get("voxcpm_steps", 8) or 8)
             cache_file = self._compute_cache_key(
                 True, "custom", text, speed, pitch, reference_audio, prompt_text, steps=steps
             )
@@ -493,7 +502,8 @@ class VoCPMTTSService:
                     text, str(out_path), voice, speed, notify,
                     reference_audio=reference_audio,
                     prompt_text=prompt_text,
-                    control_instruction=control_instruction
+                    control_instruction=control_instruction,
+                    steps=steps,
                 )
                 self._save_to_cache(cache_file, res)
                 return res
@@ -510,6 +520,7 @@ class VoCPMTTSService:
                 notify(f"ផលិតសំឡេងស្តង់ដារ {'ពិសិដ្ឋ' if v_clean == 'piseth' else 'ស្រីមុំ'} ពី Cache លឿន!")
                 return str(out_path)
             res, is_authentic = self._synthesize_standard_tts(text, str(out_path), v_clean, speed, notify, pitch=pitch)
+            info["authentic"] = is_authentic
             if is_authentic:
                 self._save_to_cache(cache_file, res)
             return res
@@ -767,7 +778,8 @@ class VoCPMTTSService:
         notify: Callable[[str], None],
         reference_audio: Optional[str] = None,
         prompt_text: Optional[str] = None,
-        control_instruction: Optional[str] = None
+        control_instruction: Optional[str] = None,
+        steps: Optional[int] = None,
     ) -> str:
         notify(f"កំពុងដំណើរការសំឡេងខ្មែរតាមរយៈ Local VoxCPM...")
 
@@ -776,7 +788,7 @@ class VoCPMTTSService:
             raise VoCPMTTSError("Voice Clone (VoxCPM) ត្រូវការឯកសារសំឡេងគំរូ (Reference Audio) ជាមុនសិន!")
         ref_path = Path(reference_audio)
         clean_ref = _prepare_clean_clone_reference(str(ref_path))
-        steps = max(4, min(20, int(config_manager.get("voxcpm_steps", 8) or 8)))
+        steps = max(4, min(20, int(steps or config_manager.get("voxcpm_steps", 8) or 8)))
         notify(f"កំពុងប្រើប្រាស់សំឡេង Clone ({ref_path.name} | {steps} steps)...")
 
         payload = {

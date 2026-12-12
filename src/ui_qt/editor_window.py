@@ -19,6 +19,8 @@ from src.ui_qt.panels.base import PlaceholderPanel
 from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
 from src.ui_qt.prefs import EditorPrefs
+from src.ui_qt.shortcuts import ShortcutManager
+from src.ui_qt.dialogs.shortcuts_overlay import ShortcutsOverlay
 from src.ui_qt.preview_panel import PreviewPanel
 from src.ui_qt.theme import tokens
 from src.ui_qt.timeline.panel import TimelinePanel
@@ -147,6 +149,10 @@ class EditorWindow(QMainWindow):
         self.media_panel.importRequested.connect(self.browse_import)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.filesDropped.connect(self.doc.import_paths)
+        self.overlay = ShortcutsOverlay(self)
+        self.topbar.shortcutsRequested.connect(self.overlay.toggle)
+        self.shortcuts = ShortcutManager(self, blocked=self.overlay.isVisible)
+        self._bind_shortcuts()
         self.doc.changed.connect(lambda _e: self.refresh())
         self.doc.saveStateChanged.connect(self.topbar.set_save_state)
         self.doc.message.connect(self._message)
@@ -167,6 +173,20 @@ class EditorWindow(QMainWindow):
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
         self.timeline.set_project_length(length)
+
+    def _bind_shortcuts(self) -> None:
+        sc = self.shortcuts
+        sc.on("undo", lambda _k: self.doc.undo())
+        sc.on("redo", lambda _k: self.doc.redo())
+        sc.on("save", lambda _k: self.doc.save())
+        sc.on("export", lambda _k: self.topbar.export.isEnabled() and self._export())
+        sc.on("shortcuts", lambda _k: self.overlay.toggle())
+        sc.on("snap", lambda _k: self.timeline.toolbar.snap.toggle())
+        sc.on("zoom", self._zoom_key)
+
+    def _zoom_key(self, key: str) -> None:
+        z = self.timeline.toolbar.zoom
+        z.setValue(z.value() + (-10 if key == "-" else 10))
 
     # actions ---------------------------------------------------------------
     def show_panel(self, key: str, save: bool = True) -> None:
@@ -205,6 +225,7 @@ class EditorWindow(QMainWindow):
         self.prefs.save()
 
     def closeEvent(self, event) -> None:
+        self.shortcuts.remove()
         self.doc.flush()
         self.save_prefs()
         self.session.close()

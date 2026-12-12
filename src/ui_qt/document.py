@@ -73,6 +73,7 @@ class EditorDocument(QObject):
         self._save_timer.setInterval(save_delay_ms)
         self._save_timer.timeout.connect(self.save)
         self._pending_imports = 0
+        self._system_dirty = False       # a system update (index results) not yet saved
 
     # state ------------------------------------------------------------
     @property
@@ -108,6 +109,19 @@ class EditorDocument(QObject):
         if self.stack.redo() is not None:
             self._edited("redo")
 
+    def apply_system(self, fn: Callable[..., Project], *args, **kwargs) -> bool:
+        """A change that is not an undo step (derived files ready, take ready): saved like an
+        edit, but Undo does not step over it."""
+        try:
+            new = fn(self.project, *args, **kwargs)
+        except TimelineError as exc:
+            app_logger.warning(f"Editor system update skipped: {exc}")
+            return False
+        self.stack.apply_system(new)
+        self._system_dirty = True
+        self._edited("system")
+        return True
+
     def _edited(self, event: str) -> None:
         self._set_save_state(UNSAVED)
         self._save_timer.start()
@@ -117,7 +131,7 @@ class EditorDocument(QObject):
     def save(self) -> bool:
         """Write project.json now (the first save also locks the new project)."""
         self._save_timer.stop()
-        if self.stack.is_clean:         # nothing new (a new project undone to empty stays unsaved)
+        if self.stack.is_clean and not self._system_dirty:     # nothing new (a new project undone to empty stays unsaved)
             self._set_save_state(SAVED)
             return True
         self._set_save_state(SAVING)
@@ -135,13 +149,14 @@ class EditorDocument(QObject):
             return False
         self.persisted = True
         self.session.project = p
+        self._system_dirty = False
         self.stack.set_clean()
         self._set_save_state(SAVED)
         return True
 
     def flush(self) -> None:
         """Save pending changes now (window closing)."""
-        if self._save_timer.isActive() or (self.persisted and not self.stack.is_clean):
+        if self._save_timer.isActive() or (self.persisted and (not self.stack.is_clean or self._system_dirty)):
             self.save()
 
     # import -----------------------------------------------------------

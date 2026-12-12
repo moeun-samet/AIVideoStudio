@@ -14,7 +14,10 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBo
 
 from src.__version__ import APP_NAME
 from src.core import timecode, timeline
+from src.ui_qt import indexing
 from src.ui_qt.document import NEW_TITLE, VIDEO_EXTENSIONS, EditorDocument
+from src.ui_qt.indexing import IndexController
+from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
 from src.ui_qt.panels.base import PlaceholderPanel
 from src.ui_qt.panels.media import MediaPanel
@@ -52,7 +55,8 @@ def _sizes(value, count: int, default):
 
 class EditorWindow(QMainWindow):
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
-                 document: Optional[EditorDocument] = None, parent=None):
+                 document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
+                 parent=None):
         super().__init__(parent)
         self.session = session
         if config is None:
@@ -60,6 +64,8 @@ class EditorWindow(QMainWindow):
             config = config_manager.config
         self.prefs = prefs if prefs is not None else EditorPrefs()
         self.doc = document or EditorDocument(session, config, parent=self)
+        self.assets = MediaAssets(self.project_dir)
+        self.indexer = indexer or IndexController(self.doc, enabled=indexing.AUTO_INDEX, parent=self)
         self.resize(1440, 900)
         self.setMinimumSize(1100, 700)
 
@@ -118,6 +124,7 @@ class EditorWindow(QMainWindow):
         self.v_split.addWidget(work)
 
         self.timeline = TimelinePanel()
+        self.timeline.lanes.assets = self.assets
         self.timeline.setMinimumHeight(L["min.timeline.h"])
         self.v_split.addWidget(self.timeline)
         self.v_split.setStretchFactor(0, 1)
@@ -162,7 +169,9 @@ class EditorWindow(QMainWindow):
         self.doc.changed.connect(lambda _e: self.refresh())
         self.doc.saveStateChanged.connect(self.topbar.set_save_state)
         self.doc.message.connect(self._message)
+        self.indexer.progressChanged.connect(self.media_panel.update_row)
         self.refresh()
+        self.indexer.schedule()             # an opened project may still need its derived files
 
     # model -> widgets -----------------------------------------------------
     def refresh(self) -> None:
@@ -174,12 +183,15 @@ class EditorWindow(QMainWindow):
         canvas = p.settings.get("canvas") or {}
         self.topbar.aspect.set_value(canvas.get("aspect", "original"))
         self.topbar.export.setEnabled(self.doc.has_media)
-        self.media_panel.update_project(p)
+        self.media_panel.update_project(p, self.assets, self.indexer.state)
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
         self.timeline.set_project(p)
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.transport.set_time(self.timeline.lanes.playhead_us, length)
+
+    def project_dir(self):
+        return self.session.store.project_dir(self.doc.project.id)
 
     def _bind_shortcuts(self) -> None:
         sc = self.shortcuts
@@ -276,6 +288,7 @@ class EditorWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self.shortcuts.remove()
+        self.indexer.cancel_all()
         self.doc.flush()
         self.save_prefs()
         self.session.close()

@@ -21,6 +21,17 @@ GOLDEN = Path(__file__).resolve().parent / "golden"
 UPDATE_GOLDEN = os.environ.get("UPDATE_GOLDEN") == "1"
 
 
+@pytest.fixture(autouse=True)
+def no_background_indexing(monkeypatch):
+    """Editor windows in tests do not index their (fake) media in the background; the
+    indexing tests pass their own IndexController."""
+    try:
+        from src.ui_qt import indexing
+    except ImportError:          # no PySide6
+        return
+    monkeypatch.setattr(indexing, "AUTO_INDEX", False)
+
+
 @pytest.fixture(scope="session")
 def media(tmp_path_factory):
     """Test clips built with lavfi on first use: media["clip_16x9"] -> Path. See tests/media.py."""

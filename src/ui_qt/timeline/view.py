@@ -182,6 +182,8 @@ class TimelineArea(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.model = model.build(None)
+        self.assets = None              # media_assets.MediaAssets: thumbnails and waveforms
+        self.media: dict = {}
         self.pps = scale.pps_for_slider(40)
         self.playhead_us = 0
         self._fitted_once = False
@@ -219,6 +221,7 @@ class TimelineArea(QWidget):
     def set_project(self, p: Optional[Project]) -> None:
         was_empty = self.model.empty
         self.model = model.build(p)
+        self.media = {m.id: m for m in p.media} if p is not None else {}
         if self.model.empty:
             self._fitted_once = False
         elif was_empty or not self._fitted_once:
@@ -245,13 +248,20 @@ class TimelineArea(QWidget):
             if v.tail_end_us is not None:
                 self._add(I.OverflowTailItem(vy, vh, v), v.end_us, v.tail_end_us).setZValue(1)
         for i, c in enumerate(m.video):
-            item = self._add(I.VideoClipItem(dy, dh, c), c.start_us, c.end_us)
+            item = self._add(I.VideoClipItem(dy, dh, c, sprite=self._asset("sprite", c.media)), c.start_us, c.end_us)
             # touching video clips keep a 2 px gap between them, as in the design
             item.trim = (1 if i and m.video[i - 1].end_us == c.start_us else 0,
                          1 if i + 1 < len(m.video) and m.video[i + 1].start_us == c.end_us else 0)
         for i, (a, b) in enumerate(m.orig):
-            self._add(I.OrigAudioItem(oy, oh, m.orig_label, show_label=(i == 0)), a, b)
+            pieces = [I.WavePiece(c.start_us, c.end_us, c.src_in_us, self._asset("peaks", c.media))
+                      for c in m.video if a <= c.start_us and c.end_us <= b]
+            self._add(I.OrigAudioItem(oy, oh, m.orig_label, show_label=(i == 0), pieces=pieces), a, b)
         self._relayout()
+
+    def _asset(self, kind: str, media_id: str):
+        if self.assets is None:
+            return None
+        return getattr(self.assets, kind)(self.media.get(media_id))
 
     def _add(self, item: I.ClipItem, a: int, b: int) -> I.ClipItem:
         item.span = (a, b)

@@ -2,19 +2,21 @@
 
 Pure functions with no audio, UI or ffmpeg dependencies, so they can be unit tested.
 
-Phase 0a-1 moved this out of the `StudioTab` mixer loop without changing behaviour:
+Phase 0a-1 moved this out of the `StudioTab` mixer loop. The rules:
 - each take starts at its desired start, or 40 ms after the previous take ends, whichever is later;
-- if a take is longer than the room it has, it is sped up with atempo (at least 1.03x, at most
-  1.35x);
+- a take's room runs from where it actually starts to 40 ms before the next line's desired start,
+  or to the end of the video if that is sooner (0a-3; before that the room came from the take's
+  own slot, so pushes built up into drift);
+- a take longer than its room is sped up with atempo, at most 1.35x;
+- the last take keeps the old slot-based room (and only fits when 3% or more over) until 0a-4;
 - whatever is left past the end of the video is cut.
 
-Known issues kept on purpose here and fixed in later Phase 0a PRs (each with its own test):
-- 0a-3: the room is measured from the original slot, not from the pushed start, so lateness builds
-  up.
+Known issue kept on purpose here and fixed in a later Phase 0a PR, with its own test:
 - 0a-4: overflow past the video end is cut without warning.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
@@ -22,10 +24,12 @@ from src.utils.script_utils import format_timecode_precise
 
 GAP_S = 0.04            # silence kept between consecutive takes
 MAX_TEMPO = 1.35        # fastest atempo used to fit a take into its room
-MIN_TEMPO = 1.03        # below this the take is left at normal speed
-MIN_SLOT_S = 1.4        # a slot is never treated as shorter than this
-ROOM_SLACK = 1.06       # a take may run up to 6% past its slot before it is fitted
+MIN_TEMPO = 1.03        # last take only: below this it is left at normal speed
+MIN_SLOT_S = 1.4        # last take only: a slot is never treated as shorter than this
+ROOM_SLACK = 1.06       # last take only: it may run up to 6% past its slot before it is fitted
 MIN_SUBTITLE_S = 0.8    # synced subtitle spans are at least this long
+FIT_MARGIN_S = 0.01     # a fitted take aims this much short of its room: real atempo output
+                        # measured up to 4.5 ms longer than the estimate
 
 
 def parse_timecode_s(tc_val: Any) -> float:
@@ -100,6 +104,21 @@ def subtitle_timecodes(placement: Placement) -> Tuple[str, str]:
     return format_timecode_precise(start_s), format_timecode_precise(end_s)
 
 
+def fit_tempo(take_len: int, room: int, margin: int = 0) -> float:
+    """atempo factor that fits `take_len` samples into `room` samples.
+
+    1.0 when it already fits. Otherwise the take is fitted into `room - margin`: the ratio is
+    rounded up to the 3 decimals ffmpeg is given, so the estimate is never longer than that, and
+    capped at 1.35. Any overrun is fitted: a small one left alone would push the next line late.
+    """
+    if take_len <= room:
+        return 1.0
+    target = room - margin
+    if target <= 0:
+        return MAX_TEMPO
+    return min(MAX_TEMPO, math.ceil(take_len / float(target) * 1000) / 1000)
+
+
 class LayoutPlanner:
     """Places takes one by one, in script order.
 
@@ -115,8 +134,13 @@ class LayoutPlanner:
         self.gap = int(GAP_S * rate)
         self.prev_end = 0
 
-    def propose(self, segment: Mapping[str, Any], take_len: int) -> Tuple[int, float]:
-        """Start sample and tempo for a take of `take_len` samples. Changes no state."""
+    def propose(
+        self, segment: Mapping[str, Any], take_len: int, next_segment: Optional[Mapping[str, Any]] = None
+    ) -> Tuple[int, float]:
+        """Start sample and tempo for a take of `take_len` samples. Changes no state.
+
+        `next_segment` is the next line in the script that has text, or None for the last line.
+        """
         rate = self.rate
         desired_start = int(parse_timecode_s(segment.get("start", "00:00")) * rate)
         if self.prev_end == 0:
@@ -124,6 +148,12 @@ class LayoutPlanner:
         else:
             start = max(desired_start, self.prev_end + self.gap)
 
+        if next_segment is not None:
+            next_start = int(parse_timecode_s(next_segment.get("start", "00:00")) * rate)
+            room_end = min(next_start - self.gap, self.master_len)
+            return start, fit_tempo(take_len, room_end - start, int(FIT_MARGIN_S * rate))
+
+        # Last line: room from its own slot (changed in 0a-4).
         seg_end_sec = parse_timecode_s(segment.get("end", "00:00"))
         seg_start_sec = parse_timecode_s(segment.get("start", "00:00"))
         slot_budget = max(int((seg_end_sec - seg_start_sec) * rate), int(MIN_SLOT_S * rate))
@@ -163,13 +193,13 @@ def plan_layout(
     """
     planner = LayoutPlanner(rate, master_length(video_dur_s, rate))
     out: List[Placement] = []
-    for idx, seg in enumerate(segments):
-        if not str(seg.get("text", "")).strip():
-            continue
+    spoken = [(idx, seg) for idx, seg in enumerate(segments) if str(seg.get("text", "")).strip()]
+    for pos, (idx, seg) in enumerate(spoken):
         dur = take_durations_s[idx] if idx < len(take_durations_s) else None
         if dur is None:
             continue
+        next_seg = spoken[pos + 1][1] if pos + 1 < len(spoken) else None
         take_len = int(round(dur * rate))
-        start, tempo = planner.propose(seg, take_len)
+        start, tempo = planner.propose(seg, take_len, next_seg)
         out.append(planner.commit(idx, start, tempo, estimated_length(take_len, tempo)))
     return out

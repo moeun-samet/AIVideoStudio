@@ -13,19 +13,20 @@ from src.utils.script_utils import (
 RATE = 24000
 
 
-def _pushed_script():
-    """Three lines whose takes push the next start to 3.40 s and 7.75 s (40 ms gap after each take)."""
+def _script():
+    """Three lines whose audio starts at 0, 3.40 s and 7.75 s. (In 0a-2 these starts came from takes
+    pushing the next line; since 0a-3 such takes are fitted instead, so the starts are set directly.)"""
     segments = [
-        {"start": "00:00", "end": "00:04", "text": "សួស្តី បងប្អូន"},
-        {"start": "00:03", "end": "00:08", "text": "ថ្ងៃនេះ យើង នឹង បង្ហាញ"},
-        {"start": "00:07", "end": "00:10", "text": "អរគុណ"},
+        {"start": "00:00", "end": "00:03.40", "text": "សួស្តី បងប្អូន"},
+        {"start": "00:03.40", "end": "00:07.75", "text": "ថ្ងៃនេះ យើង នឹង បង្ហាញ"},
+        {"start": "00:07.75", "end": "00:10", "text": "អរគុណ"},
     ]
-    takes_s = [3.36, 4.31, 2.0]
+    takes_s = [3.0, 4.0, 2.0]
     return segments, takes_s
 
 
 def _synced_segments():
-    segments, takes_s = _pushed_script()
+    segments, takes_s = _script()
     placements = plan_layout(segments, takes_s, RATE, 12.0)
     synced = [dict(s) for s in segments]
     for p in placements:

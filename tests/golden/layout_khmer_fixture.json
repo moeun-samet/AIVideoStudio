@@ -13,57 +13,57 @@
  {
   "index": 1,
   "start": 96000,
-  "tempo": 1.212938,
-  "length": 178071,
-  "end": 274071,
+  "tempo": 1.006,
+  "length": 214712,
+  "end": 310712,
   "cut": 0,
   "placed": true,
   "sub_start": 4.0,
-  "sub_end": 11.419625
+  "sub_end": 12.946333
  },
  {
   "index": 3,
   "start": 312000,
-  "tempo": 1.179245,
-  "length": 152672,
-  "end": 464672,
+  "tempo": 1.261,
+  "length": 142744,
+  "end": 454744,
   "cut": 0,
   "placed": true,
   "sub_start": 13.0,
-  "sub_end": 19.361333
+  "sub_end": 18.947667
  },
  {
   "index": 4,
-  "start": 465632,
-  "tempo": 1.0,
-  "length": 28800,
-  "end": 494432,
+  "start": 456000,
+  "tempo": 1.264,
+  "length": 22785,
+  "end": 478785,
   "cut": 0,
   "placed": true,
-  "sub_start": 19.401333,
-  "sub_end": 20.601333
+  "sub_start": 19.0,
+  "sub_end": 19.949375
  },
  {
   "index": 5,
-  "start": 495392,
+  "start": 480000,
   "tempo": 1.0,
   "length": 96000,
-  "end": 591392,
+  "end": 576000,
   "cut": 0,
   "placed": true,
-  "sub_start": 20.641333,
-  "sub_end": 24.641333
+  "sub_start": 20.0,
+  "sub_end": 24.0
  },
  {
   "index": 6,
   "start": 648000,
-  "tempo": 1.29979,
-  "length": 114462,
-  "end": 762462,
+  "tempo": 1.0,
+  "length": 148800,
+  "end": 796800,
   "cut": 0,
   "placed": true,
   "sub_start": 27.0,
-  "sub_end": 31.76925
+  "sub_end": 33.2
  },
  {
   "index": 7,

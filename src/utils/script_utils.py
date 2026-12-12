@@ -65,6 +65,13 @@ def parse_timecode_input(text: str) -> Optional[float]:
     return seconds
 
 
+def effective_voice_params(tone: str, speech_speed: float) -> Tuple[float, str]:
+    """TTS speed and pitch used for a narration: the speech speed setting times the tone's rate,
+    and the tone's pitch. An unknown tone means rate 1.0 and pitch +0Hz."""
+    preset = NARRATION_TONE_PRESETS.get(tone, {})
+    return float(speech_speed) * float(preset.get("rate_mult", 1.0)), str(preset.get("pitch", "+0Hz"))
+
+
 def get_tone_preset(tone: str) -> Dict[str, Any]:
     """Return the closest NARRATION_TONE_PRESETS entry safely."""
     if tone in NARRATION_TONE_PRESETS:

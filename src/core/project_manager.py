@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime
@@ -36,12 +37,32 @@ class ProjectManager:
         self.version += 1
 
     def _save(self):
+        """Write projects.json atomically: a temp file next to it, then os.replace.
+
+        A crash or full disk while writing leaves the previous file untouched.
+        """
         self.version += 1
+        tmp = self.data_file.with_name(self.data_file.name + ".tmp")
         try:
-            with open(self.data_file, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.projects, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            for attempt in range(3):
+                try:
+                    os.replace(tmp, self.data_file)
+                    break
+                except PermissionError:
+                    # Windows: another process (antivirus, indexer) may hold the file briefly
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.05)
         except Exception as e:
             app_logger.error(f"Failed to save projects history: {e}")
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
     def get_all(self) -> List[Dict[str, Any]]:
         return list(self.projects)
@@ -66,9 +87,17 @@ class ProjectManager:
         resolution: str = "1080p",
         category: str = "General",
         thumbnail_path: Optional[str] = None,
-        proj_id: Optional[str] = None
+        proj_id: Optional[str] = None,
+        voice_id: Optional[str] = None,
+        pitch: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Create or update a project record."""
+        """Create or update a project record.
+
+        `speed` is the effective TTS speed used (speech speed setting x tone rate). `voice_id` is
+        "piseth", "sreymom", or a clone profile id; `voice` stays the display label. `voice_id` and
+        `pitch` are written only when given, so older callers do not erase them.
+        """
+        voice_fields = {k: v for k, v in (("voice_id", voice_id), ("pitch", pitch)) if v is not None}
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         
         # Check if project already exists to update
@@ -82,6 +111,7 @@ class ProjectManager:
                     p["tone"] = tone
                     p["voice"] = voice
                     p["speed"] = speed
+                    p.update(voice_fields)
                     if final_video_path:
                         p["final_video_path"] = final_video_path
                     if duration > 0:
@@ -105,6 +135,7 @@ class ProjectManager:
                 p["tone"] = tone or p.get("tone")
                 p["voice"] = voice
                 p["speed"] = speed
+                p.update(voice_fields)
                 if category:
                     p["category"] = category
                 if final_video_path:
@@ -133,6 +164,7 @@ class ProjectManager:
             "tone": tone,
             "voice": voice,
             "speed": speed,
+            **voice_fields,
             "segments": segments or []
         }
         # Prepend so newest appears first

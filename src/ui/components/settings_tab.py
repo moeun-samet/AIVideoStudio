@@ -93,6 +93,8 @@ class SettingsTab(ctk.CTkFrame):
     def _build_category_pills(self):
         pills_frame = ctk.CTkFrame(self, fg_color="transparent")
         pills_frame.grid(row=1, column=0, sticky="ew", padx=6, pady=(4, 10))
+        self._pills_frame = pills_frame
+        self._pill_layout = None
 
         self.pill_defs = [
             ("all", "ទាំងអស់", "folder"),
@@ -102,6 +104,7 @@ class SettingsTab(ctk.CTkFrame):
             ("voice_audio", "សំឡេង & ល្បឿន", "sound"),
             ("video_subs", "រក្សាទុក", "video"),
             ("system", "ប្រព័ន្ធ & ទិន្នន័យ", "database"),
+            ("about", "អំពី & អាជ្ញាប័ណ្ណ", "info"),
         ]
 
         self.pill_buttons = {}
@@ -112,6 +115,7 @@ class SettingsTab(ctk.CTkFrame):
                 image=IconRegistry.get_image(icon_name, size=13),
                 compound="left",
                 font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11),
+                width=40,  # hug the label (CTk's default minimum is 140 px)
                 height=34,
                 corner_radius=16,
                 fg_color=BG_CARD,
@@ -121,14 +125,47 @@ class SettingsTab(ctk.CTkFrame):
                 border_color=BORDER_DEFAULT,
                 command=lambda c=cat_id: self._select_category(c)
             )
-            btn.pack(side="left", padx=(0, 6))
             self.pill_buttons[cat_id] = btn
 
         self._apply_pill_styles()
+        self._reflow_pills()
+        pills_frame.bind("<Configure>", lambda _e: self._reflow_pills())
+
+    def _reflow_pills(self):
+        """Lay the pills out left to right, wrapping onto another row when the tab is narrow."""
+        frame = self._pills_frame
+        avail = frame.winfo_width()
+        if avail <= 1:  # not mapped yet: one row until the real width is known
+            avail = 10 ** 6
+        layout, row, x = [], 0, 0
+        for btn in self.pill_buttons.values():
+            w = btn.winfo_reqwidth() + 6
+            if x and x + w > avail:
+                row, x = row + 1, 0
+            layout.append((row, x))
+            x += w
+        if layout == self._pill_layout:
+            return
+        self._pill_layout = layout
+        rows = layout[-1][0] + 1
+        self._pill_rows = getattr(self, "_pill_rows", [])
+        while len(self._pill_rows) < rows:
+            self._pill_rows.append(ctk.CTkFrame(frame, fg_color="transparent"))
+        for i, rf in enumerate(self._pill_rows):
+            if i < rows:
+                rf.pack(fill="x", pady=(0, 6 if i < rows - 1 else 0))
+            else:
+                rf.pack_forget()
+        for btn in self.pill_buttons.values():
+            btn.pack_forget()
+        for btn, (r, _x) in zip(self.pill_buttons.values(), layout):
+            btn.pack(in_=self._pill_rows[r], side="left", padx=(0, 6))
+            btn.lift()  # the row frames were created after the pills; keep the pills on top
 
     def _select_category(self, cat_id: str):
         self.active_category = cat_id
         self._apply_pill_styles()
+        self.after_idle(self._reflow_pills)  # the bold active label is wider
         self._filter_sections()
         try:
             self.scroll_frame._parent_canvas.yview_moveto(0.0)
@@ -940,6 +977,148 @@ class SettingsTab(ctk.CTkFrame):
         )
         self.btn_apply_theme.pack(side="right")
 
+        # SECTION 7: ABOUT & THIRD-PARTY LICENCES
+        self._build_about_section()
+
+    # ------------------------------------------------------------------
+    # About & third-party licences (notices written by packaging/make_notices.py)
+    # ------------------------------------------------------------------
+    def _build_about_section(self):
+        from src.__version__ import APP_NAME, COPYRIGHT_HOLDER, __version__
+        from src.core.licences import GENERATE_HINT, licences_dir, load_notices
+
+        self.sec_about = ctk.CTkFrame(self.scroll_frame, fg_color=BG_CARD, border_width=1, border_color=BORDER_DEFAULT, corner_radius=16)
+        self.sec_about.pack(fill="x", pady=(0, 14))
+        add_glass_sheen(self.sec_about, relwidth=0.90)
+        bind_glass_hover(self.sec_about, normal_border=BORDER_DEFAULT, hover_border=BORDER_ACTIVE)
+
+        hdr = ctk.CTkFrame(self.sec_about, fg_color="transparent")
+        hdr.pack(fill="x", padx=18, pady=(14, 8))
+        ctk.CTkLabel(
+            hdr,
+            text=" អំពីកម្មវិធី និងអាជ្ញាប័ណ្ណ (About & Licences)",
+            image=IconRegistry.get_image("info", size=16),
+            compound="left",
+            font=ctk.CTkFont(family=FONT_FAMILY_KM, size=13, weight="bold"),
+            text_color=TEXT_TITLE
+        ).pack(side="left")
+        ctk.CTkLabel(
+            hdr, text=f"v{__version__}", font=ctk.CTkFont(family=FONT_FAMILY_MONO, size=10, weight="bold"),
+            text_color=TEXT_MUTED
+        ).pack(side="right")
+
+        ctk.CTkFrame(self.sec_about, height=1, fg_color=BORDER_DEFAULT).pack(fill="x", padx=18, pady=(0, 12))
+
+        ctk.CTkLabel(
+            self.sec_about,
+            text=f"{APP_NAME} {__version__}\n© 2026 {COPYRIGHT_HOLDER}. All rights reserved.",
+            justify="left", anchor="w",
+            font=ctk.CTkFont(family=FONT_FAMILY_UI, size=12, weight="bold"), text_color=TEXT_TITLE
+        ).pack(fill="x", padx=18, pady=(0, 6))
+        ctk.CTkLabel(
+            self.sec_about,
+            text="កម្មវិធីនេះប្រើសមាសធាតុរបស់ភាគីទីបី ដែលមានអាជ្ញាប័ណ្ណ (Licence) ផ្ទាល់ខ្លួន។ "
+                 "ជ្រើសសមាសធាតុមួយ ដើម្បីមើលអាជ្ញាប័ណ្ណពេញ និងតំណទៅកូដប្រភព (Source)។",
+            justify="left", anchor="w", wraplength=760,
+            font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11), text_color=TEXT_BODY
+        ).pack(fill="x", padx=18, pady=(0, 10))
+
+        self._licence_dir = licences_dir()
+        notices = load_notices(self._licence_dir)
+        self._licence_components = list(notices["components"]) if notices else []
+        if not self._licence_components:
+            ctk.CTkLabel(
+                self.sec_about,
+                text=f"រកមិនឃើញឯកសារអាជ្ញាប័ណ្ណ (notices) ក្នុង {self._licence_dir}។ "
+                     f"ពេលដំណើរការពីកូដប្រភព សូមរត់ពាក្យបញ្ជា: {GENERATE_HINT}",
+                justify="left", anchor="w", wraplength=760,
+                font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11), text_color=DANGER
+            ).pack(fill="x", padx=18, pady=(0, 16))
+            return
+
+        self._licence_labels = [
+            f"{c.get('name', '?')}  {c.get('version', '')}  —  {c.get('license', '')}"
+            for c in self._licence_components
+        ]
+        pick_row = ctk.CTkFrame(self.sec_about, fg_color="transparent")
+        pick_row.pack(fill="x", padx=18, pady=(0, 8))
+        pick_row.grid_columnconfigure(0, weight=1)
+        self.opt_licence = ctk.CTkOptionMenu(
+            pick_row,
+            values=self._licence_labels,
+            command=self._on_licence_selected,
+            dynamic_resizing=False,
+            height=34,
+            fg_color=BG_INPUT,
+            button_color=BTN_DARK,
+            button_hover_color=BTN_DARK_HOVER,
+            text_color=TEXT_TITLE,
+            font=ctk.CTkFont(family=FONT_FAMILY_UI, size=12),
+            dropdown_font=ctk.CTkFont(family=FONT_FAMILY_UI, size=12),
+        )
+        self.opt_licence.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        ctk.CTkLabel(
+            pick_row, text=f"{len(self._licence_components)} components",
+            font=ctk.CTkFont(family=FONT_FAMILY_MONO, size=10), text_color=TEXT_MUTED
+        ).grid(row=0, column=1)
+
+        self.txt_licence = ctk.CTkTextbox(
+            self.sec_about, height=260, wrap="word", fg_color=BG_INPUT, border_width=1,
+            border_color=BORDER_DEFAULT, text_color=TEXT_BODY,
+            font=ctk.CTkFont(family=FONT_FAMILY_MONO, size=11), corner_radius=8
+        )
+        self.txt_licence.pack(fill="x", padx=18, pady=(0, 8))
+
+        btn_row = ctk.CTkFrame(self.sec_about, fg_color="transparent")
+        btn_row.pack(fill="x", padx=18, pady=(0, 16))
+        self.btn_licence_source = ctk.CTkButton(
+            btn_row, text=" បើកកូដប្រភព (Source)", image=IconRegistry.get_image("link", size=13),
+            compound="left", font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
+            fg_color=BTN_DARK, hover_color=BTN_DARK_HOVER, text_color=TEXT_TITLE, height=34, corner_radius=8,
+            command=self._open_licence_source
+        )
+        self.btn_licence_source.pack(side="left")
+        ctk.CTkButton(
+            btn_row, text=" បើកថតអាជ្ញាប័ណ្ណ (Licences folder)", image=IconRegistry.get_image("database", size=13),
+            compound="left", font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
+            fg_color=BTN_DARK, hover_color=BTN_DARK_HOVER, text_color=TEXT_TITLE, height=34, corner_radius=8,
+            command=self._open_licence_folder
+        ).pack(side="left", padx=(8, 0))
+
+        self.opt_licence.set(self._licence_labels[0])
+        self._on_licence_selected(self._licence_labels[0])
+
+    def _selected_licence(self) -> Optional[dict]:
+        try:
+            idx = self._licence_labels.index(self.opt_licence.get())
+        except (AttributeError, ValueError):
+            return None
+        return self._licence_components[idx]
+
+    def _on_licence_selected(self, _label: str):
+        from src.core.licences import read_component_text
+        comp = self._selected_licence()
+        if comp is None:
+            return
+        text = read_component_text(comp, self._licence_dir) or "(licence text not found)"
+        self.txt_licence.configure(state="normal")
+        self.txt_licence.delete("1.0", "end")
+        self.txt_licence.insert("1.0", text)
+        self.txt_licence.configure(state="disabled")
+        has_source = bool(comp.get("source_url") or comp.get("homepage"))
+        self.btn_licence_source.configure(state="normal" if has_source else "disabled")
+
+    def _open_licence_source(self):
+        comp = self._selected_licence()
+        url = (comp or {}).get("source_url") or (comp or {}).get("homepage")
+        if url and url.startswith(("https://", "http://")):
+            webbrowser.open(url)
+
+    def _open_licence_folder(self):
+        from src.utils.platform_utils import open_path
+        if not open_path(self._licence_dir):
+            messagebox.showinfo("Licences", str(self._licence_dir))
+
     def _build_sticky_footer(self):
         footer = ctk.CTkFrame(
             self,
@@ -1166,6 +1345,7 @@ class SettingsTab(ctk.CTkFrame):
             ("voice_audio", self.sec_voice_engine),
             ("video_subs", self.sec_video_subs),
             ("system", self.sec_system),
+            ("about", self.sec_about),
         ]
 
         for s_cat, frame in sections:

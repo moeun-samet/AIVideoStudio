@@ -18,7 +18,7 @@ from typing import Any, Dict, List
 # one fails loudly even if package walking is incomplete).
 REQUIRED_MODULES = [
     "src.core.paths", "src.core.constants", "src.core.config", "src.core.logger",
-    "src.core.voice_manager", "src.core.project_manager",
+    "src.core.voice_manager", "src.core.project_manager", "src.core.licences",
     "src.services.gemini_service", "src.services.groq_service",
     "src.services.vocpm_service", "src.services.voxcpm_engine_installer", "src.services.video_processor",
     "src.services.narration_layout", "src.services.subtitle_cues",
@@ -134,6 +134,18 @@ def run_smoke_test(out_path: str = "") -> int:
             report["voice_engine"]["uv_version"] = (r.stdout or "").strip()
             if r.returncode != 0:
                 errors.append("bundled uv does not run")
+
+        # Third-party notices (About > Licences); a release build must ship them
+        from src.core.licences import licences_dir, load_notices
+        notices = load_notices()
+        report["licences"] = {
+            "dir": str(licences_dir()),
+            "components": len(notices["components"]) if notices else 0,
+        }
+        if paths.IS_FROZEN and not notices:
+            errors.append("bundled third-party notices missing")
+        if paths.IS_FROZEN and not (paths.BUNDLE_DIR / "LICENSE").is_file():
+            errors.append("bundled LICENSE missing")
 
         # TLS bundle (frozen builds point HTTPS at certifi)
         import certifi

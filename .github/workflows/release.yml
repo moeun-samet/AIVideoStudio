@@ -103,6 +103,16 @@ jobs:
           if (-not (Test-Path $key)) { throw "Installed-apps entry missing: $key" }
           Write-Host "Installed: $((Get-ItemProperty $key).DisplayName) $((Get-ItemProperty $key).DisplayVersion)"
 
+          # Licences: notices next to the program and inside the bundle, this app's LICENSE,
+          # edge-tts (LGPL) as replaceable .py source files, and the Start-menu entry
+          $need = @("licenses\THIRD_PARTY_NOTICES.txt", "licenses\notices.json", "licenses\LICENSE.txt", "LICENSE.txt",
+                    "_internal\licenses\notices.json", "_internal\LICENSE",
+                    "_internal\edge_tts\__init__.py", "_internal\edge_tts\communicate.py")
+          foreach ($f in $need) { if (-not (Test-Path (Join-Path $dir $f))) { throw "Missing in the installed app: $f" } }
+          $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "AI Video Studio Third-party licences.lnk"
+          if (-not (Test-Path $lnk)) { throw "Start-menu licences shortcut missing: $lnk" }
+          Write-Host "Licences OK"
+
           $report = Join-Path $env:LOCALAPPDATA "AIVideoStudio\Logs\smoke_test.json"
           if (Test-Path $report) { Remove-Item $report }
           $s = Start-Process $exe -ArgumentList '--smoke-test' -Wait -PassThru
@@ -172,6 +182,13 @@ jobs:
           DMG="$(ls dist/AIVideoStudio-*.dmg)"
           MNT="$(mktemp -d)"
           hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+          # Licences: visible in the disk image and inside the app; edge-tts (LGPL) as .py source
+          RES="$MNT/AI Video Studio.app/Contents/Resources"
+          for f in "$MNT/Licences/THIRD_PARTY_NOTICES.txt" "$MNT/Licences/notices.json" "$MNT/LICENSE.txt" \
+                   "$RES/licenses/notices.json" "$RES/LICENSE" "$RES/edge_tts/__init__.py" "$RES/edge_tts/communicate.py"; do
+            [[ -f "$f" ]] || { ls -la "$MNT"; echo "::error::Missing: $f"; exit 1; }
+          done
+          echo "Licences OK"
           ditto "$MNT/AI Video Studio.app" "$HOME/Applications/AI Video Studio.app"
           hdiutil detach "$MNT"
           "$HOME/Applications/AI Video Studio.app/Contents/MacOS/AIVideoStudio" --smoke-test

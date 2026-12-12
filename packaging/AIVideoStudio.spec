@@ -26,6 +26,7 @@ APP_NAME = meta["APP_NAME"]
 APP_ID = meta["APP_ID"]
 BUNDLE_ID = meta["BUNDLE_ID"]
 PUBLISHER = meta["PUBLISHER"]
+COPYRIGHT_HOLDER = meta["COPYRIGHT_HOLDER"]
 
 # ---------------------------------------------------------------- data files
 # Only assets/ (read-only resources). Never config.json, voice_profiles.json, data/, logs/.
@@ -50,6 +51,16 @@ for dirpath, dirnames, filenames in os.walk(VOX / "src" / "voxcpm"):
             datas.append((str(Path(dirpath) / fn), str(rel)))
 for fn in ("voxcpm_worker.py", "engine-requirements.txt", "LICENSE"):
     datas.append((str(VOX / fn), str(Path("engines") / "voxcpm")))
+
+# Third-party notices and this app's LICENSE (packaging/make_notices.py writes build/licenses)
+LICENSES = ROOT / "build" / "licenses"
+if not (LICENSES / "notices.json").is_file():
+    raise SystemExit(f"{LICENSES} missing: run `python packaging/make_notices.py --check` first")
+for dirpath, _dirnames, filenames in os.walk(LICENSES):
+    rel = Path("licenses") / Path(dirpath).relative_to(LICENSES)
+    for fn in filenames:
+        datas.append((str(Path(dirpath) / fn), str(rel)))
+datas.append((str(ROOT / "LICENSE"), "."))
 
 binaries = []
 # Pinned, checksum-verified uv (packaging/fetch_uv.py) used to build the engine's Python env
@@ -101,6 +112,9 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=EXCLUDES,
+    # LGPL: edge-tts ships as plain .py files (not inside the PYZ archive) so users can replace
+    # it with a modified version. packaging/make_notices.py --check enforces this.
+    module_collection_mode={"edge_tts": "py", "edge_playback": "py"},
     noarchive=False,
     optimize=0,
 )
@@ -124,7 +138,7 @@ if IS_WIN:
                 StringStruct("OriginalFilename", f"{APP_ID}.exe"),
                 StringStruct("ProductName", APP_NAME),
                 StringStruct("ProductVersion", VERSION),
-                StringStruct("LegalCopyright", f"(c) {PUBLISHER}"),
+                StringStruct("LegalCopyright", f"Copyright (c) 2026 {COPYRIGHT_HOLDER}"),
             ])]),
             VarFileInfo([VarStruct("Translation", [1033, 1200])]),
         ],
@@ -191,7 +205,7 @@ if IS_MAC:
             "NSRequiresAquaSystemAppearance": False,
             "LSMinimumSystemVersion": "12.0",
             "LSApplicationCategoryType": "public.app-category.video",
-            "NSHumanReadableCopyright": f"© {PUBLISHER}",
+            "NSHumanReadableCopyright": f"© 2026 {COPYRIGHT_HOLDER}",
             "NSDesktopFolderUsageDescription": usage_km_en,
             "NSDocumentsFolderUsageDescription": usage_km_en,
             "NSDownloadsFolderUsageDescription": usage_km_en,

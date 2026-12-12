@@ -11,26 +11,8 @@ from src.core.config import config_manager
 from src.core.constants import ASSETS_DIR
 from src.core.exceptions import VideoProcessingError
 from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video, detect_hardware_encoder
-from src.services.subtitle_cues import build_cues
+from src.services.subtitle_renderer import legacy_ass, legacy_srt
 
-
-def _format_ass_time(sec: float) -> str:
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = int(sec % 60)
-    cs = int(round((sec - int(sec)) * 100))
-    if cs >= 100:
-        cs = 99
-    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
-
-def _format_srt_time(sec: float) -> str:
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = int(sec % 60)
-    ms = int(round((sec - int(sec)) * 1000))
-    if ms >= 1000:
-        ms = 999
-    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 def generate_ass_file(
     segments: List[Dict[str, Any]],
@@ -43,94 +25,17 @@ def generate_ass_file(
     sub_box: bool = False,
     karaoke_highlight: bool = True,
 ) -> str:
-    """
-    Generate Advanced SubStation Alpha (.ass) with dynamic bite-sized chunking,
-    position control (bottom/center/top), optional pill backdrop box,
-    and active spoken-word color tracking.
-    """
-    color_map = {
-        "white": "&H00FFFFFF&",
-        "yellow": "&H0000FFFF&",
-        "cyan": "&H00FFFF00&",
-        "green": "&H0000FF00&",
-    }
-    c_highlight = color_map.get(color_choice.lower(), "&H0000FFFF&")
-    if color_choice.lower() == "white":
-        c_highlight = "&H0000FFFF&"
+    """ASS for the CTk Studio: Khmer-safe chunks, bottom/center/top position, optional box and
+    spoken-word highlight. The writer lives in `subtitle_renderer.legacy_ass` (output unchanged)."""
+    return legacy_ass(segments, output_ass, font_size=font_size, color_choice=color_choice,
+                      res_x=res_x, res_y=res_y, sub_position=sub_position, sub_box=sub_box,
+                      karaoke_highlight=karaoke_highlight)
 
-    c_base = "&H00FFFFFF&"      # upcoming text is clean white
-    c_past = "&H70FFFFFF&"      # past spoken text is soft white
-
-    pos_low = (sub_position or "bottom").lower()
-    if "center" in pos_low or "កណ្ដាល" in pos_low:
-        alignment, margin_v = 5, 20
-    elif "top" in pos_low or "លើ" in pos_low:
-        alignment, margin_v = 8, 65
-    else:
-        alignment, margin_v = 2, 58
-
-    if sub_box:
-        border_style, outline_val, shadow_val = 3, 6, 0
-        back_color = "&H96090B12"
-    else:
-        border_style, outline_val, shadow_val = 1, 3.5, 2
-        back_color = "&H90000000"
-
-    lines = [
-        "[Script Info]",
-        "ScriptType: v4.00+",
-        f"PlayResX: {res_x}",
-        f"PlayResY: {res_y}",
-        "ScaledBorderAndShadow: yes",
-        "",
-        "[V4+ Styles]",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Default,Kantumruy Pro,{font_size},{c_base},&H000000FF,&H00000000,{back_color},0,0,0,0,100,100,0,0,{border_style},{outline_val},{shadow_val},{alignment},36,36,{margin_v},1",
-        "",
-        "[Events]",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
-    ]
-
-    for cue in build_cues(segments):
-        if not karaoke_highlight:
-            lines.append(
-                f"Dialogue: 0,{_format_ass_time(cue.start_s)},{_format_ass_time(cue.end_s)},Default,,0,0,0,,{{\\c{c_highlight}}}{cue.text}"
-            )
-            continue
-
-        chk = cue.pieces
-        for w_idx, (w_start, w_end) in enumerate(cue.word_spans()):
-            parts = []
-            for j, (other_w, sep) in enumerate(chk):
-                sep_out = "" if j == len(chk) - 1 else sep
-                if j < w_idx:
-                    parts.append(f"{{\\c{c_past}}}{other_w}{sep_out}")
-                elif j == w_idx:
-                    parts.append(f"{{\\c{c_highlight}\\b1}}{other_w}{{\\b0}}{sep_out}")
-                else:
-                    parts.append(f"{{\\c{c_base}}}{other_w}{sep_out}")
-
-            line_text = "".join(parts)
-            lines.append(f"Dialogue: 0,{_format_ass_time(w_start)},{_format_ass_time(w_end)},Default,,0,0,0,,{line_text}")
-
-    out_p = Path(output_ass)
-    out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text("\n".join(lines), encoding="utf-8")
-    return str(out_p.resolve())
 
 def generate_srt_file(segments: List[Dict[str, Any]], output_srt: str) -> str:
-    """Generate a SubRip (.srt) file with the same Khmer-safe cues as the burned-in ASS."""
-    lines = []
-    for idx, cue in enumerate(build_cues(segments), start=1):
-        lines.append(str(idx))
-        lines.append(f"{_format_srt_time(cue.start_s)} --> {_format_srt_time(cue.end_s)}")
-        lines.append(cue.text)
-        lines.append("")
+    """SubRip with the same Khmer-safe cues as the burned-in ASS."""
+    return legacy_srt(segments, output_srt)
 
-    out_p = Path(output_srt)
-    out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text("\n".join(lines), encoding="utf-8")
-    return str(out_p.resolve())
 
 def encode_attempts(has_bg: bool, is_hw: bool) -> List[tuple]:
     """Order in which merge_narration tries the export, as (use_cpu, use_sidechain) pairs.

@@ -27,7 +27,7 @@ REQUIRED_MODULES = [
     "src.services.gemini_service", "src.services.groq_service",
     "src.services.vocpm_service", "src.services.voxcpm_engine_installer", "src.services.video_processor",
     "src.services.narration_layout", "src.services.subtitle_cues", "src.services.tts_engine",
-    "src.services.tts_jobs", "src.services.narration_mixer",
+    "src.services.tts_jobs", "src.services.narration_mixer", "src.services.subtitle_renderer",
     "src.utils.ffmpeg_utils", "src.utils.platform_utils", "src.utils.file_utils", "src.utils.script_utils",
     "src.ui.theme", "src.ui.icons", "src.ui.ui_utils", "src.ui.khmer_ime", "src.ui.liquid_glass",
     "src.ui.main_window",

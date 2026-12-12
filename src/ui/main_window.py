@@ -7,6 +7,7 @@ from src.ui.components.sidebar import Sidebar
 from src.ui.components.studio_tab import StudioTab
 from src.ui.khmer_ime import enable_khmer_typing_on_root, attach_khmer_typing_recursive
 from src.utils.ffmpeg_utils import detect_hardware_encoder
+from src.services.vocpm_service import shutdown_clone_daemon
 from src.utils.platform_utils import install_quit_handler, set_window_icon
 from src.__version__ import __version__
 
@@ -158,6 +159,15 @@ class MainWindow(ctk.CTk):
                 self.tab_studio.stop_all_media()
             if self._tab_clone is not None:
                 self._tab_clone._stop_voice_playback()
+        except Exception:
+            pass
+        # Hide the window first: stopping the clone daemon can take a few seconds.
+        try:
+            self.withdraw()
+        except Exception:
+            pass
+        try:
+            shutdown_clone_daemon()
         except Exception:
             pass
         self.destroy()

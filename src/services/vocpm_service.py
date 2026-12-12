@@ -1,3 +1,4 @@
+import atexit
 import os
 import sys
 import json
@@ -24,6 +25,9 @@ from src.core.constants import APP_CACHE_DIR, DEFAULT_VOCPM_API_URL, VOCPM_VOICE
 from src.utils.ffmpeg_utils import get_ffmpeg_binary
 
 
+DAEMON_EXIT_TIMEOUT_S = 5.0  # time the daemon gets to exit cleanly before it is killed
+
+
 class _PersistentVoxCPMDaemon:
     """Keeps VoxCPM2 loaded in memory/VRAM across all segments for 5x-10x faster cloning."""
 
@@ -32,19 +36,29 @@ class _PersistentVoxCPMDaemon:
         self._proc: Optional[subprocess.Popen] = None
 
     def shutdown(self) -> None:
-        """Stop the daemon (e.g. before the engine folder is removed)."""
-        with self._lock:
+        """Stop the daemon: on app exit, or before the engine folder is removed.
+
+        Does not wait for a clone render that holds the lock: the app is closing, so the render is
+        abandoned (it sees the pipe close and fails). The daemon gets DAEMON_EXIT_TIMEOUT_S to exit
+        on the "exit" command and is then killed.
+        """
+        locked = self._lock.acquire(timeout=0.5)
+        try:
             proc, self._proc = self._proc, None
+        finally:
+            if locked:
+                self._lock.release()
         if proc is None or proc.poll() is not None:
             return
         try:
             if proc.stdin:
                 proc.stdin.write(json.dumps({"cmd": "exit"}) + "\n")
                 proc.stdin.flush()
-            proc.wait(timeout=5)
+            proc.wait(timeout=DAEMON_EXIT_TIMEOUT_S)
         except Exception:
             try:
                 proc.kill()
+                proc.wait(timeout=2)
             except Exception:
                 pass
 
@@ -160,8 +174,13 @@ _PREWARM_RUNNING = False
 
 
 def shutdown_clone_daemon() -> None:
-    """Stop the persistent VoxCPM daemon if it is running."""
+    """Stop the persistent VoxCPM daemon if it is running. Safe to call more than once."""
     _VOXCPM_DAEMON.shutdown()
+
+
+# Also on interpreter exit, in case the window was not closed normally (MainWindow._on_close
+# calls it too).
+atexit.register(shutdown_clone_daemon)
 
 
 TTS_CACHE_MAX_FILES = 180   # prune when the cache holds more than this

@@ -30,6 +30,7 @@ REQUIRED_MODULES = [
     "src.services.tts_jobs", "src.services.narration_mixer", "src.services.subtitle_renderer",
     "src.services.ffmpeg_runner", "src.services.export_jobs", "src.services.studio_export",
     "src.utils.ffmpeg_utils", "src.utils.platform_utils", "src.utils.file_utils", "src.utils.script_utils",
+    "src.utils.editor_launch",
     "src.ui.theme", "src.ui.icons", "src.ui.ui_utils", "src.ui.khmer_ime", "src.ui.liquid_glass",
     "src.ui.main_window",
     "src.ui.components.sidebar", "src.ui.components.studio_tab", "src.ui.components.clone_tab",
@@ -96,6 +97,12 @@ def run_smoke_test(out_path: str = "") -> int:
         # Import every module
         failed: Dict[str, str] = {}
         modules = _all_src_modules()
+        # The Qt editor (beta) needs PySide6, which release builds do not bundle until P1-1a.
+        from src.utils.editor_launch import qt_available
+        qt = qt_available()
+        report["qt_editor"] = "available" if qt else "skipped (PySide6 not installed)"
+        if not qt:
+            modules = [m for m in modules if not m.startswith("src.ui_qt")]
         for name in modules:
             try:
                 importlib.import_module(name)

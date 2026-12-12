@@ -16,6 +16,7 @@ from src.core.project_manager import project_manager
 from src.core.logger import app_logger
 from src.core.paths import is_inside_app_dir
 from src.utils.platform_utils import open_path
+from src.utils.editor_launch import editor_beta_enabled, launch_editor
 from src.core.constants import (
     NARRATION_STYLES, NARRATION_TONE_PRESETS, SUPPORTED_VIDEO_EXTS,
     DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, APP_CACHE_DIR, ASSETS_DIR, get_default_user_videos_dir,
@@ -347,6 +348,29 @@ class StudioTab(ctk.CTkFrame):
             command=self._toggle_console
         )
         self.btn_toggle_log.grid(row=0, column=5, padx=(0, 8), pady=6)
+
+        if editor_beta_enabled(config_manager.config):
+            self.btn_open_editor = ctk.CTkButton(
+                self.top_bar,
+                text="បើកក្នុង Editor ថ្មី (Beta)",
+                font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
+                fg_color=BTN_DARK,
+                hover_color=BTN_DARK_HOVER,
+                border_width=1,
+                border_color=BORDER_ACTIVE,
+                text_color=TEXT_TITLE,
+                height=34,
+                corner_radius=12,
+                command=self._open_in_new_editor,
+            )
+            self.btn_open_editor.grid(row=0, column=6, padx=(0, 8), pady=6)
+
+    def _open_in_new_editor(self):
+        try:
+            launch_editor()
+        except Exception as exc:
+            app_logger.error(f"Could not start the editor (beta): {exc}")
+            messagebox.showerror("កំហុស", f"មិនអាចបើក Editor ថ្មីបានទេ៖\n{exc}")
 
     def _update_layout_button_styles(self, mode: str):
         if getattr(self, "_layout_btn_mode", None) == mode:

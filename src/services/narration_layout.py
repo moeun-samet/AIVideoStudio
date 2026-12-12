@@ -18,6 +18,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
+from src.utils.script_utils import format_timecode_precise
+
 GAP_S = 0.04            # silence kept between consecutive takes
 MAX_TEMPO = 1.35        # fastest atempo used to fit a take into its room
 MIN_TEMPO = 1.03        # below this the take is left at normal speed
@@ -90,6 +92,12 @@ class Placement:
         """Start and end, in seconds, that the synced subtitle for this take gets."""
         start_s = self.start / float(self.rate)
         return start_s, max(start_s + MIN_SUBTITLE_S, self.end / float(self.rate))
+
+
+def subtitle_timecodes(placement: Placement) -> Tuple[str, str]:
+    """Start and end timecodes written to the synced subtitle segment for a placed take."""
+    start_s, end_s = placement.subtitle_span_s()
+    return format_timecode_precise(start_s), format_timecode_precise(end_s)
 
 
 class LayoutPlanner:

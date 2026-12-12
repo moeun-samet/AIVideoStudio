@@ -25,11 +25,13 @@ from src.services.gemini_service import GeminiVideoAnalyzer
 from src.services.groq_service import GroqScriptGenerator
 from src.services.vocpm_service import VoCPMTTSService
 from src.services.video_processor import VideoAudioProcessor, generate_ass_file, generate_srt_file
-from src.services.narration_layout import LayoutPlanner, atempo_arg, master_length
+from src.services.narration_layout import LayoutPlanner, atempo_arg, master_length, subtitle_timecodes
 from PIL import Image, ImageTk
 import cv2
 from src.utils.ffmpeg_utils import probe_video, extract_video_thumbnail, get_ffmpeg_binary, detect_hardware_encoder
-from src.utils.script_utils import get_tone_preset, parse_timecode_sec, format_sec_timecode
+from src.utils.script_utils import (
+    get_tone_preset, parse_timecode_sec, format_sec_timecode, format_timecode_precise, parse_timecode_input,
+)
 from src.utils.file_utils import format_file_size, format_duration, sanitize_filename
 from src.ui.theme import (
     BG_ROOT, BG_TOPBAR, BG_CARD, BG_CARD_ELEVATED, BG_CARD_HOVER, BG_INPUT,
@@ -1549,7 +1551,7 @@ class StudioTab(ctk.CTkFrame):
         self.lbl_editor_title.pack(side="left", padx=(0, 8))
 
         self.entry_seg_start = ctk.CTkEntry(
-            ed_head_left, width=56, height=24, fg_color=BG_INPUT,
+            ed_head_left, width=70, height=24, fg_color=BG_INPUT,
             border_color=BORDER_DEFAULT, text_color=ACCENT_CYAN,
             font=ctk.CTkFont(family=FONT_FAMILY_MONO, size=10, weight="bold"),
             justify="center"
@@ -1561,7 +1563,7 @@ class StudioTab(ctk.CTkFrame):
         ctk.CTkLabel(ed_head_left, text="→", text_color=TEXT_MUTED, font=ctk.CTkFont(size=11)).pack(side="left", padx=4)
 
         self.entry_seg_end = ctk.CTkEntry(
-            ed_head_left, width=56, height=24, fg_color=BG_INPUT,
+            ed_head_left, width=70, height=24, fg_color=BG_INPUT,
             border_color=BORDER_DEFAULT, text_color=ACCENT_CYAN,
             font=ctk.CTkFont(family=FONT_FAMILY_MONO, size=10, weight="bold"),
             justify="center"
@@ -2015,8 +2017,8 @@ class StudioTab(ctk.CTkFrame):
         if self.v_duration_sec > 0 and last_end_sec < self.v_duration_sec:
             new_end_sec = min(self.v_duration_sec, last_end_sec + 5.0)
         self.segments_data.append({
-            "start": self._format_mmss(last_end_sec),
-            "end": self._format_mmss(max(last_end_sec + 1.0, new_end_sec)),
+            "start": format_timecode_precise(last_end_sec),
+            "end": format_timecode_precise(max(last_end_sec + 1.0, new_end_sec)),
             "text": ""
         })
         self.active_segment_index = len(self.segments_data) - 1
@@ -2043,10 +2045,21 @@ class StudioTab(ctk.CTkFrame):
         idx = self.active_segment_index
         if not (0 <= idx < len(self.segments_data)):
             return
-        s_val = self.entry_seg_start.get().strip() or "00:00"
-        e_val = self.entry_seg_end.get().strip() or "00:05"
-        self.segments_data[idx]["start"] = s_val
-        self.segments_data[idx]["end"] = e_val
+        seg = self.segments_data[idx]
+        # Accept SS, MM:SS, MM:SS.cc or HH:MM:SS(.cc); store it as MM:SS.cc. Invalid input
+        # puts back the previous value.
+        values = []
+        for entry, key, default in ((self.entry_seg_start, "start", "00:00"), (self.entry_seg_end, "end", "00:05")):
+            typed = entry.get().strip()
+            sec = parse_timecode_input(typed) if typed else parse_timecode_input(default)
+            value = format_timecode_precise(sec) if sec is not None else seg.get(key, default)
+            if value != typed:
+                entry.delete(0, "end")
+                entry.insert(0, value)
+            values.append(value)
+        s_val, e_val = values
+        seg["start"] = s_val
+        seg["end"] = e_val
         if idx < len(self.segment_row_tc_labels):
             try:
                 lbl = self.segment_row_tc_labels[idx]
@@ -2100,8 +2113,8 @@ class StudioTab(ctk.CTkFrame):
             end_t = min(total_dur, cur + seg_dur)
             if i == len(self.segments_data) - 1:
                 end_t = total_dur
-            seg["start"] = format_sec_timecode(cur)
-            seg["end"] = format_sec_timecode(max(cur + 1.0, end_t))
+            seg["start"] = format_timecode_precise(cur)
+            seg["end"] = format_timecode_precise(max(cur + 1.0, end_t))
             cur = end_t
         btn_play_font = ctk.CTkFont(family=FONT_FAMILY_KM, size=10, weight="bold")
         for idx, seg in enumerate(self.segments_data):
@@ -4050,9 +4063,9 @@ class StudioTab(ctk.CTkFrame):
                             placement = planner.commit(idx, actual_start, fit_ratio, len(seg_int32))
                             master_samples[placement.start:placement.end] = seg_int32[:placement.end - placement.start]
                             if 0 <= idx < len(synced_segments_for_subs):
-                                sub_start_s, sub_end_s = placement.subtitle_span_s()
-                                synced_segments_for_subs[idx]["start"] = format_sec_timecode(sub_start_s)
-                                synced_segments_for_subs[idx]["end"] = format_sec_timecode(sub_end_s)
+                                sub_start, sub_end = subtitle_timecodes(placement)
+                                synced_segments_for_subs[idx]["start"] = sub_start
+                                synced_segments_for_subs[idx]["end"] = sub_end
                     except Exception as mix_e:
                         app_logger.warning(f"Error mixing segment {idx}: {mix_e}")
                     finally:

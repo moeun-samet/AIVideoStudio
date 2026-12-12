@@ -1,12 +1,14 @@
-"""Golden tests for the narration layout maths (Phase 0a-1).
+"""Golden and property tests for the narration layout maths.
 
 `_legacy_layout` is a line-for-line transcription of the placement arithmetic in the mixer loop of
 `StudioTab` (studio_tab.py at 8d157a3, lines 3995-4082), with the audio I/O replaced by sample
-counts. The golden JSON was generated from it before the maths moved to
-`src/services/narration_layout.py`. The tests check that the new module reproduces it exactly.
+counts. In 0a-1 the golden JSON was generated from it, and the extracted module matched it exactly.
 
-Later Phase 0a PRs (0a-3 atempo drift, 0a-4 past-end) change this behaviour on purpose and update
-the golden file in the same PR.
+Golden file history (each change is intended and made in the PR named):
+- 0a-1: legacy behaviour.
+- 0a-3: a take's room runs to the next line's desired start (capped at the video end) instead of
+  its own slot, so pushes no longer build up. The last line keeps the legacy rule.
+- 0a-4 will change the last line (past-end overflow).
 """
 import json
 import random
@@ -15,7 +17,8 @@ import pytest
 
 from conftest import check_golden
 from src.services.narration_layout import (
-    LayoutPlanner, Placement, atempo_arg, estimated_length, master_length, parse_timecode_s, plan_layout,
+    MAX_TEMPO, LayoutPlanner, Placement, atempo_arg, estimated_length, master_length,
+    parse_timecode_s, plan_layout,
 )
 
 RATE = 24000
@@ -111,14 +114,7 @@ def _serialise(rows):
     return json.dumps([{k: fmt(v) for k, v in r.items()} for r in rows], ensure_ascii=False, indent=1) + "\n"
 
 
-@pytest.mark.parametrize("case", ["khmer_fixture", "drift_10pct", "short_video", "short_takes"])
-def test_legacy_layout_matches_golden(case, khmer_segments):
-    segments, durations, video_s = _layout_cases(khmer_segments)[case]
-    rows = _legacy_layout(segments, _to_samples(durations), RATE, video_s)
-    check_golden(f"layout_{case}.json", _serialise(rows))
-
-
-# --- the extracted module must reproduce the legacy behaviour exactly -------------------------
+# --- the module against the golden files and the legacy rule ---------------------------------
 
 def _rows_from_placements(placements):
     rows = []
@@ -149,19 +145,50 @@ def _random_script(rng):
     return segs, lens, rng.uniform(1, t + 5)
 
 
-def test_planner_matches_legacy_on_random_scripts():
+def _run_planner(segs, lens, video_s):
+    """Drive LayoutPlanner the way the mixer does (next line = next line with text)."""
+    planner = LayoutPlanner(RATE, master_length(video_s, RATE))
+    spoken = [(i, s) for i, s in enumerate(segs) if s["text"].strip()]
+    got = []
+    for pos, (idx, seg) in enumerate(spoken):
+        if lens[idx] is None:
+            continue
+        nxt = spoken[pos + 1][1] if pos + 1 < len(spoken) else None
+        start, tempo = planner.propose(seg, lens[idx], nxt)
+        got.append((planner.commit(idx, start, tempo, estimated_length(lens[idx], tempo)), seg, nxt))
+    return got
+
+
+def test_last_line_keeps_the_legacy_rule_on_random_scripts():
     rng = random.Random(20261212)
     for _ in range(2000):
         segs, lens, video_s = _random_script(rng)
-        expected = _legacy_layout(segs, lens, RATE, video_s)
-        planner = LayoutPlanner(RATE, master_length(video_s, RATE))
-        got = []
-        for idx, seg in enumerate(segs):
-            if not seg["text"].strip() or lens[idx] is None:
+        seg, n = segs[-1], lens[-1] or RATE
+        seg = dict(seg, text="ឃ្លា")
+        got = [p for p, _, _ in _run_planner([seg], [n], video_s)]
+        assert _rows_from_placements(got) == _legacy_layout([seg], [n], RATE, video_s)
+
+
+def test_layout_invariants_on_random_scripts():
+    rng = random.Random(20261213)
+    gap = int(0.04 * RATE)
+    for _ in range(2000):
+        segs, lens, video_s = _random_script(rng)
+        prev_end = None
+        for p, seg, nxt in _run_planner(segs, lens, video_s):
+            assert 1.0 <= p.tempo <= MAX_TEMPO
+            desired = int(parse_timecode_s(seg["start"]) * RATE)
+            assert p.start >= desired
+            if prev_end is not None:
+                assert p.start >= prev_end + gap
+            if p.placed:
+                prev_end = p.end
+            if nxt is None or not p.placed:
                 continue
-            start, tempo = planner.propose(seg, lens[idx])
-            got.append(planner.commit(idx, start, tempo, estimated_length(lens[idx], tempo)))
-        assert _rows_from_placements(got) == expected
+            room = min(int(parse_timecode_s(nxt["start"]) * RATE) - gap, master_length(video_s, RATE)) - p.start
+            if p.tempo == MAX_TEMPO:
+                continue  # fastest allowed: may still overrun
+            assert p.length <= room + 1  # ends before the next line (atempo rounding: 1 sample)
 
 
 def test_commit_uses_the_rendered_length_for_the_next_start():

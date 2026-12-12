@@ -3996,7 +3996,7 @@ class StudioTab(ctk.CTkFrame):
 
             # Mix in strict chronological order locked to video movement timestamps (ZERO overlap)
             planner = LayoutPlanner(rate, len(master_samples))
-            for idx, _ in valid_segs:
+            for pos, (idx, _) in enumerate(valid_segs):
                 if idx not in synthesized_results:
                     continue
                 s, wav_path = synthesized_results[idx]
@@ -4022,8 +4022,9 @@ class StudioTab(ctk.CTkFrame):
                         seg_int32 = np.clip(seg_pcm, -32768, 32767).astype(np.int32)
 
                         # Start at the video timestamp without overlapping the previous take, and
-                        # speed up (atempo, at most 1.35x) a take that is longer than its room.
-                        actual_start, fit_ratio = planner.propose(s, len(seg_int32))
+                        # speed up (atempo, at most 1.35x) a take that would run into the next line.
+                        next_seg = valid_segs[pos + 1][1] if pos + 1 < len(valid_segs) else None
+                        actual_start, fit_ratio = planner.propose(s, len(seg_int32), next_seg)
                         if fit_ratio != 1.0:
                             fitted_wav = wav_path + ".fit.wav"
                             try:

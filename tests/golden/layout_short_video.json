@@ -13,21 +13,21 @@
  {
   "index": 1,
   "start": 96000,
-  "tempo": 1.212938,
-  "length": 178071,
-  "end": 274071,
+  "tempo": 1.127,
+  "length": 191659,
+  "end": 287659,
   "cut": 0,
   "placed": true,
   "sub_start": 4.0,
-  "sub_end": 11.419625
+  "sub_end": 11.985792
  },
  {
   "index": 3,
   "start": 312000,
-  "tempo": 1.25,
-  "length": 144000,
+  "tempo": 1.35,
+  "length": 133333,
   "end": 312000,
-  "cut": 144000,
+  "cut": 133333,
   "placed": false,
   "sub_start": null,
   "sub_end": null
@@ -35,10 +35,10 @@
  {
   "index": 4,
   "start": 456000,
-  "tempo": 1.0,
-  "length": 28800,
+  "tempo": 1.35,
+  "length": 21333,
   "end": 456000,
-  "cut": 28800,
+  "cut": 21333,
   "placed": false,
   "sub_start": null,
   "sub_end": null
@@ -46,10 +46,10 @@
  {
   "index": 5,
   "start": 480000,
-  "tempo": 1.0,
-  "length": 96000,
+  "tempo": 1.35,
+  "length": 71111,
   "end": 480000,
-  "cut": 96000,
+  "cut": 71111,
   "placed": false,
   "sub_start": null,
   "sub_end": null

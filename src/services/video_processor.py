@@ -11,10 +11,8 @@ from src.core.config import config_manager
 from src.core.constants import ASSETS_DIR
 from src.core.exceptions import VideoProcessingError
 from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video, detect_hardware_encoder
-from src.services.narration_layout import parse_timecode_s
 from src.services.subtitle_cues import build_cues
 
-_parse_tc_to_sec = parse_timecode_s  # used by generate_srt_file until 0a-7
 
 def _format_ass_time(sec: float) -> str:
     h = int(sec // 3600)
@@ -121,78 +119,13 @@ def generate_ass_file(
     return str(out_p.resolve())
 
 def generate_srt_file(segments: List[Dict[str, Any]], output_srt: str) -> str:
-    """Generate SubRip Subtitle (.srt) file with Khmer-safe chunking."""
+    """Generate a SubRip (.srt) file with the same Khmer-safe cues as the burned-in ASS."""
     lines = []
-    idx = 1
-    import re
-    _khmer_cluster_re = re.compile(
-        r"[\u1780-\u17B3](?:\u17D2[\u1780-\u17A2])*[\u17B4-\u17D1\u17D3\u17DD]*|."
-    )
-
-    for seg in segments:
-        raw_text = seg.get("text", "").strip()
-        if not raw_text:
-            continue
-        start_s = _parse_tc_to_sec(seg.get("start", "00:00"))
-        end_s = _parse_tc_to_sec(seg.get("end", "00:05"))
-        total_dur = max(0.6, end_s - start_s)
-
-        tokens = [w.strip() for w in re.split(r'\s+', raw_text) if w.strip()]
-        if not tokens:
-            continue
-
-        pieces = []
-        for t_idx, tok in enumerate(tokens):
-            is_last_tok = (t_idx == len(tokens) - 1)
-            if len(tok) <= 18:
-                pieces.append((tok, "" if is_last_tok else " "))
-            else:
-                clusters = _khmer_cluster_re.findall(tok)
-                cur = ""
-                sub_parts = []
-                for cl in clusters:
-                    if cur and len(cur) + len(cl) > 14:
-                        sub_parts.append(cur)
-                        cur = cl
-                    else:
-                        cur += cl
-                if cur:
-                    sub_parts.append(cur)
-                for s_idx, sp in enumerate(sub_parts):
-                    sep = ("" if is_last_tok else " ") if s_idx == len(sub_parts) - 1 else ""
-                    pieces.append((sp, sep))
-
-        chunks = []
-        cur_chk = []
-        cur_len = 0
-        for piece, sep in pieces:
-            cur_chk.append((piece, sep))
-            cur_len += len(piece)
-            if len(cur_chk) >= 3 or cur_len >= 18:
-                chunks.append(cur_chk)
-                cur_chk = []
-                cur_len = 0
-        if cur_chk:
-            chunks.append(cur_chk)
-
-        total_weight = sum(sum(max(1, len(p)) for p, _ in chk) for chk in chunks)
-        c_start = start_s
-
-        for chk in chunks:
-            chk_weight = sum(max(1, len(p)) for p, _ in chk)
-            chk_dur = max(0.4, total_dur * (chk_weight / max(1, total_weight)))
-            c_end = min(end_s, c_start + chk_dur)
-
-            chk_text = "".join(
-                f"{p}{'' if j == len(chk) - 1 else sep}"
-                for j, (p, sep) in enumerate(chk)
-            )
-            lines.append(str(idx))
-            lines.append(f"{_format_srt_time(c_start)} --> {_format_srt_time(c_end)}")
-            lines.append(chk_text)
-            lines.append("")
-            idx += 1
-            c_start = c_end
+    for idx, cue in enumerate(build_cues(segments), start=1):
+        lines.append(str(idx))
+        lines.append(f"{_format_srt_time(cue.start_s)} --> {_format_srt_time(cue.end_s)}")
+        lines.append(cue.text)
+        lines.append("")
 
     out_p = Path(output_srt)
     out_p.parent.mkdir(parents=True, exist_ok=True)

@@ -90,6 +90,8 @@ def import_mpv():
         ctypes.util.find_library = find_library
         try:
             import mpv
+        except ImportError as exc:
+            raise LibmpvMissing(f"python-mpv is not installed: {exc}") from exc
         except OSError as exc:
             raise LibmpvMissing(f"{path} could not be loaded: {exc}") from exc
         finally:

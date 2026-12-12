@@ -106,7 +106,9 @@ def test_missing_or_broken_libmpv_raises(monkeypatch, tmp_path):
         libmpv.import_mpv()
     (tmp_path / libmpv.library_name()).write_bytes(b"not a library")
     monkeypatch.delitem(sys.modules, "mpv", raising=False)
-    with pytest.raises(libmpv.LibmpvMissing, match="could not be loaded"):
+    has_binding = importlib.util.find_spec("mpv") is not None
+    with pytest.raises(libmpv.LibmpvMissing,
+                       match="could not be loaded" if has_binding else "python-mpv is not installed"):
         libmpv.import_mpv()
     import ctypes.util
     assert ctypes.util.find_library.__module__ == "ctypes.util"               # restored

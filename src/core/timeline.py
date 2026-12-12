@@ -1,0 +1,972 @@
+"""
+The v2 project model (plan 3.2) and its pure edit operations (plan 3.3).
+
+- Dataclasses for the parts with rules (media, segments, takes, tracks, clips, markers);
+  free-form sections (generation, subtitle styles, export, ui, media.derived) stay dicts.
+  Unknown keys are kept in `extra` and written back, so a newer file survives a round trip.
+- Time is integer microseconds (`*_us`); src/core/timecode.py is the only converter.
+- Every edit operation is pure: it returns a new Project and never changes its input, which
+  makes undo (core/commands.py) a matter of keeping states or patches.
+- After every video edit the anchored voice clips are re-resolved (resolve_anchors): a voice
+  clip follows the source moment its segment is anchored to; when that moment was cut out the
+  clip stays at the cut point and is flagged `orphaned`, never deleted.
+
+No Tk or Qt here: both UIs and the services use this module, and pytest tests it headless.
+"""
+from __future__ import annotations
+
+import copy
+import secrets
+import time
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field, fields
+from typing import Any, ClassVar, Dict, List, Optional, Tuple
+
+from src.core import timecode as tc
+
+SCHEMA_VERSION = 2
+TIMING_POLICIES = ("fit", "push", "overlap")
+ANCHOR_MODES = ("video", "free")
+MEDIA_STATUSES = ("ok", "missing", "indexing", "error")
+TRACK_ORDER = ("video", "orig_audio", "voice", "sub")  # stored order (drawn: sub, voice, video, orig)
+ID_PREFIXES = {"media": "m_", "segment": "s_", "video_clip": "c_", "voice_clip": "v_",
+               "subtitle_clip": "t_", "marker": "mk_"}
+AUDIO_ONLY_FPS = (1000, 1)  # media without video snap to 1 ms
+
+
+class TimelineError(ValueError):
+    """An edit that cannot be applied (bad id, overlap, out of range...)."""
+
+
+# ------------------------------------------------------------------ helpers
+_CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def new_ulid(now_ms: Optional[int] = None) -> str:
+    """26-character ULID: 48-bit millisecond time + 80 random bits, Crockford base32."""
+    ms = int(time.time() * 1000) if now_ms is None else now_ms
+    value = (ms << 80) | secrets.randbits(80)
+    return "".join(_CROCKFORD[(value >> (5 * i)) & 31] for i in reversed(range(26)))
+
+
+def new_project_id() -> str:
+    return "proj_" + new_ulid()
+
+
+def _split_known(d: Dict[str, Any], cls) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    names = {f.name for f in fields(cls)} - {"extra"}
+    known = {k: v for k, v in d.items() if k in names}
+    extra = {k: v for k, v in d.items() if k not in names}
+    return known, extra
+
+
+def _with_extra(out: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
+    for k, v in extra.items():
+        out.setdefault(k, copy.deepcopy(v))
+    return out
+
+
+# ------------------------------------------------------------------ media
+@dataclass
+class VideoInfo:
+    w: int = 0
+    h: int = 0
+    fps: Tuple[int, int] = (30, 1)
+    vfr: bool = False
+    rotation: int = 0
+    codec: str = ""
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "VideoInfo":
+        known, extra = _split_known(d, cls)
+        if "fps" in known:
+            known["fps"] = tuple(int(x) for x in known["fps"])
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({"w": self.w, "h": self.h, "fps": list(self.fps), "vfr": self.vfr,
+                            "rotation": self.rotation, "codec": self.codec}, self.extra)
+
+
+@dataclass
+class AudioInfo:
+    present: bool = False
+    sample_rate: int = 0
+    channels: int = 0
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "AudioInfo":
+        known, extra = _split_known(d, cls)
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({"present": self.present, "sample_rate": self.sample_rate,
+                            "channels": self.channels}, self.extra)
+
+
+@dataclass
+class Fingerprint:
+    size: int = 0
+    mtime_ns: int = 0
+    head_tail_sha256: str = ""
+    duration_us: int = 0
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Fingerprint":
+        known, extra = _split_known(d, cls)
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({"size": self.size, "mtime_ns": self.mtime_ns,
+                            "head_tail_sha256": self.head_tail_sha256,
+                            "duration_us": self.duration_us}, self.extra)
+
+
+@dataclass
+class Media:
+    id: str
+    path: str
+    duration_us: int
+    video: Optional[VideoInfo] = None
+    audio: AudioInfo = field(default_factory=AudioInfo)
+    fingerprint: Fingerprint = field(default_factory=Fingerprint)
+    derived: Dict[str, Any] = field(default_factory=dict)
+    status: str = "ok"
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def fps(self) -> Tuple[int, int]:
+        return self.video.fps if self.video else AUDIO_ONLY_FPS
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Media":
+        known, extra = _split_known(d, cls)
+        known["video"] = VideoInfo.from_dict(known["video"]) if known.get("video") else None
+        known["audio"] = AudioInfo.from_dict(known.get("audio") or {})
+        known["fingerprint"] = Fingerprint.from_dict(known.get("fingerprint") or {})
+        known["derived"] = dict(known.get("derived") or {})
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({
+            "id": self.id, "path": self.path, "fingerprint": self.fingerprint.to_dict(),
+            "duration_us": self.duration_us,
+            "video": self.video.to_dict() if self.video else None,
+            "audio": self.audio.to_dict(), "derived": copy.deepcopy(self.derived),
+            "status": self.status,
+        }, self.extra)
+
+
+# ------------------------------------------------------------------ script
+@dataclass
+class Anchor:
+    media: str
+    src_us: int
+    clip: Optional[str] = None  # the video clip that held the moment when it was set (tie-break)
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Anchor":
+        known, extra = _split_known(d, cls)
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out = {"media": self.media, "src_us": self.src_us}
+        if self.clip is not None:
+            out["clip"] = self.clip
+        return _with_extra(out, self.extra)
+
+
+@dataclass
+class Segment:
+    id: str
+    text: str = ""
+    voice: Optional[Dict[str, Any]] = None   # None = project default
+    speed: Optional[float] = None
+    pitch: Optional[str] = None
+    timing_policy: Optional[str] = None
+    anchor: Optional[Anchor] = None
+    last_error: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.text = unicodedata.normalize("NFC", self.text or "")
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Segment":
+        known, extra = _split_known(d, cls)
+        known["anchor"] = Anchor.from_dict(known["anchor"]) if known.get("anchor") else None
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({
+            "id": self.id, "text": self.text, "voice": copy.deepcopy(self.voice), "speed": self.speed,
+            "pitch": self.pitch, "timing_policy": self.timing_policy,
+            "anchor": self.anchor.to_dict() if self.anchor else None, "last_error": self.last_error,
+        }, self.extra)
+
+
+@dataclass
+class Take:
+    file: str
+    duration_us: int
+    engine: str = "edge"
+    voice_id: str = ""
+    created_at: str = ""
+    peak_dbfs: Optional[float] = None
+    authentic: bool = True
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Take":
+        known, extra = _split_known(d, cls)
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({"file": self.file, "duration_us": self.duration_us, "engine": self.engine,
+                            "voice_id": self.voice_id, "created_at": self.created_at,
+                            "peak_dbfs": self.peak_dbfs, "authentic": self.authentic}, self.extra)
+
+
+# ------------------------------------------------------------------ clips
+@dataclass
+class VideoClip:
+    id: str
+    media: str
+    src_in_us: int
+    src_out_us: int
+    start_us: int
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def duration_us(self) -> int:
+        return self.src_out_us - self.src_in_us
+
+    @property
+    def end_us(self) -> int:
+        return self.start_us + self.duration_us
+
+    def contains(self, t_us: int) -> bool:
+        return self.start_us <= t_us < self.end_us
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "VideoClip":
+        known, extra = _split_known(d, cls)
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({"id": self.id, "media": self.media, "src_in_us": self.src_in_us,
+                            "src_out_us": self.src_out_us, "start_us": self.start_us}, self.extra)
+
+
+@dataclass
+class VoiceClip:
+    id: str
+    segment: str
+    start_us: int
+    take: Optional[str] = None
+    tempo: float = 1.0
+    gain_db: float = 0.0
+    trim_in_us: int = 0
+    trim_out_us: Optional[int] = None
+    fade_in_us: int = 15_000
+    fade_out_us: int = 15_000
+    anchor_mode: str = "video"
+    orphaned: bool = False
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "VoiceClip":
+        known, extra = _split_known(d, cls)
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out = {"id": self.id, "segment": self.segment, "take": self.take, "start_us": self.start_us,
+               "tempo": self.tempo, "gain_db": self.gain_db, "trim_in_us": self.trim_in_us,
+               "trim_out_us": self.trim_out_us, "fade_in_us": self.fade_in_us,
+               "fade_out_us": self.fade_out_us, "anchor_mode": self.anchor_mode}
+        if self.orphaned:
+            out["orphaned"] = True
+        return _with_extra(out, self.extra)
+
+
+@dataclass
+class SubtitleClip:
+    id: str
+    segment: str
+    start_us: int
+    end_us: int
+    linked: bool = True
+    text_override: Optional[str] = None
+    style: str = "default"
+    pos_override: Optional[List[float]] = None
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "SubtitleClip":
+        known, extra = _split_known(d, cls)
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({"id": self.id, "segment": self.segment, "linked": self.linked,
+                            "start_us": self.start_us, "end_us": self.end_us,
+                            "text_override": self.text_override, "style": self.style,
+                            "pos_override": copy.deepcopy(self.pos_override)}, self.extra)
+
+
+@dataclass
+class Marker:
+    id: str
+    t_us: int
+    label: str = ""
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Marker":
+        known, extra = _split_known(d, cls)
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({"id": self.id, "t_us": self.t_us, "label": self.label}, self.extra)
+
+
+# ------------------------------------------------------------------ tracks
+def _default_duck() -> Dict[str, Any]:
+    return {"enabled": True, "threshold": 0.025, "ratio": 4.5, "attack_ms": 40, "release_ms": 260}
+
+
+@dataclass
+class Track:
+    """One of the four tracks. Clip type depends on kind; orig_audio has no clips."""
+    id: str
+    kind: str
+    clips: List[Any] = field(default_factory=list)
+    locked: bool = False
+    hidden: bool = False
+    muted: bool = False
+    gain: float = 1.0
+    linked_to: Optional[str] = None
+    duck: Optional[Dict[str, Any]] = None
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    _CLIP_TYPES: ClassVar[Dict[str, Any]] = {"video": VideoClip, "voice": VoiceClip, "subtitle": SubtitleClip}
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Track":
+        known, extra = _split_known(d, cls)
+        clip_cls = cls._CLIP_TYPES.get(known.get("kind"))
+        known["clips"] = [clip_cls.from_dict(c) for c in known.get("clips", [])] if clip_cls else []
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"id": self.id, "kind": self.kind}
+        if self.kind == "orig_audio":
+            out.update({"linked_to": self.linked_to, "gain": self.gain, "muted": self.muted,
+                        "locked": self.locked, "hidden": self.hidden,
+                        "duck": copy.deepcopy(self.duck)})
+        else:
+            if self.kind != "video":
+                out["muted"] = self.muted
+            out.update({"locked": self.locked, "hidden": self.hidden})
+            if self.kind == "voice":
+                out["gain"] = self.gain
+            out["clips"] = [c.to_dict() for c in self.clips]
+        return _with_extra(out, self.extra)
+
+
+def default_tracks() -> List[Track]:
+    return [
+        Track(id="video", kind="video"),
+        Track(id="orig_audio", kind="orig_audio", linked_to="video", gain=0.15, duck=_default_duck()),
+        Track(id="voice", kind="voice"),
+        Track(id="sub", kind="subtitle"),
+    ]
+
+
+@dataclass
+class Timeline:
+    tracks: List[Track] = field(default_factory=default_tracks)
+    markers: List[Marker] = field(default_factory=list)
+    in_us: Optional[int] = None
+    out_us: Optional[int] = None
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    def track(self, track_id: str) -> Track:
+        for t in self.tracks:
+            if t.id == track_id:
+                return t
+        raise TimelineError(f"no track {track_id!r}")
+
+    @property
+    def video(self) -> Track:
+        return self.track("video")
+
+    @property
+    def voice(self) -> Track:
+        return self.track("voice")
+
+    @property
+    def sub(self) -> Track:
+        return self.track("sub")
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Timeline":
+        known, extra = _split_known(d, cls)
+        known["tracks"] = [Track.from_dict(t) for t in known.get("tracks", [])] or default_tracks()
+        known["markers"] = [Marker.from_dict(m) for m in known.get("markers", [])]
+        return cls(**known, extra=extra)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({"tracks": [t.to_dict() for t in self.tracks],
+                            "markers": [m.to_dict() for m in self.markers],
+                            "in_us": self.in_us, "out_us": self.out_us}, self.extra)
+
+
+# ------------------------------------------------------------------ project
+def default_settings() -> Dict[str, Any]:
+    return {
+        "canvas": {"aspect": "original", "w": 1920, "h": 1080},
+        "default_voice": {"engine": "edge", "voice_id": "piseth", "label": ""},
+        "default_speed": 1.0, "default_pitch": "+0Hz",
+        "timing_policy": "fit", "max_tempo": 1.35, "min_tempo": 0.85,
+        "sample_rate": 48000,
+    }
+
+
+@dataclass
+class Project:
+    id: str
+    title: str = ""
+    category: str = "General"
+    created_at: str = ""
+    updated_at: str = ""
+    app_version: str = ""
+    generation: Dict[str, Any] = field(default_factory=dict)
+    settings: Dict[str, Any] = field(default_factory=default_settings)
+    media: List[Media] = field(default_factory=list)
+    segments: List[Segment] = field(default_factory=list)
+    takes: Dict[str, Take] = field(default_factory=dict)
+    timeline: Timeline = field(default_factory=Timeline)
+    subtitle_styles: Dict[str, Any] = field(default_factory=dict)
+    export: Dict[str, Any] = field(default_factory=dict)
+    ui: Dict[str, Any] = field(default_factory=dict)
+    schema_version: int = SCHEMA_VERSION
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    # lookups -------------------------------------------------------
+    def media_by_id(self, media_id: str) -> Media:
+        for m in self.media:
+            if m.id == media_id:
+                return m
+        raise TimelineError(f"no media {media_id!r}")
+
+    def segment_by_id(self, segment_id: str) -> Segment:
+        for s in self.segments:
+            if s.id == segment_id:
+                return s
+        raise TimelineError(f"no segment {segment_id!r}")
+
+    def clip_by_id(self, clip_id: str) -> Tuple[Track, Any]:
+        for t in self.timeline.tracks:
+            for c in t.clips:
+                if c.id == clip_id:
+                    return t, c
+        raise TimelineError(f"no clip {clip_id!r}")
+
+    def all_ids(self) -> List[str]:
+        ids = [m.id for m in self.media] + [s.id for s in self.segments]
+        ids += [c.id for t in self.timeline.tracks for c in t.clips]
+        ids += [m.id for m in self.timeline.markers]
+        return ids
+
+    def next_id(self, kind: str) -> str:
+        """The next free id for a kind ('video_clip' -> 'c_7')."""
+        prefix = ID_PREFIXES[kind]
+        n = 0
+        for i in self.all_ids():
+            if i.startswith(prefix) and i[len(prefix):].isdigit():
+                n = max(n, int(i[len(prefix):]))
+        return f"{prefix}{n + 1}"
+
+    # serialisation -------------------------------------------------
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Project":
+        if d.get("schema_version") != SCHEMA_VERSION:
+            raise TimelineError(f"unsupported schema_version {d.get('schema_version')!r}")
+        known, extra = _split_known(d, cls)
+        settings = default_settings()
+        settings.update(copy.deepcopy(known.get("settings") or {}))
+        known["settings"] = settings
+        known["media"] = [Media.from_dict(m) for m in known.get("media", [])]
+        known["segments"] = [Segment.from_dict(s) for s in known.get("segments", [])]
+        known["takes"] = {h: Take.from_dict(t) for h, t in (known.get("takes") or {}).items()}
+        known["timeline"] = Timeline.from_dict(known.get("timeline") or {})
+        for key in ("generation", "subtitle_styles", "export", "ui"):
+            known[key] = copy.deepcopy(known.get(key) or {})
+        return cls(**known, extra=copy.deepcopy(extra))
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _with_extra({
+            "schema_version": self.schema_version, "id": self.id, "title": self.title,
+            "category": self.category, "created_at": self.created_at, "updated_at": self.updated_at,
+            "app_version": self.app_version, "generation": copy.deepcopy(self.generation),
+            "settings": copy.deepcopy(self.settings),
+            "media": [m.to_dict() for m in self.media],
+            "segments": [s.to_dict() for s in self.segments],
+            "takes": {h: t.to_dict() for h, t in self.takes.items()},
+            "timeline": self.timeline.to_dict(),
+            "subtitle_styles": copy.deepcopy(self.subtitle_styles),
+            "export": copy.deepcopy(self.export), "ui": copy.deepcopy(self.ui),
+        }, self.extra)
+
+    def copy(self) -> "Project":
+        return copy.deepcopy(self)
+
+
+def new_project(title: str = "", project_id: Optional[str] = None, **kw) -> Project:
+    """An empty v2 project. New projects use the `fit` timing policy (plan 3.2)."""
+    return Project(id=project_id or new_project_id(), title=title, **kw)
+
+
+# ------------------------------------------------------------------ validation
+def validate(p: Project) -> List[str]:
+    """Every rule broken by `p` (empty when valid). Never raises."""
+    errs: List[str] = []
+    if p.schema_version != SCHEMA_VERSION:
+        errs.append(f"schema_version must be {SCHEMA_VERSION}")
+    counts = Counter(p.all_ids())
+    dups = sorted(i for i, n in counts.items() if n > 1)
+    if dups:
+        errs.append(f"duplicate ids: {dups}")
+    if p.settings.get("timing_policy") not in TIMING_POLICIES:
+        errs.append(f"settings.timing_policy {p.settings.get('timing_policy')!r} is not one of {TIMING_POLICIES}")
+
+    media = {m.id: m for m in p.media}
+    for m in p.media:
+        if not m.id.startswith("m_"):
+            errs.append(f"media id {m.id!r} must start with m_")
+        if m.status not in MEDIA_STATUSES:
+            errs.append(f"media {m.id}: status {m.status!r}")
+        if m.duration_us < 0:
+            errs.append(f"media {m.id}: negative duration")
+        if m.video and (m.video.fps[0] <= 0 or m.video.fps[1] <= 0):
+            errs.append(f"media {m.id}: bad fps {m.video.fps}")
+
+    segments = {s.id: s for s in p.segments}
+    for s in p.segments:
+        if s.timing_policy is not None and s.timing_policy not in TIMING_POLICIES:
+            errs.append(f"segment {s.id}: timing_policy {s.timing_policy!r}")
+        if s.anchor and s.anchor.media not in media:
+            errs.append(f"segment {s.id}: anchor media {s.anchor.media!r} does not exist")
+        if s.anchor and s.anchor.src_us < 0:
+            errs.append(f"segment {s.id}: negative anchor")
+
+    kinds = [t.id for t in p.timeline.tracks]
+    if kinds != list(TRACK_ORDER):
+        errs.append(f"tracks must be {list(TRACK_ORDER)} in that order, got {kinds}")
+        return errs
+
+    prev_end = 0
+    for c in p.timeline.video.clips:
+        if c.media not in media:
+            errs.append(f"video clip {c.id}: media {c.media!r} does not exist")
+            continue
+        m = media[c.media]
+        if c.src_in_us < 0 or c.src_out_us <= c.src_in_us:
+            errs.append(f"video clip {c.id}: source range [{c.src_in_us}, {c.src_out_us}) is empty or negative")
+        if m.duration_us and c.src_out_us > m.duration_us:
+            errs.append(f"video clip {c.id}: ends past the media ({c.src_out_us} > {m.duration_us})")
+        if c.start_us < prev_end:
+            errs.append(f"video clip {c.id}: overlaps or is out of order at {c.start_us}")
+        prev_end = max(prev_end, c.end_us)
+
+    voiced = set()
+    for c in p.timeline.voice.clips:
+        if c.segment not in segments:
+            errs.append(f"voice clip {c.id}: segment {c.segment!r} does not exist")
+        if c.take is not None and c.take not in p.takes:
+            errs.append(f"voice clip {c.id}: take {c.take!r} does not exist")
+        if c.anchor_mode not in ANCHOR_MODES:
+            errs.append(f"voice clip {c.id}: anchor_mode {c.anchor_mode!r}")
+        if c.anchor_mode == "video" and c.segment in segments and segments[c.segment].anchor is None:
+            errs.append(f"voice clip {c.id}: anchored but segment {c.segment} has no anchor")
+        if not 0 < c.tempo <= 4:
+            errs.append(f"voice clip {c.id}: tempo {c.tempo} out of range")
+        if c.start_us < 0:
+            errs.append(f"voice clip {c.id}: negative start")
+        if c.segment in voiced:
+            errs.append(f"segment {c.segment} has more than one voice clip")
+        voiced.add(c.segment)
+
+    for c in p.timeline.sub.clips:
+        if c.segment not in segments:
+            errs.append(f"subtitle clip {c.id}: segment {c.segment!r} does not exist")
+        if c.end_us <= c.start_us or c.start_us < 0:
+            errs.append(f"subtitle clip {c.id}: empty or negative span")
+
+    for mk in p.timeline.markers:
+        if mk.t_us < 0:
+            errs.append(f"marker {mk.id}: negative time")
+    tl = p.timeline
+    if tl.in_us is not None and tl.out_us is not None and tl.out_us <= tl.in_us:
+        errs.append("timeline out point must be after the in point")
+    return errs
+
+
+def check(p: Project) -> Project:
+    errs = validate(p)
+    if errs:
+        raise TimelineError("; ".join(errs))
+    return p
+
+
+# ------------------------------------------------------------------ time mapping (3.3)
+def timeline_length(p: Project) -> int:
+    clips = p.timeline.video.clips
+    return max((c.end_us for c in clips), default=0)
+
+
+def clip_at(p: Project, t_us: int) -> Optional[VideoClip]:
+    for c in p.timeline.video.clips:
+        if c.contains(t_us):
+            return c
+    return None
+
+
+def timeline_to_source(p: Project, t_us: int) -> Optional[Tuple[VideoClip, str, int]]:
+    """(clip, media id, source µs) shown at timeline time t, or None in a gap."""
+    c = clip_at(p, t_us)
+    if c is None:
+        return None
+    return c, c.media, c.src_in_us + (t_us - c.start_us)
+
+
+def source_to_timeline(p: Project, media_id: str, src_us: int) -> List[Tuple[int, VideoClip]]:
+    """Every timeline time (with its clip) that shows source moment src_us of media_id."""
+    out = []
+    for c in p.timeline.video.clips:
+        if c.media == media_id and c.src_in_us <= src_us < c.src_out_us:
+            out.append((c.start_us + (src_us - c.src_in_us), c))
+    return out
+
+
+def snap_for_media(p: Project, media_id: str, us: int) -> int:
+    num, den = p.media_by_id(media_id).fps
+    return tc.snap_to_frame(us, num, den)
+
+
+def _min_frame_us(p: Project, media_id: str) -> int:
+    num, den = p.media_by_id(media_id).fps
+    return tc.frame_to_us(1, num, den)
+
+
+# ------------------------------------------------------------------ anchors
+def _cut_point(p: Project, anchor: Anchor) -> Optional[int]:
+    """Where an anchor whose moment was cut out should sit: the timeline edge of the remaining
+    footage nearest to it in the source (for a ripple delete, the start of the deleted range)."""
+    best: Optional[Tuple[int, int]] = None  # (distance in source, timeline time)
+    for c in p.timeline.video.clips:
+        if c.media != anchor.media:
+            continue
+        if anchor.src_us < c.src_in_us:
+            cand = (c.src_in_us - anchor.src_us, c.start_us)
+        elif anchor.src_us >= c.src_out_us:
+            cand = (anchor.src_us - c.src_out_us, c.end_us)
+        else:
+            continue
+        if best is None or cand < best:
+            best = cand
+    return None if best is None else best[1]
+
+
+def resolve_anchors(p: Project) -> Project:
+    """Place every anchored voice clip at its segment's source moment (in place on `p`).
+
+    With several matches the clip named in the anchor wins, then the match nearest the voice
+    clip's current start. With none the voice clip is orphaned at the cut point. Linked
+    subtitle clips move by the same amount as their voice clip."""
+    segs = {s.id: s for s in p.segments}
+    subs_by_seg: Dict[str, List[SubtitleClip]] = {}
+    for sc in p.timeline.sub.clips:
+        subs_by_seg.setdefault(sc.segment, []).append(sc)
+    for vc in p.timeline.voice.clips:
+        if vc.anchor_mode != "video":
+            continue
+        seg = segs.get(vc.segment)
+        if seg is None or seg.anchor is None:
+            continue
+        hits = source_to_timeline(p, seg.anchor.media, seg.anchor.src_us)
+        if hits:
+            preferred = [h for h in hits if h[1].id == seg.anchor.clip]
+            t, clip = preferred[0] if preferred else min(hits, key=lambda h: (abs(h[0] - vc.start_us), h[0]))
+            seg.anchor.clip = clip.id
+            vc.orphaned = False
+        else:
+            cut = _cut_point(p, seg.anchor)
+            t = vc.start_us if cut is None else cut
+            vc.orphaned = True
+        delta = t - vc.start_us
+        vc.start_us = t
+        if delta:
+            for sc in subs_by_seg.get(vc.segment, []):
+                if sc.linked:
+                    sc.start_us += delta
+                    sc.end_us += delta
+    return p
+
+
+def _shift_after(p: Project, at_us: int, delta: int, removed: Optional[Tuple[int, int]] = None) -> None:
+    """Shift free voice clips, unlinked subtitles, markers and in/out points that start at or
+    after `at_us` by `delta`. Items inside a removed range [a, b) move to a."""
+    def moved(t: int) -> int:
+        if removed and removed[0] <= t < removed[1]:
+            return removed[0]
+        return t + delta if t >= at_us else t
+
+    for vc in p.timeline.voice.clips:
+        if vc.anchor_mode == "free":
+            new = moved(vc.start_us)
+            shift = new - vc.start_us
+            vc.start_us = new
+            if shift:
+                for sc in p.timeline.sub.clips:
+                    if sc.segment == vc.segment and sc.linked:
+                        sc.start_us += shift
+                        sc.end_us += shift
+    voiced = {vc.segment for vc in p.timeline.voice.clips}
+    for sc in p.timeline.sub.clips:
+        if not sc.linked or sc.segment not in voiced:
+            new = moved(sc.start_us)
+            sc.end_us += new - sc.start_us
+            sc.start_us = new
+    for mk in p.timeline.markers:
+        mk.t_us = moved(mk.t_us)
+    tl = p.timeline
+    if tl.in_us is not None:
+        tl.in_us = moved(tl.in_us)
+    if tl.out_us is not None:
+        tl.out_us = moved(tl.out_us)
+
+
+def _video_edit_done(p: Project) -> Project:
+    p.timeline.video.clips.sort(key=lambda c: c.start_us)
+    resolve_anchors(p)
+    return check(p)
+
+
+def _editable(p: Project, track_id: str) -> None:
+    if p.timeline.track(track_id).locked:
+        raise TimelineError(f"track {track_id} is locked")
+
+
+# ------------------------------------------------------------------ video edits
+def split_video(p: Project, t_us: int) -> Project:
+    """Split the video clip under t at the frame nearest t; the right half gets a new id."""
+    _editable(p, "video")
+    q = p.copy()
+    c = clip_at(q, t_us)
+    if c is None:
+        raise TimelineError(f"no video clip at {tc.format_cc(t_us)}")
+    src = snap_for_media(q, c.media, c.src_in_us + (t_us - c.start_us))
+    if src <= c.src_in_us or src >= c.src_out_us:
+        raise TimelineError("split point is on a clip edge")
+    right = VideoClip(id=q.next_id("video_clip"), media=c.media, src_in_us=src,
+                      src_out_us=c.src_out_us, start_us=c.start_us + (src - c.src_in_us),
+                      extra=copy.deepcopy(c.extra))
+    c.src_out_us = src
+    q.timeline.video.clips.append(right)
+    return _video_edit_done(q)
+
+
+def trim_video(p: Project, clip_id: str, src_in_us: Optional[int] = None,
+               src_out_us: Optional[int] = None, ripple: bool = False) -> Project:
+    """Move a clip's in and/or out point (frame-snapped).
+
+    Without ripple the other edge stays where it is on the timeline and the change opens or
+    closes a gap. With ripple the clip keeps its start and later content moves by the change in
+    length. Growing into the next clip is refused unless ripple is on."""
+    _editable(p, "video")
+    q = p.copy()
+    _, c = q.clip_by_id(clip_id)
+    if not isinstance(c, VideoClip):
+        raise TimelineError(f"{clip_id} is not a video clip")
+    m = q.media_by_id(c.media)
+    new_in = c.src_in_us if src_in_us is None else snap_for_media(q, c.media, src_in_us)
+    new_out = c.src_out_us if src_out_us is None else snap_for_media(q, c.media, src_out_us)
+    if new_in < 0 or (m.duration_us and new_out > m.duration_us):
+        raise TimelineError("trim goes past the media")
+    if new_out - new_in < _min_frame_us(q, c.media):
+        raise TimelineError("a clip must stay at least one frame long")
+    old_end = c.end_us
+    if ripple:
+        delta = (new_out - new_in) - c.duration_us
+        c.src_in_us, c.src_out_us = new_in, new_out
+        for other in q.timeline.video.clips:
+            if other is not c and other.start_us >= old_end:
+                other.start_us += delta
+        _shift_after(q, old_end, delta, removed=(c.end_us, old_end) if delta < 0 else None)
+    else:
+        c.start_us += new_in - c.src_in_us
+        c.src_in_us, c.src_out_us = new_in, new_out
+        if c.start_us < 0:
+            raise TimelineError("trim would start before 00:00")
+        for other in q.timeline.video.clips:
+            if other is not c and other.start_us < c.end_us and c.start_us < other.end_us:
+                raise TimelineError(f"trim would overlap clip {other.id}")
+    return _video_edit_done(q)
+
+
+def move_video(p: Project, clip_id: str, start_us: int) -> Project:
+    """Move a video clip to a new start (frame-snapped); overlapping another clip is refused."""
+    _editable(p, "video")
+    q = p.copy()
+    _, c = q.clip_by_id(clip_id)
+    if not isinstance(c, VideoClip):
+        raise TimelineError(f"{clip_id} is not a video clip")
+    new_start = snap_for_media(q, c.media, start_us)
+    if new_start < 0:
+        raise TimelineError("a clip cannot start before 00:00")
+    for other in q.timeline.video.clips:
+        if other is not c and other.start_us < new_start + c.duration_us and new_start < other.end_us:
+            raise TimelineError(f"move would overlap clip {other.id}")
+    c.start_us = new_start
+    return _video_edit_done(q)
+
+
+def ripple_delete(p: Project, a_us: int, b_us: int) -> Project:
+    """Remove timeline range [a, b) from the video track and close the gap.
+
+    Clips inside are removed, clips across an edge are trimmed (a clip across the whole range
+    is split around it), later clips move left by b - a. Free voice clips, unlinked subtitles,
+    markers and in/out points after b move too; those inside move to a. Anchored voice clips
+    are re-resolved, and orphaned at a if their moment was deleted."""
+    _editable(p, "video")
+    if b_us <= a_us:
+        raise TimelineError("empty range")
+    q = p.copy()
+    # snap both edges to the frame grid of the footage under them
+    ca, cb = clip_at(q, a_us), clip_at(q, b_us)
+    if ca is not None:
+        a_us = ca.start_us + (snap_for_media(q, ca.media, ca.src_in_us + a_us - ca.start_us) - ca.src_in_us)
+    if cb is not None:
+        b_us = cb.start_us + (snap_for_media(q, cb.media, cb.src_in_us + b_us - cb.start_us) - cb.src_in_us)
+    if b_us <= a_us:
+        raise TimelineError("range is shorter than a frame")
+    gap = b_us - a_us
+    kept: List[VideoClip] = []
+    for c in q.timeline.video.clips:
+        if c.end_us <= a_us:
+            kept.append(c)
+        elif c.start_us >= b_us:
+            c.start_us -= gap
+            kept.append(c)
+        elif c.start_us < a_us and c.end_us > b_us:  # spans the range: keep both sides
+            right = VideoClip(id="", media=c.media, src_in_us=c.src_in_us + (b_us - c.start_us),
+                              src_out_us=c.src_out_us, start_us=a_us, extra=copy.deepcopy(c.extra))
+            c.src_out_us = c.src_in_us + (a_us - c.start_us)
+            kept += [c, right]
+        elif c.start_us < a_us:  # tail cut
+            c.src_out_us = c.src_in_us + (a_us - c.start_us)
+            kept.append(c)
+        elif c.end_us > b_us:  # head cut
+            c.src_in_us += b_us - c.start_us
+            c.start_us = a_us
+            kept.append(c)
+        # else: wholly inside, removed
+    q.timeline.video.clips = kept
+    for c in kept:
+        if c.id == "":
+            c.id = q.next_id("video_clip")
+    _shift_after(q, b_us, -gap, removed=(a_us, b_us))
+    return _video_edit_done(q)
+
+
+def delete_video_clip(p: Project, clip_id: str, ripple: bool = False) -> Project:
+    """Remove one video clip, leaving a gap or (ripple) closing it."""
+    _editable(p, "video")
+    _, c = p.clip_by_id(clip_id)
+    if ripple:
+        return ripple_delete(p, c.start_us, c.end_us)
+    q = p.copy()
+    q.timeline.video.clips = [x for x in q.timeline.video.clips if x.id != clip_id]
+    return _video_edit_done(q)
+
+
+def insert_gap(p: Project, t_us: int, dur_us: int) -> Project:
+    """Open `dur_us` of black at t (splitting the clip there) and move everything after it."""
+    _editable(p, "video")
+    if dur_us <= 0:
+        raise TimelineError("gap length must be positive")
+    q = p
+    c = clip_at(q, t_us)
+    if c is not None and t_us != c.start_us:
+        try:
+            q = split_video(q, t_us)
+        except TimelineError:
+            pass  # t sits within a frame of an edge: insert at that edge
+        c = clip_at(q, t_us)
+        if c is not None and c.start_us < t_us:
+            t_us = c.end_us if t_us - c.start_us > c.end_us - t_us else c.start_us
+    q = q.copy()
+    for other in q.timeline.video.clips:
+        if other.start_us >= t_us:
+            other.start_us += dur_us
+    _shift_after(q, t_us, dur_us)
+    return _video_edit_done(q)
+
+
+# ------------------------------------------------------------------ voice edits
+def move_voice(p: Project, clip_id: str, start_us: int) -> Project:
+    """Move a voice clip by hand. Over footage it re-anchors to the source moment there; over
+    a gap it becomes free. A linked subtitle moves with it."""
+    _editable(p, "voice")
+    q = p.copy()
+    _, vc = q.clip_by_id(clip_id)
+    if not isinstance(vc, VoiceClip):
+        raise TimelineError(f"{clip_id} is not a voice clip")
+    if start_us < 0:
+        raise TimelineError("a clip cannot start before 00:00")
+    seg = q.segment_by_id(vc.segment)
+    hit = timeline_to_source(q, start_us)
+    if hit is None:
+        vc.anchor_mode = "free"
+    else:
+        clip, media_id, src = hit
+        seg.anchor = Anchor(media=media_id, src_us=src, clip=clip.id)
+        vc.anchor_mode = "video"
+    vc.orphaned = False
+    delta = start_us - vc.start_us
+    vc.start_us = start_us
+    for sc in q.timeline.sub.clips:
+        if sc.segment == vc.segment and sc.linked:
+            sc.start_us += delta
+            sc.end_us += delta
+    return check(q)
+
+
+def reanchor(p: Project, segment_id: str, t_us: Optional[int] = None) -> Project:
+    """Anchor a segment to the source moment at timeline time t (default: where its voice clip
+    starts now). Used to rescue orphaned clips."""
+    q = p.copy()
+    seg = q.segment_by_id(segment_id)
+    vc = next((c for c in q.timeline.voice.clips if c.segment == segment_id), None)
+    t = t_us if t_us is not None else (vc.start_us if vc else None)
+    if t is None:
+        raise TimelineError(f"segment {segment_id} has no voice clip and no time was given")
+    hit = timeline_to_source(q, t)
+    if hit is None:
+        raise TimelineError(f"no footage at {tc.format_cc(t)} to anchor to")
+    clip, media_id, src = hit
+    seg.anchor = Anchor(media=media_id, src_us=src, clip=clip.id)
+    if vc is not None:
+        vc.anchor_mode = "video"
+    return check(resolve_anchors(q))
+
+
+def orphaned_clips(p: Project) -> List[VoiceClip]:
+    return [c for c in p.timeline.voice.clips if c.orphaned]
+

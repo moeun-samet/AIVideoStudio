@@ -177,7 +177,8 @@ def export_settings(config: Mapping[str, Any], record: Mapping[str, Any]) -> Dic
     return {"filename": Path(last).stem if last else "", "quality": quality,
             "burn_subs": bool(config.get("studio_burn_sub", True)),
             "srt": bool(config.get("studio_export_srt", False)),
-            "keep_original_audio": True, "voice_boost": boost, "hw_accel": "auto",
+            "keep_original_audio": bool(config.get("keep_original_audio", True)), "voice_boost": boost,
+            "hw_accel": "cpu" if str(config.get("hw_accel", "auto")).lower() == "cpu" else "auto",
             "range": "all", "last_output": last}
 
 
@@ -310,7 +311,8 @@ def _copy_take(ctx: MigrationContext, src: Path, dst: Path) -> None:
             pass
 
 
-def _mark_migrated(store: ProjectStore, project_id: str) -> None:
+def mark_v2(store: ProjectStore, project_id: str) -> None:
+    """Add the "v2" key to the project's index record (every v1 field stays)."""
     rel = store.rel_path(project_id)
 
     def change(records):
@@ -337,7 +339,7 @@ def migrate_record(record: Mapping[str, Any], store: ProjectStore, ctx: Migratio
         for r in recovered:
             _copy_take(ctx, r.source, audio_dir / takes.take_rel_path(r.take_hash))
         store.save(project, update_index=False)
-        _mark_migrated(store, pid)
+        mark_v2(store, pid)
     except Exception as exc:  # noqa: BLE001 - one bad record must not stop the rest
         _log().error(f"v1 -> v2 migration failed for {pid or '?'}: {exc}")
         return MigrationResult(pid, "failed", error=str(exc))

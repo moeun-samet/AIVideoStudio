@@ -69,6 +69,29 @@ class ProjectManager:
                 return dict(p)
         return None
 
+    def _new_id(self) -> str:
+        new_id = f"proj_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        taken = {p.get("id") for p in self.projects}
+        if new_id in taken:  # two projects in the same second
+            n = 2
+            while f"{new_id}_{n}" in taken:
+                n += 1
+            new_id = f"{new_id}_{n}"
+        return new_id
+
+    def _match(self, video_path: str, duration: float) -> Optional[Dict[str, Any]]:
+        """The record save_project updates when no id is given: same video, length within 2 s."""
+        for p in self.projects:
+            if p.get("video_path") == video_path and abs(p.get("duration", 0) - duration) < 2:
+                return p
+        return None
+
+    def id_for(self, video_path: str, duration: float) -> str:
+        """The id save_project will use for this video: the matching record's, or a new one.
+        Passing it back as `proj_id` keeps the v2 project folder and the record together."""
+        match = self._match(video_path, duration)
+        return match["id"] if match else self._new_id()
+
     def save_project(
         self,
         title: str,
@@ -123,33 +146,27 @@ class ProjectManager:
                     return p
 
         # Check by matching video_path to update recent
-        for p in self.projects:
-            if p.get("video_path") == video_path and abs(p.get("duration", 0) - duration) < 2:
-                p["title"] = title or p.get("title")
-                p["segments"] = segments
-                p["goal"] = goal or p.get("goal")
-                p["tone"] = tone or p.get("tone")
-                p["voice"] = voice
-                p["speed"] = speed
-                p.update(voice_fields)
-                if category:
-                    p["category"] = category
-                if final_video_path:
-                    p["final_video_path"] = final_video_path
-                if thumbnail_path:
-                    p["thumbnail_path"] = thumbnail_path
-                p["updated_at"] = now_str
-                self._save()
-                return p
+        p = None if proj_id else self._match(video_path, duration)
+        if p is not None:
+            p["title"] = title or p.get("title")
+            p["segments"] = segments
+            p["goal"] = goal or p.get("goal")
+            p["tone"] = tone or p.get("tone")
+            p["voice"] = voice
+            p["speed"] = speed
+            p.update(voice_fields)
+            if category:
+                p["category"] = category
+            if final_video_path:
+                p["final_video_path"] = final_video_path
+            if thumbnail_path:
+                p["thumbnail_path"] = thumbnail_path
+            p["updated_at"] = now_str
+            self._save()
+            return p
 
-        # Create new project record
-        new_id = f"proj_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        taken = {p.get("id") for p in self.projects}
-        if new_id in taken:  # two projects in the same second
-            n = 2
-            while f"{new_id}_{n}" in taken:
-                n += 1
-            new_id = f"{new_id}_{n}"
+        # Create new project record (under `proj_id` when the caller reserved one with id_for)
+        new_id = proj_id or self._new_id()
         record = {
             "id": new_id,
             "title": title or Path(video_path).stem if video_path else "Untitled Video",

@@ -3,7 +3,6 @@ import sys
 import time
 import shutil
 import threading
-import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Callable
@@ -16,21 +15,22 @@ from src.core.voice_manager import voice_manager
 from src.core.project_manager import project_manager
 from src.core.logger import app_logger
 from src.core.paths import is_inside_app_dir
-from src.utils.platform_utils import no_window_flags, open_path
+from src.utils.platform_utils import open_path
 from src.core.constants import (
     NARRATION_STYLES, NARRATION_TONE_PRESETS, SUPPORTED_VIDEO_EXTS,
-    DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, APP_CACHE_DIR, get_default_user_videos_dir,
+    DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, APP_CACHE_DIR, ASSETS_DIR, get_default_user_videos_dir,
 )
 from src.services.gemini_service import GeminiVideoAnalyzer
 from src.services.groq_service import GroqScriptGenerator
 from src.services.vocpm_service import VoCPMTTSService
-from src.services.video_processor import VideoAudioProcessor, generate_ass_file, generate_srt_file
-from src.services.narration_layout import (
-    LayoutPlanner, atempo_arg, cut_log_text, cut_warning_text, master_length, subtitle_timecodes,
-)
+from src.services.studio_export import StudioCallbacks, StudioExport, StudioExportRequest
+from src.services.tts_engine import TtsEngine
+from src.core.migrate_v1 import mark_v2
+from src.core.paths import PROJECTS_DIR, PROJECTS_FILE
+from src.core.project_store import ProjectStore
 from PIL import Image, ImageTk
 import cv2
-from src.utils.ffmpeg_utils import probe_video, extract_video_thumbnail, get_ffmpeg_binary, detect_hardware_encoder
+from src.utils.ffmpeg_utils import probe_video, extract_video_thumbnail, get_ffmpeg_binary
 from src.utils.script_utils import (
     get_tone_preset, parse_timecode_sec, format_sec_timecode, format_timecode_precise, parse_timecode_input,
     effective_voice_params,
@@ -3907,6 +3907,8 @@ class StudioTab(ctk.CTkFrame):
         progress_cb: Optional[Callable[[str], None]] = None,
         target_output_video: Optional[str] = None
     ):
+        """Narrate and export through the Phase 0 services (`services/studio_export.py`): takes
+        are kept in the project folder and a v2 project is written next to the library record."""
         out_dir = config_manager.get_output_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -3915,471 +3917,72 @@ class StudioTab(ctk.CTkFrame):
             if progress_cb:
                 progress_cb(m)
 
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        clean_name = sanitize_filename(Path(video_path).stem)
-        temp_audio = str(out_dir / f"{clean_name}_{stamp}_narration.wav")
-        final_video = target_output_video or str(out_dir / f"{clean_name}_{stamp}_narrated.mp4")
-
-        # 1. Synthesize Audio (Standard Khmer TTS or Cloned Voice)
         if self.cancel_requested:
             raise InterruptedError("ដំណើរការត្រូវបានបោះបង់")
-
-        mode_str = "auto"
-        saved_mode = config_manager.get("tts_mode", "Auto (Local VoxCPM / Cloud Fallback)")
-        if "Local" in saved_mode:
-            mode_str = "local"
-        elif "Cloud" in saved_mode:
-            mode_str = "cloud"
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        clean_name = sanitize_filename(Path(video_path).stem)
+        final_video = target_output_video or str(out_dir / f"{clean_name}_{stamp}_narrated.mp4")
+        tone = self.combo_tone.get() if hasattr(self, "combo_tone") else ""
+        eff_speed, eff_pitch = effective_voice_params(tone, config_manager.get("speech_speed", 1.0))
+        voice_mode = self.seg_voice_mode.get() if hasattr(self, "seg_voice_mode") else "សំឡេងស្តង់ដារ"
+        is_clone = "Clone" in voice_mode or "ផ្ទាល់ខ្លួន" in voice_mode
+        if is_clone:
+            voice_label = self.combo_clone_voice.get() if hasattr(self, "combo_clone_voice") else "Clone"
+            style_instr = config_manager.get("cloned_voice_style", "") or NARRATION_TONE_PRESETS.get(tone, {}).get("style", "")
         else:
-            mode_str = "auto"
-
+            voice_label = self.combo_std_voice.get() if hasattr(self, "combo_std_voice") else "ពិសិដ្ឋ"
+            style_instr = ""
+        title = self.entry_title.get().strip() or Path(video_path).stem
+        duration = float(probe_video(video_path).get("duration", 0.0))
+        studio_config = dict(config_manager.config, **self._studio_export_values())
+        req = StudioExportRequest(
+            project_id=project_manager.id_for(video_path, duration), title=title, video_path=video_path,
+            segments=[dict(s) for s in (self.segments_data or [])], script_text=script_text,
+            output_video=final_video, narration_path=str(out_dir / f"{clean_name}_{stamp}_narration.wav"),
+            goal=self.txt_goal.get("1.0", "end").strip() if hasattr(self, "txt_goal") else "", tone=tone,
+            category=self.combo_category.get() if hasattr(self, "combo_category") else "General",
+            voice_label=voice_label, voice_id=self._selected_voice_id(), speed=eff_speed, pitch=eff_pitch,
+            control_instruction=style_instr, config=studio_config, profiles=voice_manager.get_all(),
+            fonts_dir=str(ASSETS_DIR / "fonts"), ffmpeg=get_ffmpeg_binary())
+        mode = config_manager.get("tts_mode", "Auto (Local VoxCPM / Cloud Fallback)")
         tts_service = VoCPMTTSService(
             api_key=config_manager.get("vocpm_api_key", ""),
             api_url=config_manager.get("vocpm_api_url", "https://api.vocpm.net/api/v1/tts"),
-            mode=mode_str
-        )
-
-        voice_mode = self.seg_voice_mode.get() if hasattr(self, "seg_voice_mode") else "សំឡេងស្តង់ដារ"
-        selected_tone = self.combo_tone.get() if hasattr(self, "combo_tone") else ""
-        tone_preset = NARRATION_TONE_PRESETS.get(selected_tone, {})
-        eff_speed, eff_pitch = effective_voice_params(selected_tone, config_manager.get("speech_speed", 1.0))
-
-        ref_audio = None
-        prompt_txt = None
-        style_instr = tone_preset.get("style", "")
-
-        if "Clone" in voice_mode or "ផ្ទាល់ខ្លួន" in voice_mode:
-            voice = "custom"
-            voice_label = self.combo_clone_voice.get() if hasattr(self, "combo_clone_voice") else "Clone"
-            clean_name = voice_label.replace("សំឡេង Clone:", "").replace("Clone:", "").strip()
-            matched = None
-            for p in voice_manager.get_all():
-                if p.get("name") == clean_name:
-                    matched = p
-                    break
-            if matched:
-                ref_audio = matched.get("file_path")
-            else:
-                ref_audio = config_manager.get("cloned_voice_path")
-
-            prompt_txt = config_manager.get("cloned_voice_prompt", "")
-            style_instr = config_manager.get("cloned_voice_style", "") or tone_preset.get("style", "")
-            if not ref_audio or not os.path.exists(str(ref_audio)):
-                raise RuntimeError("សូម Upload សំឡេងគំរូជាមុនសិន ដោយចុចលើប៊ូតុង [+ Clone]!")
-        else:
-            voice_label = self.combo_std_voice.get() if hasattr(self, "combo_std_voice") else "ពិសិដ្ឋ"
-            if "ស្រីមុំ" in voice_label or "sreymom" in voice_label.lower():
-                voice = "sreymom"
-            else:
-                voice = "piseth"
-
-        v_meta = probe_video(video_path)
-        v_duration = float(v_meta.get("duration", 60.0))
-
-        # Precision Timeline Alignment: Synthesize per segment and align to exact video motion timecodes
-        synced_segments_for_subs = [dict(s) for s in self.segments_data] if self.segments_data else []
-        if self.segments_data and len(self.segments_data) > 0:
-            notify(f"កំពុងផលិតសំឡេងស៊ីចង្វាក់គ្នា ({len(self.segments_data)} ឈុត) តាមពេលវេលាវីដេអូ...")
-            temp_seg_dir = APP_CACHE_DIR / "seg_tmp"
-            temp_seg_dir.mkdir(parents=True, exist_ok=True)
-
-            rate = 24000
-            total_samples = master_length(v_duration, rate)
-            import numpy as np
-            import wave
-            master_samples = np.zeros(total_samples, dtype=np.int32)
-
-            is_standard = (voice != "custom")
-            valid_segs = [(idx, seg) for idx, seg in enumerate(self.segments_data) if seg.get("text", "").strip()]
-            synthesized_results = {}
-
-            if is_standard and len(valid_segs) > 1:
-                # High-speed parallel synthesis (up to 6 concurrent workers) for Piseth / Sreymom (strictly Standard TTS)
-                import concurrent.futures
-
-                def _synth_worker(item):
-                    if self.cancel_requested:
-                        return None
-                    i, s = item
-                    st_txt = s.get("text", "").strip()
-                    wav_file = str(temp_seg_dir / f"seg_{i}_{os.getpid()}.wav")
-                    try:
-                        tts_service.synthesize(
-                            text=st_txt,
-                            output_file_path=wav_file,
-                            voice=voice,
-                            speed=eff_speed,
-                            pitch=eff_pitch,
-                            progress_cb=None
-                        )
-                    except Exception:
-                        time.sleep(0.25)
-                        tts_service.synthesize(
-                            text=st_txt,
-                            output_file_path=wav_file,
-                            voice=voice,
-                            speed=eff_speed,
-                            pitch=eff_pitch,
-                            progress_cb=None
-                        )
-                    return i, s, wav_file
-
-                completed_count = 0
-                max_w = min(6, len(valid_segs))
-                with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as executor:
-                    futures = [executor.submit(_synth_worker, item) for item in valid_segs]
-                    for fut in concurrent.futures.as_completed(futures):
-                        if self.cancel_requested:
-                            raise InterruptedError("ដំណើរការត្រូវបានបោះបង់")
-                        res = fut.result()
-                        if not res:
-                            continue
-                        i, s, wav_path = res
-                        synthesized_results[i] = (s, wav_path)
-                        completed_count += 1
-                        pct = 0.15 + (completed_count / len(valid_segs)) * 0.60
-                        step_msg = f"ផលិតសំឡេងជោគជ័យ {completed_count}/{len(valid_segs)} (ម៉ោង {s.get('start', '00:00')})..."
-                        self.after(0, lambda p=pct, m=step_msg: self._update_loading(p, m))
-                        self.log_viewer.append_log(step_msg, "INFO")
-            else:
-                # Sequential synthesis for Custom Cloned Voice (VoxCPM) or single segment
-                for pos, (idx, seg) in enumerate(valid_segs):
-                    if self.cancel_requested:
-                        raise InterruptedError("ដំណើរការត្រូវបានបោះបង់")
-
-                    seg_txt = seg.get("text", "").strip()
-                    seg_wav = str(temp_seg_dir / f"seg_{idx}_{os.getpid()}.wav")
-
-                    pct_start = 0.15 + (pos / len(valid_segs)) * 0.60
-                    pct_done = 0.15 + ((pos + 1) / len(valid_segs)) * 0.60
-                    step_msg = f"ផលិតសំឡេងឈុតទី {pos+1}/{len(valid_segs)} (ម៉ោង {seg.get('start', '00:00')})..."
-                    self.after(0, lambda p=pct_start, m=step_msg: self._update_loading(p, m))
-                    self.log_viewer.append_log(step_msg, "INFO")
-
-                    def _clone_prog_cb(msg_txt, cur_p=pct_start):
-                        p_use = 0.10 if ("ទាញយក" in msg_txt or "ផ្ទុក" in msg_txt) else cur_p
-                        self.after(0, lambda m=msg_txt, p=p_use: self._update_loading(p, m))
-                        self.log_viewer.append_log(msg_txt, "INFO")
-                    try:
-                        tts_service.synthesize(
-                            text=seg_txt,
-                            output_file_path=seg_wav,
-                            voice=voice,
-                            speed=eff_speed,
-                            pitch=eff_pitch,
-                            progress_cb=_clone_prog_cb,
-                            reference_audio=ref_audio,
-                            prompt_text=prompt_txt,
-                            control_instruction=style_instr
-                        )
-                    except Exception as seg_err:
-                        app_logger.warning(f"Retrying segment {idx+1} after pause: {seg_err}")
-                        time.sleep(0.8)
-                        tts_service.synthesize(
-                            text=seg_txt,
-                            output_file_path=seg_wav,
-                            voice=voice,
-                            speed=eff_speed,
-                            pitch=eff_pitch,
-                            progress_cb=_clone_prog_cb,
-                            reference_audio=ref_audio,
-                            prompt_text=prompt_txt,
-                            control_instruction=style_instr
-                        )
-
-                    self.after(0, lambda p=pct_done, m=f"ផលិតសំឡេងជោគជ័យ {pos+1}/{len(valid_segs)}": self._update_loading(p, m))
-                    synthesized_results[idx] = (seg, seg_wav)
-
-            # Mix in strict chronological order locked to video movement timestamps (ZERO overlap)
-            planner = LayoutPlanner(rate, len(master_samples))
-            placements = []
-            for pos, (idx, _) in enumerate(valid_segs):
-                if idx not in synthesized_results:
-                    continue
-                s, wav_path = synthesized_results[idx]
-                if os.path.exists(wav_path) and os.path.getsize(wav_path) > 100:
-                    try:
-                        with wave.open(wav_path, "rb") as wf:
-                            seg_ch = wf.getnchannels()
-                            seg_rate = wf.getframerate()
-                            raw_data = wf.readframes(wf.getnframes())
-                        seg_pcm = np.frombuffer(raw_data, dtype=np.int16).astype(np.float32)
-                        if seg_ch > 1:
-                            seg_pcm = seg_pcm.reshape(-1, seg_ch).mean(axis=1)
-                        # Resample if needed (e.g. VoxCPM outputs 48kHz while master timeline is 24kHz)
-                        if seg_rate != rate and len(seg_pcm) > 1:
-                            new_len = max(1, int(round(len(seg_pcm) * (rate / float(seg_rate)))))
-                            old_x = np.linspace(0.0, 1.0, len(seg_pcm))
-                            new_x = np.linspace(0.0, 1.0, new_len)
-                            seg_pcm = np.interp(new_x, old_x, seg_pcm)
-                        # Peak-normalize so cloned voices are loud and crystal clear
-                        peak = float(np.max(np.abs(seg_pcm))) if len(seg_pcm) > 0 else 0.0
-                        if peak > 200.0:
-                            seg_pcm = seg_pcm * (28000.0 / peak)
-                        seg_int32 = np.clip(seg_pcm, -32768, 32767).astype(np.int32)
-
-                        # Start at the video timestamp without overlapping the previous take, and
-                        # speed up (atempo, at most 1.35x) a take that would run into the next line.
-                        next_seg = valid_segs[pos + 1][1] if pos + 1 < len(valid_segs) else None
-                        actual_start, fit_ratio = planner.propose(s, len(seg_int32), next_seg)
-                        if fit_ratio != 1.0:
-                            fitted_wav = wav_path + ".fit.wav"
-                            try:
-                                ff_flags = no_window_flags()
-                                subprocess.run(
-                                    [get_ffmpeg_binary(), "-y", "-i", wav_path, "-ac", "1", "-ar", str(rate), "-filter:a", f"atempo={atempo_arg(fit_ratio)}", fitted_wav],
-                                    stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL,
-                                    creationflags=ff_flags,
-                                    check=True,
-                                )
-                                if os.path.exists(fitted_wav) and os.path.getsize(fitted_wav) > 100:
-                                    with wave.open(fitted_wav, "rb") as fwf:
-                                        f_raw = fwf.readframes(fwf.getnframes())
-                                    f_pcm = np.frombuffer(f_raw, dtype=np.int16).astype(np.float32)
-                                    f_peak = float(np.max(np.abs(f_pcm))) if len(f_pcm) > 0 else 0.0
-                                    if f_peak > 200.0:
-                                        f_pcm = f_pcm * (28000.0 / f_peak)
-                                    seg_int32 = np.clip(f_pcm, -32768, 32767).astype(np.int32)
-                            except Exception:
-                                pass
-                            finally:
-                                try:
-                                    if os.path.exists(fitted_wav):
-                                        os.remove(fitted_wav)
-                                except Exception:
-                                    pass
-
-                        placement = planner.commit(idx, actual_start, fit_ratio, len(seg_int32))
-                        placements.append(placement)
-                        if placement.placed:
-                            # Soft 15ms fade-in/out on slice to prevent clicks/pops at boundaries
-                            fade_n = min(int(0.015 * rate), len(seg_int32) // 6)
-                            if fade_n > 8:
-                                seg_f = seg_int32.astype(np.float32)
-                                seg_f[:fade_n] *= np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
-                                seg_f[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
-                                seg_int32 = seg_f.astype(np.int32)
-                            master_samples[placement.start:placement.end] = seg_int32[:placement.end - placement.start]
-                            if 0 <= idx < len(synced_segments_for_subs):
-                                sub_start, sub_end = subtitle_timecodes(placement)
-                                synced_segments_for_subs[idx]["start"] = sub_start
-                                synced_segments_for_subs[idx]["end"] = sub_end
-                    except Exception as mix_e:
-                        app_logger.warning(f"Error mixing segment {idx}: {mix_e}")
-                    finally:
-                        try:
-                            os.remove(wav_path)
-                        except Exception:
-                            pass
-
-            # Write master timeline WAV file with instant numpy conversion
-            master_clipped = np.clip(master_samples, -32768, 32767).astype(np.int16)
-            with wave.open(temp_audio, "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(rate)
-                wf.writeframes(master_clipped.tobytes())
-
-            notify("សំឡេងត្រូវបានផ្គុំស៊ីចង្វាក់គ្នាតាមម៉ោងវីដេអូ ១០០%!")
-
-            # Narration that still runs past the video end is cut: say so before exporting.
-            cut_warning = cut_warning_text(placements)
-            if cut_warning:
-                cut_log = cut_log_text(placements)
-                app_logger.warning(cut_log)
-                self.log_viewer.append_log(cut_log, "WARNING")
-                if not self._confirm_export_despite_cut(cut_warning):
-                    try:
-                        os.remove(temp_audio)
-                    except Exception:
-                        pass
-                    self.log_viewer.append_log("Export cancelled: narration past video end", "WARNING")
-                    raise InterruptedError("បានបោះបង់ការនាំចេញ ព្រោះសំឡេងលើសវីដេអូ")
-                self.log_viewer.append_log("Export anyway: narration past video end will be cut", "WARNING")
-        else:
-            self.after(0, lambda: self._update_loading(0.60, "កំពុងផលិតសំឡេងភាសាខ្មែរ (Khmer TTS)..."))
-            tts_service.synthesize(
-                text=script_text,
-                output_file_path=temp_audio,
-                voice=voice,
-                speed=eff_speed,
-                progress_cb=notify,
-                reference_audio=ref_audio,
-                prompt_text=prompt_txt,
-                control_instruction=style_instr
-            )
-
-        # 2. Merge Audio & Video & Khmer Subtitles
-        if self.cancel_requested:
-            raise InterruptedError("ដំណើរការត្រូវបានបោះបង់")
-
-        # Subtitle Handling (ASS Hardsubs & SRT Softsubs)
-        subtitles_ass_path = None
-        burn_subs = getattr(self, "var_burn_sub", None) and bool(self.var_burn_sub.get())
-        export_srt = getattr(self, "var_export_srt", None) and bool(self.var_export_srt.get())
-
-        if self.segments_data and len(self.segments_data) > 0:
-            color_choice = "yellow"
-            if hasattr(self, "combo_sub_color"):
-                c_val = self.combo_sub_color.get().lower()
-                if "cyan" in c_val or "ខៀវ" in c_val:
-                    color_choice = "cyan"
-                elif "green" in c_val or "បៃតង" in c_val:
-                    color_choice = "green"
-                elif "white" in c_val or "ស" in c_val:
-                    color_choice = "white"
-                else:
-                    color_choice = "yellow"
-
-            font_size = 38
-            if hasattr(self, "combo_sub_size"):
-                import re
-                m = re.search(r"(\d+)", self.combo_sub_size.get())
-                if m:
-                    font_size = int(m.group(1))
-
-            aspect_ratio = "original"
-            if hasattr(self, "combo_aspect_ratio"):
-                a_val = self.combo_aspect_ratio.get().lower()
-                if "9:16" in a_val or "tiktok" in a_val:
-                    aspect_ratio = "9:16"
-                elif "16:9" in a_val or "youtube" in a_val:
-                    aspect_ratio = "16:9"
-
-            res_x, res_y = 1920, 1080
-            if aspect_ratio == "9:16":
-                res_x, res_y = 1080, 1920
-            elif aspect_ratio == "16:9":
-                res_x, res_y = 1920, 1080
-            else:
-                try:
-                    res_str = v_meta.get("resolution", "1920x1080")
-                    if "x" in res_str:
-                        rx, ry = res_str.split("x")
-                        res_x, res_y = int(rx), int(ry)
-                except Exception:
-                    pass
-
-            sub_pos = self.combo_sub_pos.get() if hasattr(self, "combo_sub_pos") else "bottom"
-            sub_box = bool(self.var_sub_box.get()) if hasattr(self, "var_sub_box") else False
-            karaoke_hl = bool(self.var_karaoke_sub.get()) if hasattr(self, "var_karaoke_sub") else True
-
-            if burn_subs:
-                sub_tmp_dir = APP_CACHE_DIR / "sub_tmp"
-                sub_tmp_dir.mkdir(parents=True, exist_ok=True)
-                temp_ass = str(sub_tmp_dir / f"{Path(final_video).stem}.ass")
-                try:
-                    generate_ass_file(
-                        synced_segments_for_subs,
-                        temp_ass,
-                        font_size=font_size,
-                        color_choice=color_choice,
-                        res_x=res_x,
-                        res_y=res_y,
-                        sub_position=sub_pos,
-                        sub_box=sub_box,
-                        karaoke_highlight=karaoke_hl,
-                    )
-                    subtitles_ass_path = temp_ass
-                    notify("បានរៀបចំ Subtitle អក្សរខ្មែរ (Kantumruy Pro) រួចរាល់!")
-                except Exception as ass_err:
-                    app_logger.warning(f"Could not generate ASS subtitle: {ass_err}")
-
-            if export_srt:
-                srt_path = str(Path(final_video).with_suffix(".srt"))
-                try:
-                    generate_srt_file(synced_segments_for_subs, srt_path)
-                    notify(f"បានបង្កើតឯកសារ Subtitle (.srt): {Path(srt_path).name}")
-                except Exception as srt_err:
-                    app_logger.warning(f"Could not generate SRT subtitle: {srt_err}")
-
-        # Quality & Audio ducking settings from Step 4 UI
-        video_quality = "original"
-        if hasattr(self, "combo_vdo_quality"):
-            q_val = self.combo_vdo_quality.get().lower()
-            if "1080p" in q_val:
-                video_quality = "1080p"
-            elif "720p" in q_val:
-                video_quality = "720p"
-
-        aspect_ratio = "original"
-        if hasattr(self, "combo_aspect_ratio"):
-            a_val = self.combo_aspect_ratio.get().lower()
-            if "9:16" in a_val or "tiktok" in a_val:
-                aspect_ratio = "9:16"
-            elif "16:9" in a_val or "youtube" in a_val:
-                aspect_ratio = "16:9"
-
-        bg_vol = float(config_manager.get("bg_audio_volume", 0.15))
-        if hasattr(self, "slider_bg_vol"):
-            try:
-                bg_vol = float(self.slider_bg_vol.get())
-            except Exception:
-                pass
-
-        narration_vol = 1.0
-        if hasattr(self, "combo_voice_boost"):
-            b_val = self.combo_voice_boost.get()
-            if "150%" in b_val:
-                narration_vol = 1.5
-            elif "125%" in b_val:
-                narration_vol = 1.25
-
-        self.after(0, lambda: self._update_loading(0.85, "សំឡេងត្រូវបានបង្កើតរួចរាល់! កំពុងកាត់តវីដេអូ Subtitle និងផ្គុំសំឡេង..."))
-        processor = VideoAudioProcessor()
-
-        def _ff_percent(frac: float, msg: str):
-            p = 0.85 + max(0.0, min(1.0, frac)) * 0.12
-            self.after(0, lambda prog=p, txt=msg: self._update_loading(prog, txt))
-
-        try:
-            processor.merge_narration(
-                video_path=video_path,
-                narration_audio_path=temp_audio,
-                output_path=final_video,
-                keep_original_audio=bool(config_manager.get("keep_original_audio", True)),
-                bg_audio_volume=bg_vol,
-                narration_volume=narration_vol,
-                subtitles_ass_path=subtitles_ass_path,
-                video_quality=video_quality,
-                aspect_ratio=aspect_ratio,
-                progress_cb=notify,
-                percent_cb=_ff_percent,
-                cancel_check=lambda: bool(self.cancel_requested),
-            )
-        finally:
-            for tmp_p in (subtitles_ass_path, temp_audio):
-                if tmp_p and os.path.exists(tmp_p):
-                    try:
-                        os.remove(tmp_p)
-                    except Exception:
-                        pass
-        self.after(0, lambda: self._update_loading(0.98, "កំពុងរក្សាទុកវីដេអូសម្រេច..."))
+            mode="local" if "Local" in mode else ("cloud" if "Cloud" in mode else "auto"))
+        store = ProjectStore(PROJECTS_DIR, PROJECTS_FILE)
+        callbacks = StudioCallbacks(
+            notify=notify, log=self.log_viewer.append_log, confirm_cut=self._confirm_export_despite_cut,
+            progress=lambda p, m: self.after(0, lambda p=p, m=m: self._update_loading(p, m)),
+            cancelled=lambda: bool(self.cancel_requested))
+        result = StudioExport(store, TtsEngine(synthesize=tts_service.synthesize)).run(req, callbacks)
 
         self.final_video_path = final_video
         self.after(0, self._show_export_result_card)
         self.after(0, lambda fp=final_video: messagebox.showinfo("ជោគជ័យ", f"វីដេអូសម្រេចត្រូវបានរក្សាទុកដោយជោគជ័យ!\n\nទីតាំង:\n{fp}"))
-
-        # Auto-save / update in Video Library
-        try:
-            meta = probe_video(video_path)
+        try:  # the library record (v1 fields for the CTk app), linked to the v2 project
             project_manager.save_project(
-                title=self.entry_title.get().strip() or Path(video_path).stem,
-                video_path=video_path,
-                segments=self.segments_data,
-                goal=self.txt_goal.get("1.0", "end").strip() if hasattr(self, "txt_goal") else "",
-                tone=self.combo_tone.get() if hasattr(self, "combo_tone") else "",
-                voice=voice_label,
-                speed=eff_speed,
-                voice_id=self._selected_voice_id(),
-                pitch=eff_pitch,
-                category=self.combo_category.get() if hasattr(self, "combo_category") else "General",
-                final_video_path=final_video,
-                duration=meta.get("duration", 0.0),
-                resolution=meta.get("resolution", "1080p")
-            )
+                title=title, video_path=video_path, segments=self.segments_data, goal=req.goal, tone=tone,
+                voice=voice_label, speed=eff_speed, voice_id=req.voice_id, pitch=eff_pitch,
+                category=req.category, final_video_path=final_video, duration=result.duration_s,
+                resolution=result.resolution, proj_id=req.project_id)
+            mark_v2(store, req.project_id)
         except Exception as save_err:
             app_logger.debug(f"Auto-save project note: {save_err}")
-
         self.log_viewer.append_log("=== ដំណើរការផលិតវីដេអូសម្រេចដោយជោគជ័យ ១០០% ===", "SUCCESS")
+
+    def _studio_export_values(self) -> dict:
+        """The Studio's current subtitle, export and mix choices, as the config keys they save to."""
+        values = {}
+        for key, attr in (("studio_sub_color", "combo_sub_color"), ("studio_sub_size", "combo_sub_size"),
+                          ("studio_sub_pos", "combo_sub_pos"), ("studio_vdo_quality", "combo_vdo_quality"),
+                          ("studio_aspect_ratio", "combo_aspect_ratio"), ("studio_voice_boost", "combo_voice_boost"),
+                          ("studio_sub_box", "var_sub_box"), ("studio_karaoke_sub", "var_karaoke_sub"),
+                          ("studio_burn_sub", "var_burn_sub"), ("studio_export_srt", "var_export_srt"),
+                          ("bg_audio_volume", "slider_bg_vol")):
+            widget = getattr(self, attr, None)
+            if widget is not None:
+                try:
+                    values[key] = widget.get()
+                except Exception:
+                    pass
+        return values

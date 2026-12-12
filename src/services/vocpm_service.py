@@ -164,6 +164,10 @@ def shutdown_clone_daemon() -> None:
     _VOXCPM_DAEMON.shutdown()
 
 
+TTS_CACHE_MAX_FILES = 180   # prune when the cache holds more than this
+TTS_CACHE_KEEP_FILES = 150  # ...down to this many, keeping the most recently used
+
+
 def _tts_cache_dir() -> Path:
     d = APP_CACHE_DIR / "tts_cache"
     d.mkdir(parents=True, exist_ok=True)
@@ -381,22 +385,48 @@ class VoCPMTTSService:
         except Exception:
             return None
 
+    @staticmethod
+    def _use_cached(cache_file: Optional[Path], out_path: Path) -> bool:
+        """Copy a usable cache entry to `out_path` and mark it as just used.
+
+        The mtime is refreshed so pruning, which keeps the newest files, keeps audio that is
+        still being reused (least recently used, not first in first out).
+        """
+        try:
+            if cache_file is None or not cache_file.exists() or cache_file.stat().st_size <= 1000:
+                return False
+            shutil.copy2(cache_file, out_path)
+        except OSError:
+            return False
+        try:
+            os.utime(cache_file)
+        except OSError:
+            pass
+        return True
+
     def _save_to_cache(self, cache_file: Optional[Path], produced_path: str):
         if cache_file is None or not produced_path or not os.path.exists(produced_path):
             return
         try:
             shutil.copy2(produced_path, cache_file)
-            # Prune cache safely if >180 items
-            cdir = cache_file.parent
-            items = sorted(cdir.glob("tts_*.wav"), key=lambda p: p.stat().st_mtime)
-            if len(items) > 180:
-                for old in items[: len(items) - 150]:
-                    try:
-                        old.unlink()
-                    except Exception:
-                        pass
+            os.utime(cache_file)
         except Exception:
-            pass
+            return
+        # Prune to the most recently used files. Other synthesis threads may add or remove
+        # files meanwhile, so a file that disappears is skipped rather than aborting the prune.
+        dated = []
+        for p in cache_file.parent.glob("tts_*.wav"):
+            try:
+                dated.append((p.stat().st_mtime, p))
+            except OSError:
+                pass
+        if len(dated) > TTS_CACHE_MAX_FILES:
+            dated.sort(key=lambda item: item[0])
+            for _, old in dated[: len(dated) - TTS_CACHE_KEEP_FILES]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
 
     def synthesize(
         self,
@@ -438,8 +468,7 @@ class VoCPMTTSService:
             cache_file = self._compute_cache_key(
                 True, "custom", text, speed, pitch, reference_audio, prompt_text, steps=steps
             )
-            if cache_file and cache_file.exists() and cache_file.stat().st_size > 1000:
-                shutil.copy2(cache_file, out_path)
+            if self._use_cached(cache_file, out_path):
                 notify("ទាញយកសំឡេង Clone ពី Cache លឿន (0.01s)!")
                 return str(out_path)
             if self.has_local_voxcpm():
@@ -460,8 +489,7 @@ class VoCPMTTSService:
             # Standard voices: ពិសិដ្ឋ (Piseth) or ស្រីមុំ (Sreymom)
             v_clean = "sreymom" if ("ស្រីមុំ" in (voice or "") or "sreymom" in voice_lower) else "piseth"
             cache_file = self._compute_cache_key(False, v_clean, text, speed, pitch)
-            if cache_file and cache_file.exists() and cache_file.stat().st_size > 1000:
-                shutil.copy2(cache_file, out_path)
+            if self._use_cached(cache_file, out_path):
                 notify(f"ផលិតសំឡេងស្តង់ដារ {'ពិសិដ្ឋ' if v_clean == 'piseth' else 'ស្រីមុំ'} ពី Cache លឿន!")
                 return str(out_path)
             res, is_authentic = self._synthesize_standard_tts(text, str(out_path), v_clean, speed, notify, pitch=pitch)

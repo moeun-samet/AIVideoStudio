@@ -73,8 +73,11 @@ echo "==> Icons"
 echo "==> uv (Voice Clone engine installer)"
 "$VPY" packaging/fetch_uv.py
 
-echo "==> PyInstaller"
 rm -rf build dist
+echo "==> Third-party notices + licence check"
+"$VPY" packaging/make_notices.py --check
+
+echo "==> PyInstaller"
 "$VPY" -m PyInstaller --noconfirm --clean --log-level WARN \
   --distpath dist --workpath build packaging/AIVideoStudio.spec
 

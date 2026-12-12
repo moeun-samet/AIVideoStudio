@@ -15,6 +15,8 @@
 #define AppURL "https://github.com/moeun-samet/AIVideoStudio"
 #define AppDataFolder "AIVideoStudio"
 #define SourceDir "..\..\dist\AIVideoStudio"
+; Written by packaging\make_notices.py (build_windows.ps1 runs it before PyInstaller)
+#define LicensesDir "..\..\build\licenses"
 
 [Setup]
 ; NEVER change AppId: Windows uses it to recognise upgrades and the uninstall entry.
@@ -28,6 +30,10 @@ AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
+VersionInfoCopyright=Copyright (c) 2026 Ron Raksmey
+AppCopyright=Copyright (c) 2026 Ron Raksmey
+; Shown on the licence page of the wizard
+LicenseFile=..\..\LICENSE
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -56,12 +62,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Upgrades: clear the previous PyInstaller runtime so removed libraries don't linger.
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\licenses"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Licences next to the program, where users can find them (the app also reads its own copy)
+Source: "{#LicensesDir}\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{autoprograms}\{#AppName} Third-party licences"; Filename: "{app}\licenses\THIRD_PARTY_NOTICES.txt"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]

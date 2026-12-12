@@ -48,8 +48,11 @@ Invoke-Checked $VPy @("packaging\make_icons.py", "--no-icns")
 Write-Host "==> uv (Voice Clone engine installer)"
 Invoke-Checked $VPy @("packaging\fetch_uv.py")
 
-Write-Host "==> PyInstaller"
 foreach ($d in @("build", "dist")) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+Write-Host "==> Third-party notices + licence check"
+Invoke-Checked $VPy @("packaging\make_notices.py", "--check")
+
+Write-Host "==> PyInstaller"
 Invoke-Checked $VPy @("-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
     "--distpath", "dist", "--workpath", "build", "packaging\AIVideoStudio.spec")
 

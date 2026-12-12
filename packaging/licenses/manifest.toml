@@ -1,0 +1,136 @@
+# Bundled components that are not Python packages: the Python runtime and what it ships,
+# native programs, tools and fonts. packaging/make_notices.py merges this with the licence
+# metadata of the bundled Python packages.
+#
+# Fields:
+#   name, license (SPDX expression), kind, homepage   required
+#   version          fixed string, or set by `probe` at build time
+#   probe            python | openssl | tcl | ffmpeg | pyinstaller (reads the build environment)
+#   source_url       exact source for this version ({version} is filled in)
+#   license_files    licence texts, relative to the repo root
+#   copyright        copyright lines printed above the licence text
+#   notes            shown in the notices and the About screen
+#   allow_gpl        true for the GPL components that are allowed (separate programs, exceptions)
+
+[[component]]
+name = "Python"
+probe = "python"
+license = "PSF-2.0"
+kind = "runtime"
+homepage = "https://www.python.org/"
+source_url = "https://www.python.org/ftp/python/{version}/Python-{version}.tar.xz"
+license_files = ["packaging/licenses/texts/Python-3.12-LICENSE.txt"]
+notes = "The Python interpreter and standard library. Its LICENSE also lists the third-party code included in Python."
+
+[[component]]
+name = "OpenSSL"
+probe = "openssl"
+license = "Apache-2.0"
+kind = "runtime"
+homepage = "https://www.openssl.org/"
+source_url = "https://github.com/openssl/openssl/releases/download/openssl-{version}/openssl-{version}.tar.gz"
+license_files = ["packaging/licenses/texts/Apache-2.0.txt"]
+copyright = "Copyright (c) 1998-2026 The OpenSSL Project Authors. Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson."
+notes = "Shipped with Python for HTTPS."
+
+[[component]]
+name = "Tcl/Tk"
+probe = "tcl"
+license = "TCL"
+kind = "runtime"
+homepage = "https://www.tcl-lang.org/"
+source_url = "https://sourceforge.net/projects/tcl/files/Tcl/{version}/"
+license_files = ["packaging/licenses/texts/TCL.txt"]
+notes = "Shipped with Python; used by the user interface (tkinter / CustomTkinter)."
+
+[[component]]
+name = "FFmpeg (program)"
+probe = "ffmpeg"
+license = "GPL-2.0-or-later"
+kind = "program"
+homepage = "https://ffmpeg.org/"
+source_url = "https://ffmpeg.org/releases/ffmpeg-{version}.tar.xz"
+license_files = ["packaging/licenses/texts/GPL-2.0-only.txt", "packaging/licenses/texts/GPL-3.0-only.txt"]
+copyright = "Copyright (c) 2000-2026 the FFmpeg developers"
+allow_gpl = true
+notes = """A separate program, run as its own process (subprocess); the app is not linked with it. \
+This build comes from the imageio-ffmpeg package (https://github.com/imageio/imageio-ffmpeg), \
+which takes its binaries from third-party FFmpeg builds. Its build configuration is printed below. \
+Known gap: the exact build scripts of this binary are not tracked; the link above is the FFmpeg \
+release source for this version. A later version replaces it with our own build, whose complete \
+source is published with each release."""
+
+[[component]]
+name = "PyInstaller bootloader"
+probe = "pyinstaller"
+license = "GPL-2.0-or-later WITH Bootloader-exception"
+kind = "runtime"
+homepage = "https://pyinstaller.org/"
+source_url = "https://pypi.org/project/pyinstaller/{version}/#files"
+license_files = ["packaging/licenses/texts/PyInstaller-COPYING.txt"]
+allow_gpl = true
+notes = "Starts the app. The bootloader exception allows it to be used with programs under any licence."
+
+[[component]]
+name = "uv"
+version = "0.13.9"
+license = "MIT OR Apache-2.0"
+kind = "program"
+homepage = "https://github.com/astral-sh/uv"
+source_url = "https://github.com/astral-sh/uv/archive/refs/tags/{version}.tar.gz"
+license_files = ["packaging/licenses/texts/uv-LICENSE-MIT.txt", "packaging/licenses/texts/uv-LICENSE-APACHE.txt"]
+notes = "A separate program, used only to install the optional Voice Clone engine."
+
+[[component]]
+name = "VoxCPM (Voice Clone engine source)"
+version = "bundled copy"
+license = "Apache-2.0"
+kind = "data"
+homepage = "https://github.com/OpenBMB/VoxCPM"
+source_url = "https://github.com/OpenBMB/VoxCPM"
+license_files = ["VoxCPM/LICENSE"]
+notes = "Source code copied out when the user installs the optional Voice Clone engine. The packages that engine needs (such as PyTorch) are downloaded from PyPI on the user's computer and are not distributed with this app."
+
+[[component]]
+name = "Kantumruy Pro (font)"
+version = "1.002"
+license = "OFL-1.1"
+kind = "font"
+homepage = "https://github.com/sovichet/kantumruy-pro"
+source_url = "https://github.com/sovichet/kantumruy-pro"
+license_files = ["packaging/licenses/texts/OFL-1.1.txt"]
+copyright = "Copyright 2022 The Kantumruy Project Authors (https://www.github.com/sovichet/kantumruy-pro)"
+notes = "Subtitle font."
+
+[[component]]
+name = "Battambang (font, file KhmerOSBattambang.ttf)"
+version = "8.002"
+license = "OFL-1.1"
+kind = "font"
+homepage = "https://github.com/danhhong/Battambang"
+source_url = "https://github.com/danhhong/Battambang"
+license_files = ["packaging/licenses/texts/OFL-1.1.txt"]
+copyright = "Copyright 2019 The Battambang Khmer Project Authors (https://github.com/danhhong/Battambang)"
+notes = "User interface font. The licence was checked in the font's name table (SIL OFL 1.1)."
+
+# ---------------------------------------------------------------- Python package overrides
+# Used only when a package's own metadata is wrong or too vague to classify. Read the
+# package's licence file before adding one, and say why.
+
+[[override]]
+package = "customtkinter"
+license = "MIT"
+reason = "the License field says CC0 but the classifier and the LICENSE file say MIT"
+
+[[override]]
+package = "pyasn1-modules"
+license = "BSD-2-Clause"
+reason = "the License field says only 'BSD'; the LICENSE.txt text is the 2-clause BSD licence"
+
+[[override]]
+package = "opencv-python"
+notes = "The wheel also contains third-party libraries under their own licences (some LGPL), listed in its LICENSE-3RD-PARTY.txt below."
+
+[[override]]
+package = "edge-tts"
+notes = "Shipped as plain .py source files (the edge_tts folder inside the app's _internal folder on Windows, or Contents/Resources on macOS), so you can replace it with a modified version of the library."

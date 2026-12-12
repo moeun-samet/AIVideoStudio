@@ -18,5 +18,6 @@ For each run, record:
 | 6 | Script whose last line runs past the video end | A warning lists the line and the seconds that would be cut, before export (0a-4). |
 | 7 | Cancel at each stage: script generation, voice generation, mixing, export | The app returns to an idle state. No half-written output file is left. A new run works. |
 | 8 | Reopen from the Library. Then move the source video and reopen. | Script, voice and settings come back, including speed (0a-8). The relink flow applies only to the new editor (Phase 2). |
+| 9 | Install from the installer or DMG. Open Settings > អំពី & អាជ្ញាប័ណ្ណ (About & Licences). | The installer shows LICENSE. Windows has a Start-menu entry "AI Video Studio Third-party licences". The DMG has a Licences folder. In the app, every component opens its licence text, Source opens a browser, and the Licences folder button opens the folder (0a-10). |
 
 A PR id in parentheses, such as (0a-6), names the Phase 0a fix that the scenario checks. Until that PR is merged, the scenario shows the old behaviour.

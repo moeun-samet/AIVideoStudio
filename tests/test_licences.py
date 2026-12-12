@@ -1,0 +1,262 @@
+"""
+0a-10: licence compliance (plan section 6, tests T-L1..T-L4).
+
+T-L1  the notices generator is deterministic (same inputs -> same bytes) and lists every component
+T-L2  the licence gate fails on unknown licences, disallowed GPL, missing texts or files
+T-L3  the build bundles the notices and LICENSE (spec) and the app can read them (About screen)
+T-L4  LGPL Python packages (edge-tts) must be collected as .py source; the gate enforces it
+"""
+import email.message
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC_FILE = ROOT / "packaging" / "AIVideoStudio.spec"
+
+
+def _load_make_notices():
+    spec = importlib.util.spec_from_file_location("make_notices", ROOT / "packaging" / "make_notices.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["make_notices"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+mn = _load_make_notices()
+
+FAKE_PROBES = {
+    "python": lambda: {"version": "3.12.99"},
+    "openssl": lambda: {"version": "3.5.99"},
+    "tcl": lambda: {"version": "9.0.99"},
+    "pyinstaller": lambda: {"version": "6.99.0"},
+    "ffmpeg": lambda: mn.parse_ffmpeg_version(
+        "ffmpeg version 9.0 Copyright (c) 2000-2026 the FFmpeg developers\n"
+        "configuration: --enable-gpl --enable-libx264\n"),
+}
+
+
+def _meta(**fields):
+    m = email.message.Message()
+    for key, value in fields.items():
+        values = value if isinstance(value, list) else [value]
+        for v in values:
+            m[key.replace("_", "-")] = v
+    return m
+
+
+def _comp(name="pkg", license="MIT", kind="python-package", texts=(("LICENSE", "text"),), **kw):
+    return mn.Component(name=name, version="1.0", license=license, kind=kind, texts=list(texts), **kw)
+
+
+# ---------------------------------------------------------------- classification
+@pytest.mark.parametrize("expr, cls", [
+    ("MIT", "permissive"),
+    ("Apache-2.0 AND MIT", "permissive"),
+    ("MPL-2.0", "weak"),
+    ("LGPL-3.0-only AND MIT", "lgpl"),
+    ("GPL-3.0-only OR MIT", "permissive"),          # OR: the most permissive choice
+    ("(MIT OR GPL-2.0-only) AND LGPL-2.1-only", "lgpl"),
+    ("MIT AND GPL-2.0-or-later", "strong"),         # AND: the most restrictive part
+    ("GPL-2.0-or-later WITH Bootloader-exception", "strong"),
+    ("GPL-2.0+", "strong"),
+    ("GPL-2.0-only WITH Made-up-exception", "unknown"),
+    ("Proprietary", "unknown"),
+    ("MIT AND", "unknown"),
+    ("(MIT", "unknown"),
+    ("", "unknown"),
+])
+def test_licence_class(expr, cls):
+    assert mn.licence_class(expr) == cls
+
+
+def test_classify_prefers_licence_expression():
+    meta = _meta(License_Expression="Apache-2.0 OR BSD-3-Clause", License="whatever",
+                 Classifier="License :: OSI Approved :: MIT License")
+    assert mn.classify_metadata(meta)[0] == "Apache-2.0 OR BSD-3-Clause"
+
+
+def test_classify_maps_legacy_names_and_classifiers():
+    assert mn.classify_metadata(_meta(License="Apache 2.0"))[0] == "Apache-2.0"
+    assert mn.classify_metadata(_meta(License="Mozilla Public License 2.0 (MPL 2.0)"))[0] == "MPL-2.0"
+    pasted = "MIT License\n\nCopyright (c) someone\n\nPermission is hereby granted..."
+    meta = _meta(License=pasted, Classifier="License :: OSI Approved :: MIT License")
+    assert mn.classify_metadata(meta)[0] == "MIT"
+
+
+def test_classify_leaves_vague_bsd_unknown():
+    meta = _meta(License="BSD", Classifier="License :: OSI Approved :: BSD License")
+    assert mn.classify_metadata(meta)[0] is None
+
+
+# ---------------------------------------------------------------- T-L2 gate
+def test_gate_rejects_unknown_licence():
+    problems = mn.check_policy([_comp(license="UNKNOWN")], set())
+    assert any("unknown licence" in p for p in problems)
+
+
+def test_gate_rejects_gpl_unless_allowed():
+    assert any("strong copyleft" in p for p in mn.check_policy([_comp(license="GPL-3.0-only")], set()))
+    allowed = _comp(name="FFmpeg", license="GPL-2.0-or-later", kind="program", allow_gpl=True)
+    assert mn.check_policy([allowed], set()) == []
+
+
+def test_gate_rejects_missing_licence_text():
+    assert any("no licence text" in p for p in mn.check_policy([_comp(texts=())], set()))
+
+
+def test_gate_accepts_permissive_and_mpl():
+    assert mn.check_policy([_comp(license="MIT"), _comp(name="certifi", license="MPL-2.0")], set()) == []
+
+
+def test_gate_reports_missing_manifest_file(tmp_path):
+    manifest = {"component": [{"name": "Font", "version": "1", "license": "OFL-1.1", "kind": "font",
+                               "license_files": ["no/such/file.txt"]}]}
+    problems = []
+    comps = mn.manifest_components(manifest, tmp_path, {}, problems)
+    assert any("licence file missing" in p for p in problems)
+    assert any("no licence text" in p for p in mn.check_policy(comps, set()))
+
+
+def test_gate_reports_failed_probe(tmp_path):
+    manifest = {"component": [{"name": "Thing", "probe": "boom", "license": "MIT", "kind": "runtime"}]}
+    problems = []
+
+    def boom():
+        raise RuntimeError("not installed")
+
+    comps = mn.manifest_components(manifest, tmp_path, {"boom": boom}, problems)
+    assert comps[0].version == "unknown"
+    assert any("probe 'boom' failed" in p for p in problems)
+
+
+def test_ffmpeg_version_parsing():
+    gpl = mn.parse_ffmpeg_version("ffmpeg version 9.0 Copyright\nconfiguration: --enable-gpl --enable-libx264\n")
+    assert gpl["license"] == "GPL-2.0-or-later"
+    assert gpl["source_url"] == "https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz"
+    assert "--enable-libx264" in gpl["build_configuration"]
+    v3 = mn.parse_ffmpeg_version("ffmpeg version n7.1.1-static x\nconfiguration: --enable-gpl --enable-version3\n")
+    assert v3["license"] == "GPL-3.0-or-later" and v3["source_url"].endswith("ffmpeg-7.1.1.tar.xz")
+    assert mn.parse_ffmpeg_version("ffmpeg version 7.0\nconfiguration: --disable-doc\n")["license"] == "LGPL-2.1-or-later"
+    nonfree = mn.parse_ffmpeg_version("ffmpeg version N-1-gabc\nconfiguration: --enable-gpl --enable-nonfree\n")
+    assert mn.licence_class(nonfree["license"]) == "unknown"  # never redistributable: gate fails
+    assert nonfree["source_url"] == "https://ffmpeg.org/download.html"
+
+
+# ---------------------------------------------------------------- T-L4 LGPL as .py source
+def test_spec_collects_edge_tts_as_py_source():
+    import importlib.metadata as md
+    py_modules = mn.spec_py_modules(SPEC_FILE)
+    assert "edge_tts" in py_modules
+    edge = md.distribution("edge-tts")
+    assert set(mn._dist_top_level(edge)) <= py_modules
+
+
+def test_gate_rejects_lgpl_package_not_collected_as_py():
+    lgpl = _comp(name="edge-tts", license="LGPL-3.0-only AND MIT", top_level=["edge_tts"])
+    problems = mn.check_policy([lgpl], set())
+    assert any("must be collected as .py source" in p for p in problems)
+    assert mn.check_policy([lgpl], {"edge_tts"}) == []
+
+
+def test_gate_fails_on_spec_without_py_collection(tmp_path):
+    text = SPEC_FILE.read_text(encoding="utf-8")
+    stripped = "\n".join(l for l in text.splitlines() if "module_collection_mode" not in l)
+    spec = tmp_path / "AIVideoStudio.spec"
+    spec.write_text(stripped, encoding="utf-8")
+    report = mn.collect(spec=spec, probes=FAKE_PROBES)
+    assert any(p.startswith("edge-tts") and ".py source" in p for p in report.problems)
+
+
+# ---------------------------------------------------------------- the real dependency set
+@pytest.fixture(scope="module")
+def report():
+    return mn.collect(probes=FAKE_PROBES)
+
+
+def test_current_dependencies_pass_the_gate(report):
+    assert report.problems == []
+
+
+def test_manifest_components_present(report):
+    names = {c.name for c in report.components}
+    for expected in ("Python", "OpenSSL", "Tcl/Tk", "FFmpeg (program)", "PyInstaller bootloader", "uv",
+                     "Kantumruy Pro (font)", "Battambang (font, file KhmerOSBattambang.ttf)",
+                     "VoxCPM (Voice Clone engine source)", "edge-tts", "customtkinter", "certifi"):
+        assert expected in names, expected
+
+
+# ---------------------------------------------------------------- T-L1 deterministic output
+def test_generator_is_deterministic(tmp_path, report):
+    a, b = tmp_path / "a", tmp_path / "b"
+    mn.write_outputs(report, a)
+    mn.write_outputs(mn.collect(probes=FAKE_PROBES), b)
+    files_a = sorted(p.relative_to(a) for p in a.rglob("*") if p.is_file())
+    files_b = sorted(p.relative_to(b) for p in b.rglob("*") if p.is_file())
+    assert files_a == files_b
+    for rel in files_a:
+        assert (a / rel).read_bytes() == (b / rel).read_bytes(), rel
+
+
+def test_notices_content(tmp_path, report):
+    out = tmp_path / "licenses"
+    (out / "texts" / "stale.txt").parent.mkdir(parents=True)
+    (out / "texts" / "stale.txt").write_text("old")
+    mn.write_outputs(report, out)
+    assert not (out / "texts" / "stale.txt").exists()  # regenerated from scratch
+
+    data = json.loads((out / "notices.json").read_text(encoding="utf-8"))
+    assert data["app"]["copyright"] == "Copyright (c) 2026 Ron Raksmey. All rights reserved."
+    assert len(data["components"]) == len(report.components)
+    for c in data["components"]:
+        assert (out / c["text_file"]).is_file(), c["name"]
+        assert c["license"] and c["license"] != "UNKNOWN"
+
+    notices = (out / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
+    for c in report.components:
+        assert c.name in notices
+    assert "https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz" in notices
+    assert "Known gap" in notices
+    assert "Copyright 2022 The Kantumruy Project Authors" in notices
+    assert "Copyright 2019 The Battambang Khmer Project Authors" in notices
+    assert (out / "LICENSE.txt").read_text(encoding="utf-8") == (ROOT / "LICENSE").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- T-L3 bundle + About screen
+def test_spec_bundles_notices_and_licence():
+    text = SPEC_FILE.read_text(encoding="utf-8")
+    assert 'ROOT / "build" / "licenses"' in text and 'Path("licenses")' in text
+    assert 'datas.append((str(ROOT / "LICENSE"), "."))' in text
+    assert "COPYRIGHT_HOLDER" in text
+
+
+def test_licence_file_and_holder():
+    from src.__version__ import COPYRIGHT_HOLDER
+    assert COPYRIGHT_HOLDER == "Ron Raksmey"
+    assert (ROOT / "LICENSE").read_text(encoding="utf-8").startswith(
+        "Copyright (c) 2026 Ron Raksmey. All rights reserved.")
+
+
+def test_app_reads_generated_notices(tmp_path, report):
+    from src.core import licences
+    out = tmp_path / "licenses"
+    mn.write_outputs(report, out)
+    data = licences.load_notices(out)
+    assert data and len(data["components"]) == len(report.components)
+    edge = next(c for c in data["components"] if c["name"] == "edge-tts")
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in licences.read_component_text(edge, out)
+
+
+def test_app_handles_missing_or_hostile_notices(tmp_path):
+    from src.core import licences
+    assert licences.load_notices(tmp_path) is None
+    (tmp_path / "notices.json").write_text("{not json", encoding="utf-8")
+    assert licences.load_notices(tmp_path) is None
+    (tmp_path / "secret.txt").write_text("x", encoding="utf-8")
+    inner = tmp_path / "licenses"
+    inner.mkdir()
+    assert licences.read_component_text({"text_file": "../secret.txt"}, inner) == ""
+    assert licences.read_component_text({}, inner) == ""

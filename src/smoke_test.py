@@ -127,6 +127,21 @@ def run_smoke_test(out_path: str = "") -> int:
             report["qt_platform"] = _qt_app.platformName()
             errors.extend(f"qt font: {e}" for e in font_report.errors)
 
+        # libmpv for the editor's player (plan 5.5): a build that ships the Qt editor must ship
+        # libmpv, and it must be the LGPL build and play; from source it is optional.
+        from src.utils import libmpv
+        if libmpv.find_libmpv() is None:
+            report["libmpv"] = "skipped (libmpv not found)"
+            if paths.IS_FROZEN and qt:
+                errors.append("bundled libmpv missing")
+        else:
+            try:
+                info = libmpv.self_check()
+            except Exception as exc:
+                info = {"problems": [f"{type(exc).__name__}: {exc}"]}
+            report["libmpv"] = info
+            errors.extend(f"libmpv: {p}" for p in info["problems"])
+
         # Fonts actually chosen for the UI
         from src.ui import theme
         report["ui_font"] = theme.FONT_FAMILY_UI

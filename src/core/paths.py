@@ -76,6 +76,11 @@ class Layout:
     projects_file: Path
     default_output_dir: Path
 
+    @property
+    def projects_dir(self) -> Path:
+        """v2 project folders (plan 3.5): next to the library index."""
+        return self.projects_file.parent / "projects"
+
 
 def build_layout(portable: bool, legacy_root: Path, home: Optional[Path] = None) -> Layout:
     """Compute all writable locations. Pure function, so tests can build layouts in temp dirs."""
@@ -116,6 +121,7 @@ CONFIG_FILE = LAYOUT.config_file
 VOICE_PROFILES_FILE = LAYOUT.voice_profiles_file
 USER_VOICES_DIR = LAYOUT.user_voices_dir
 PROJECTS_FILE = LAYOUT.projects_file
+PROJECTS_DIR = LAYOUT.projects_dir
 DEFAULT_OUTPUT_DIR = LAYOUT.default_output_dir
 APP_LOG_FILE = LOGS_DIR / "app.log"
 

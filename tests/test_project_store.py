@@ -183,13 +183,14 @@ def test_recovery_for_a_project_never_saved(store):
 
 # ---------------------------------------------------------------- T-P3 lock
 HOLDER = """
-import sys, time
+import os, sys
 sys.path.insert(0, {root!r})
 from src.core import project_store as ps
 s = ps.ProjectStore({proj!r}, {index!r})
 s.acquire_lock({pid!r})
-print("locked", flush=True)
-time.sleep(60)
+print("locked", os.getpid(), flush=True)
+sys.stdin.readline()
+os._exit(0)                     # exit without releasing: the lock file stays, as after a crash
 """
 
 
@@ -199,16 +200,19 @@ def test_second_editor_is_refused_until_the_first_exits(store, tmp_path):
     child = subprocess.Popen(
         [sys.executable, "-c", HOLDER.format(root=ROOT, proj=str(store.root), index=str(store.index_file),
                                              pid=p.id)],
-        stdout=subprocess.PIPE, text=True)
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    # The holder reports its own pid: on Windows a venv python.exe is a launcher, so
+    # child.pid can be a different process from the interpreter that took the lock.
     try:
-        assert child.stdout.readline().strip() == "locked"
+        word, holder_pid = child.stdout.readline().split()
+        assert word == "locked"
         with pytest.raises(ps.ProjectLocked) as err:
             store.acquire_lock(p.id)
-        assert err.value.info["pid"] == child.pid
-        assert store.lock_owner(p.id)["pid"] == child.pid
+        assert err.value.info["pid"] == int(holder_pid)
+        assert store.lock_owner(p.id)["pid"] == int(holder_pid)
     finally:
-        child.kill()
-        child.wait()
+        child.stdin.close()
+        child.wait(timeout=30)
     assert store.lock_owner(p.id) is None          # holder gone: the lock is stale
     store.acquire_lock(p.id)
     assert store.lock_owner(p.id)["pid"] == os.getpid()

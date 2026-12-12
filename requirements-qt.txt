@@ -1,0 +1,5 @@
+# Qt editor (beta, Phase 1): `AIVideoStudio --editor`. Installed by CI for the widget tests.
+# Release builds bundle these from P1-1a on (with our own LGPL libmpv); until then the CTk app
+# hides the "open in the new editor" buttons when PySide6 is missing.
+PySide6-Essentials==6.12.1
+python-mpv==1.0.8

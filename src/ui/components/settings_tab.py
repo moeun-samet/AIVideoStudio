@@ -10,6 +10,7 @@ from src.core.config import config_manager
 from src.core.constants import DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, SUPPORTED_GEMINI_MODELS, SUPPORTED_GROQ_MODELS, OUTPUT_DIR
 from src.core.project_manager import project_manager
 from src.utils.ffmpeg_utils import detect_hardware_encoder
+from src.utils.editor_launch import qt_available
 from src.ui.theme import (
     BG_ROOT, BG_TOPBAR, BG_CARD, BG_CARD_ELEVATED, BG_INPUT, BORDER_DEFAULT, BORDER_SUBTLE, BORDER_ACTIVE,
     TEXT_TITLE, TEXT_BODY, TEXT_MUTED, TEXT_DISABLED, ACCENT_PRIMARY, ACCENT_HOVER,
@@ -782,6 +783,20 @@ class SettingsTab(ctk.CTkFrame):
         row_cleanup = ctk.CTkFrame(self.sec_system, fg_color="transparent")
         row_cleanup.pack(fill="x", padx=18, pady=(0, 16))
 
+        # Qt editor beta (needs PySide6; takes effect after a restart)
+        self.var_editor_beta = ctk.BooleanVar(value=bool(cfg.get("editor_qt_beta", False)))
+        beta_text = "បង្ហាញប៊ូតុង \"បើកក្នុង Editor ថ្មី (Beta)\" (ចាប់ផ្តើមកម្មវិធីឡើងវិញ ដើម្បីប្រើ)"
+        if not qt_available():
+            beta_text += " · មិនទាន់មាន PySide6"
+        self._row_editor_beta = ctk.CTkSwitch(
+            self.sec_system,
+            text=beta_text,
+            variable=self.var_editor_beta,
+            font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11),
+            text_color=TEXT_BODY,
+            progress_color=ACCENT_PRIMARY
+        )
+
         self.lbl_storage_size = ctk.CTkLabel(
             row_cleanup,
             text=self._get_storage_size_text(),
@@ -815,6 +830,7 @@ class SettingsTab(ctk.CTkFrame):
             corner_radius=8,
             command=self._clear_video_data
         ).pack(side="right")
+        self._row_editor_beta.pack(anchor="w", padx=18, pady=(0, 16))
 
         # SECTION 6: APPEARANCE & FULL COLOR CUSTOMIZER
         self.sec_appearance = ctk.CTkFrame(self.scroll_frame, fg_color=BG_CARD, border_width=1, border_color=BORDER_DEFAULT, corner_radius=16)
@@ -1638,6 +1654,7 @@ class SettingsTab(ctk.CTkFrame):
             "bg_audio_volume": round(float(self.slider_duck.get()), 2),
             "keep_original_audio": bool(self.var_keep_orig.get()),
             "tts_cache_enabled": bool(self.var_tts_cache.get()) if hasattr(self, "var_tts_cache") else True,
+            "editor_qt_beta": bool(self.var_editor_beta.get()),
             "voxcpm_steps": vox_steps,
             "hw_accel": hw_mode,
             "ui_theme_preset": self._pending_preset,

@@ -1,9 +1,10 @@
 """Clip items on the timeline scene (plan 4.3; design editor-03). Scene x is pixels at the
 current zoom (items are re-laid out on zoom so text and borders keep their pixel sizes);
 scene y is the track row. Read-only in P1-7: Phase 2 adds selection, trim handles and drags."""
+from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QLineF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsItem
 
@@ -157,15 +158,53 @@ class OverflowTailItem(ClipItem):
 
 
 class VideoClipItem(ClipItem):
-    """Inset 4, 1 px border.strong, radius 4; label chip 11 px white on video.label.bg at
-    6,4. Thumbnails from the sprite arrive with the media indexer (P1-6)."""
+    """Inset 4, 1 px border.strong, radius 4; thumbnails from the sprite with 2 px gaps; label
+    chip 11 px white on video.label.bg at 6,4."""
     inset = 4
+    GAP = 2
 
-    def paint(self, painter: QPainter, _opt, _w=None) -> None:
-        self.box(painter, C("bg.hover"), C("border.strong"))
+    def __init__(self, row_y: float, row_h: float, data, sprite=None):
+        super().__init__(row_y, row_h, data)
+        self.sprite = sprite
+        # only the exposed part is painted: a zoomed-in clip can be 100k px wide
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemUsesExtendedStyleOption, True)
+
+    def src_us_at(self, x: float) -> int:
+        """Source time under scene x."""
+        v = self.data_
+        width = max(1.0, self.x1 - self.x0)
+        return int(v.src_in_us + (x - self.x0) * (v.end_us - v.start_us) / width)
+
+    def thumb_rects(self, exposed: QRectF):
+        """(target rect, source time) of each thumbnail tile that meets `exposed`."""
+        inner = self.rect().adjusted(1, 1, -1, -1)
+        th = inner.height()
+        tw = th * self.sprite.cell_w / max(1, self.sprite.cell_h)
+        step = tw + self.GAP
+        first = max(0, int((exposed.left() - inner.left()) // step))
+        x = inner.left() + first * step
+        out = []
+        while x < min(inner.right(), exposed.right()):
+            out.append((QRectF(x, inner.top(), min(tw, inner.right() - x), th), self.src_us_at(x)))
+            x += step
+        return out
+
+    def paint(self, painter: QPainter, opt, _w=None) -> None:
+        r = self.box(painter, C("bg.hover"), C("border.strong"))
+        if self.sprite is not None:
+            exposed = opt.exposedRect if opt is not None else self.boundingRect()
+            painter.save()
+            painter.setClipPath(_rounded(self.rect().adjusted(1, 1, -1, -1), (RADIUS - 1,) * 4))
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            for target, src_us in self.thumb_rects(exposed):
+                cell = self.sprite.cell(src_us)
+                # the last tile may be cut by the clip's end: show the same part of the cell
+                source = QRectF(cell.x(), cell.y(), target.width() * cell.height() / max(1.0, target.height()),
+                                cell.height())
+                painter.drawImage(target, self.sprite.image, source)
+            painter.restore()
         font = fonts.ui_font(tokens.TYPE_SIZE["clip_chip"])
         fm = QFontMetrics(font)
-        r = self.rect()
         avail = r.width() - 12
         if avail < 16:
             return
@@ -179,23 +218,84 @@ class VideoClipItem(ClipItem):
         painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, text)
 
 
+@dataclass(frozen=True)
+class WavePiece:
+    """One video clip's part of the original-audio lane."""
+    start_us: int
+    end_us: int
+    src_in_us: int
+    peaks: object            # media_assets.Peaks or None
+
+
+def column_peaks(peaks, per_sec: int, src0_us: float, us_per_px: float, columns: int):
+    """Peak (0..1) of each pixel column starting at source time src0_us."""
+    import numpy as np
+    values = np.asarray(peaks, dtype=np.float32)
+    if columns <= 0 or not len(values):
+        return np.zeros(max(columns, 0), dtype=np.float32)
+    edges = src0_us + np.arange(columns + 1) * us_per_px
+    idx = np.clip((edges * per_sec / 1_000_000).astype(np.int64), 0, len(values))
+    out = np.zeros(columns, dtype=np.float32)
+    lo = idx[:-1]
+    hi = np.minimum(np.maximum(idx[1:], lo + 1), len(values))
+    n = int(np.count_nonzero(lo < len(values)))       # columns are in order: the rest are past the end
+    if n:
+        # reduceat runs each start to the next start (columns are contiguous; a column under
+        # one peak repeats its start, which gives that peak); the last runs to its own end
+        out[:n] = np.maximum.reduceat(values, lo[:n])
+        out[n - 1] = values[lo[n - 1]:hi[n - 1]].max()
+    return out
+
+
 class OrigAudioItem(ClipItem):
-    """#16302A / #2E6B5A lane under a video clip, label chip "សំឡេងដើម · Duck 15%"
-    (12 px on rgba(15,15,17,0.85), 8 px from the left). Waveform from the media peaks: P1-6."""
+    """#16302A / #2E6B5A lane under the video clips, waveform #4FB39A from the media peaks,
+    label chip "សំឡេងដើម · Duck 15%" (12 px on rgba(15,15,17,0.85), 8 px from the left)."""
     inset = 4
 
-    def __init__(self, row_y: float, row_h: float, label: str, show_label: bool):
+    def __init__(self, row_y: float, row_h: float, label: str, show_label: bool, pieces=()):
         super().__init__(row_y, row_h, None)
         self.label, self.show_label = label, show_label
+        self.pieces = tuple(pieces)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemUsesExtendedStyleOption, True)
 
-    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+    def wave_lines(self, exposed: QRectF):
+        """Vertical lines (x, half height) of the waveform within `exposed`."""
+        a, b = self.span
+        width = max(1.0, self.x1 - self.x0)
+        us_per_px = (b - a) / width
+        r = self.rect()
+        half = max(1.0, r.height() / 2 - 4)
+        out = []
+        for piece in self.pieces:
+            if piece.peaks is None:
+                continue
+            px0 = self.x0 + (piece.start_us - a) / us_per_px
+            px1 = self.x0 + (piece.end_us - a) / us_per_px
+            c0 = int(max(px0, exposed.left(), r.left() + 1))
+            c1 = int(min(px1, exposed.right() + 1, r.right() - 1))
+            if c1 <= c0:
+                continue
+            src0 = piece.src_in_us + (c0 - px0) * us_per_px
+            values = column_peaks(piece.peaks.values, piece.peaks.per_sec, src0, us_per_px, c1 - c0)
+            out += [(c0 + i + 0.5, max(0.5, float(v) * half)) for i, v in enumerate(values)]
+        return out
+
+    def paint(self, painter: QPainter, opt, _w=None) -> None:
         r = self.box(painter, C("orig.lane.bg"), C("orig.lane.border"))
+        exposed = opt.exposedRect if opt is not None else self.boundingRect()
+        lines = self.wave_lines(exposed)
+        if lines:
+            cy = r.center().y()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            painter.setPen(QPen(qcolor("orig.lane.wave"), 1))
+            painter.drawLines([QLineF(x, cy - h, x, cy + h) for x, h in lines])
         if not self.show_label or r.width() < 40:
             return
         font = fonts.ui_font(tokens.TYPE_SIZE["meta"])
         fm = QFontMetrics(font)
         text = fm.elidedText(self.label, Qt.TextElideMode.ElideRight, int(r.width() - 28))
         chip = QRectF(r.left() + 8, r.center().y() - fm.height() / 2, fm.horizontalAdvance(text) + 12, fm.height())
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(QColor(15, 15, 17, round(0.85 * 255))))
         painter.drawRoundedRect(chip, tokens.RADIUS["chip"], tokens.RADIUS["chip"])

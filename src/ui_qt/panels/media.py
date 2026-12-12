@@ -2,12 +2,14 @@
 
 Empty: a dashed Import button, the formats hint and the three numbered step cards.
 With media: one row per item (thumbnail 64x36, name, duration and resolution, status pill).
-Indexing progress (proxy, thumbnails, peaks) is added with the media indexer (P1-6).
+While the indexer makes the proxy, thumbnails and peaks the pill shows its progress; the
+thumbnail is the sprite's first frame once it exists.
 """
 import os
 from typing import List, Optional
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
@@ -25,6 +27,33 @@ STEPS = ("នាំចូលវីដេអូថតអេក្រង់",
          "កែលើ Timeline រួចនាំចេញ")
 MEDIA_STATUS = {"ok": ("រួចរាល់", "ready"), "missing": ("បាត់ឯកសារ", "error"),
                 "error": ("អានមិនបាន", "error")}
+INDEXING_TEXT = "កំពុងរៀបចំ"            # + " 42%"
+INDEX_FAILED_TEXT = "រៀបចំមិនបាន"
+THUMB_W, THUMB_H = 64, 36
+
+
+def pill_for(media: Media, state=None):
+    """(text, kind, tooltip) of a media row's status pill; state is IndexController.state."""
+    if state is not None and media.status == "ok":
+        kind, value = state
+        if kind == "indexing":
+            return f"{INDEXING_TEXT} {int(float(value) * 100)}%", "generating", ""
+        return INDEX_FAILED_TEXT, "error", str(value)
+    text, kind = MEDIA_STATUS.get(media.status, MEDIA_STATUS["error"])
+    return text, kind, ""
+
+
+def thumb_pixmap(sprite, src_us: int = 0) -> QPixmap:
+    """The sprite frame at src_us, fitted inside the 64x36 thumbnail (inside its 1 px border)."""
+    w, h = THUMB_W - 2, THUMB_H - 2
+    pm = QPixmap(w, h)
+    pm.fill(Qt.GlobalColor.black)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    cell = sprite.cell(src_us)
+    painter.drawImage(QRect(0, 0, w, h), sprite.image, cell)
+    painter.end()
+    return pm
 
 
 def media_meta(m: Media) -> str:
@@ -74,7 +103,7 @@ class ImportButton(QPushButton):
 
 
 class MediaRow(QFrame):
-    def __init__(self, media: Media, parent: Optional[QWidget] = None):
+    def __init__(self, media: Media, parent: Optional[QWidget] = None, sprite=None, state=None):
         super().__init__(parent)
         self.media_id = media.id
         self.setObjectName("MediaRow")
@@ -85,7 +114,6 @@ class MediaRow(QFrame):
         thumb = QLabel()
         thumb.setFixedSize(64, 36)
         thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        thumb.setPixmap(icons.pixmap("film", C("text.tertiary"), 16))
         thumb.setStyleSheet(f"background: {C('bg.timeline')}; border: 1px solid {C('border.default')};"
                             f" border-radius: {tokens.RADIUS['clip']}px;")
         text = QVBoxLayout()
@@ -95,11 +123,23 @@ class MediaRow(QFrame):
         self.meta = W.label(media_meta(media), tokens.TYPE_SIZE["meta"], 400, "text.secondary", mono=True)
         text.addWidget(self.name)
         text.addWidget(self.meta)
-        status_text, kind = MEDIA_STATUS.get(media.status, MEDIA_STATUS["error"])
-        self.pill = W.StatusPill(status_text, kind)
+        self.thumb = thumb
+        self.sprite = False                 # what the thumbnail shows (False: nothing yet)
+        self.pill = W.StatusPill()
         lay.addWidget(thumb)
         lay.addLayout(text, 1)
         lay.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.set_state(media, sprite, state)
+
+    def set_state(self, media: Media, sprite=None, state=None) -> None:
+        text, kind, tip = pill_for(media, state)
+        self.pill.setText(text)
+        self.pill.set_kind(kind)
+        self.pill.setToolTip(tip)
+        if sprite is not self.sprite:
+            self.thumb.setPixmap(thumb_pixmap(sprite) if sprite is not None
+                                 else icons.pixmap("film", C("text.tertiary"), 16))
+            self.sprite = sprite
 
 
 class MediaPanel(Panel):
@@ -159,19 +199,32 @@ class MediaPanel(Panel):
         self.list_area.setWidget(holder)
         outer.addWidget(self.list_area)
         self.list_area.hide()
+        self._assets, self._state, self._media = None, (lambda _media_id: None), {}
 
-    def update_project(self, p: Project) -> None:
+    def update_project(self, p: Project, assets=None, state=lambda media_id: None) -> None:
+        """Rows for the project's media; `assets` gives thumbnails, `state` indexing progress."""
+        self._assets, self._state = assets, state
+        self._media = {m.id: m for m in p.media}
         self.header.set_meta(f"{len(p.media)} ឯកសារ")
         empty = not p.media
         self.empty.setVisible(empty)
         self.list_area.setVisible(not empty)
-        if [r.media_id for r in self.rows] == [m.id for m in p.media]:
+        if [r.media_id for r in self.rows] != [m.id for m in p.media]:
+            for r in self.rows:
+                self.rows_layout.removeWidget(r)
+                r.deleteLater()
+            self.rows = []
+            for i, m in enumerate(p.media):
+                row = MediaRow(m)
+                self.rows_layout.insertWidget(1 + i, row)
+                self.rows.append(row)
+        for row in self.rows:
+            self.update_row(row.media_id)
+
+    def update_row(self, media_id: str) -> None:
+        media = self._media.get(media_id)
+        row = next((r for r in self.rows if r.media_id == media_id), None)
+        if media is None or row is None:
             return
-        for r in self.rows:
-            self.rows_layout.removeWidget(r)
-            r.deleteLater()
-        self.rows = []
-        for i, m in enumerate(p.media):
-            row = MediaRow(m)
-            self.rows_layout.insertWidget(1 + i, row)
-            self.rows.append(row)
+        sprite = self._assets.sprite(media) if self._assets is not None else None
+        row.set_state(media, sprite, self._state(media_id))

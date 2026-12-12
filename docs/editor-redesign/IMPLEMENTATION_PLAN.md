@@ -1,6 +1,6 @@
 # AI Video Studio: Editor Rebuild Implementation Plan (PySide6 + libmpv)
 
-Status: plan for review, revision 2. No application code changes; this PR adds this document and a LICENSE file only. As of 2026-12-12, based on `main` at `8d157a3`.
+Status: **approved**, revision 2.1 (revision 2 approved 2026-12-12; 2.1 records the answers to Q15-Q17). No application code changes; this PR adds this document, the design artboards and a LICENSE file only. As of 2026-12-12, based on `main` at `8d157a3`.
 
 The Studio screen becomes a non-linear editor with the flow **Generate -> Edit on timeline -> Export**. It is built on PySide6 (Qt) with libmpv for playback. The plan has eight phases:
 
@@ -420,7 +420,7 @@ Items and states with **no screen in the design**, specified from the component 
 |------|---------------|
 | Voice panel (rail item សំឡេង) | Standard/clone `Segmented`; voice list rows with a preview play button; speed `ValueSlider`; VoxCPM engine status line; "ប្រើសម្រាប់ឃ្លាដែលបានជ្រើស" (apply to selected segments). |
 | Media panel with items | Rows with a thumbnail 64x36, name, duration and resolution; `status` pill for indexing (with % progress), missing (red) or ready. |
-| Script search | A search icon in the panel header that expands into a `LineEdit`. Not in the design, so it is proposed and left out unless approved. |
+| Script search (approved, D12) | A search icon in the panel header that expands into a `LineEdit` (240 wide, placeholder "ស្វែងរក (Search)"). Typing filters the rows (case-insensitive substring over Khmer text and the English note; matches highlighted in `accent.soft`); a counter shows "3/12". Enter / Shift+Enter jump to the next / previous match, selecting the segment and moving the playhead to its start. Esc clears and collapses. Shortcut Ctrl/⌘+F, active while the editor has focus. Filtering never changes the timeline or the undo stack. |
 | Relink banner and dialog | 3.6; uses `Dialog`, danger and primary buttons. |
 | Recovery dialog | `Dialog` with the text "មានការកែប្រែមិនទាន់រក្សាទុក ពីម៉ោង ...", buttons "Restore" (primary) and "Discard" (danger). |
 | libmpv-missing banner | 5.6. |
@@ -430,7 +430,7 @@ Items and states with **no screen in the design**, specified from the component 
 | Export failure | Error toast + dialog footer with the FFmpeg message and "សាកម្តងទៀត". |
 | Projects home | Phase 6a, when Library moves to Qt. The `option-b-*` dark mockups are reference only. |
 
-The shortcut overlay lists only what the design shows. Shift+←/→ (1 s), Ctrl/⌘+S, Ctrl/⌘+B, Enter/Esc and `?` also work and are listed in the Guide.
+The shortcut overlay lists only what the design shows. Shift+←/→ (1 s), Ctrl/⌘+S, Ctrl/⌘+B, Ctrl/⌘+F (script search), Enter/Esc and `?` also work and are listed in the Guide.
 
 ### 4.4 Theme tokens (`ui_qt/theme/tokens.py`)
 
@@ -489,7 +489,7 @@ The shortcut overlay lists only what the design shows. Shift+←/→ (1 s), Ctrl
 ### 4.5 Khmer text and fonts
 
 - **Bundled UI fonts:** Inter, Hanuman (400/700) and JetBrains Mono (400/500), as specified by the design, plus the existing Khmer OS Battambang for the CTk app. All are registered with `QFontDatabase.addApplicationFont`; the smoke test fails if any returns -1.
-- **Subtitle font.** The design's preview text inherits the UI font, so the design does not fix a subtitle font. The subtitle default stays **Kantumruy Pro** so exports look as they do today. **Kantumruy Pro Bold** is added so `\b1` uses real bold glyphs (F21). Hanuman is offered as a second subtitle font in the Style inspector. Preset cards and the preview render with the style's real font, so what you see is what is exported.
+- **Subtitle font.** The design's preview text inherits the UI font, so the design does not fix a subtitle font. The subtitle default stays **Kantumruy Pro** so exports look as they do today. **Kantumruy Pro Bold** is added so `\b1` uses real bold glyphs (F21). Hanuman is for the UI only and is not offered as a subtitle font (D11). Preset cards and the preview render with the style's real font, so what you see is what is exported.
 - **Shaping.**
     - Qt shapes Khmer with HarfBuzz on all platforms. Test T-K1 compares a fixed sample (coeng stacks, ៀ, ោ, ុំ) laid out with `QTextLayout` against stored glyph counts and a golden image.
     - Export keeps `ass=...:fontsdir=...:shaping=complex`.
@@ -577,7 +577,7 @@ Expected size change is about +90-150 MB (PySide6-Essentials modules used plus l
 ### 6.1 LICENSE (added in this PR)
 
 ```
-Copyright (c) 2026 AI Video Studio. All rights reserved.
+Copyright (c) 2026 Ron Raksmey. All rights reserved.
 
 This software includes third-party components that are licensed under their
 own terms. They are listed, with their licences and links to their source
@@ -585,7 +585,7 @@ code, in the third-party notices shipped with the application (About >
 Licences). Nothing in this notice limits the rights those licences grant you.
 ```
 
-- The holder is `PUBLISHER` from `src/__version__.py`, which already appears in the Windows version resource and the macOS copyright string. Replace it with the legal owner's name if that is different (Q15).
+- The holder is **Ron Raksmey** (D10). `PUBLISHER` ("AI Video Studio") stays the product publisher name used for the install folder, the Windows `CompanyName` and the Inno `AppPublisher`. PR 0a-10 adds `COPYRIGHT_HOLDER = "Ron Raksmey"` to `src/__version__.py` and uses it for the Windows `LegalCopyright`, the macOS `NSHumanReadableCopyright` and the About screen.
 - The second paragraph keeps "All rights reserved" from being read as covering the LGPL, MPL and GPL parts. Without it, the LGPL compliance below would be undermined.
 
 ### 6.2 Component obligations
@@ -734,7 +734,7 @@ Optional, same size, if wanted in the same patch: F10 (pad the narration in the 
 | ID | Task | Files | Acceptance criteria | Tests | Effort |
 |----|------|-------|---------------------|-------|--------|
 | P3-1 | Progressive generation (`editor-02`) | `panels/ai.py`, `gemini_service.py` (add a streaming variant), `script_utils.py` | Segments appear as Gemini streams them (`generate_content_stream` + incremental JSON-array parse) and each one queues its TTS job at once. Analyze / Script / Voices stages with counts. Stop cancels both. Fallback: a non-streaming call, where all segments appear at once and voices still run progressively. Prompts unchanged. | T-G1, T-G2 | 3d |
-| P3-2 | Script panel + Segment inspector (`editor-03`) | `panels/script.py`, `inspector/segment.py` | Rows, pills, selection sync, Khmer editing; Enter edits, Esc leaves | T-Q12 | 3d |
+| P3-2 | Script panel + Segment inspector (`editor-03`) | `panels/script.py`, `inspector/segment.py` | Rows, pills, selection sync, Khmer editing; Enter edits, Esc leaves; script search (4.3, Ctrl/⌘+F: filter + jump to segment) | T-Q12, T-Q16 | 3.5d |
 | P3-3 | Status machine + queue UI (`editor-05`) | bridge, toolbar status, `ProgressButton` | Edit → stale hint at once; R / Regenerate shows progress in the pill, button, clip and toolbar; "ផលិតទាំងអស់"; cancel via toast "បោះបង់"; per-segment voice and speed | T-J*, T-Q13, B2 | 3d |
 | P3-4 | Timing policies + overflow | `narration_mixer`/layout, inspector segmented control | Fit to slot (default), Push next, Allow overlap; striped overflow tail; Issues popover | T-X3..T-X5 | 3d |
 | P3-5 | Narration preview mixing | `narration_mixer` incremental, `preview_graph.py` | Regenerated audio is heard without a playhead jump; preview ducking matches export | T-X6, B2 | 3d |
@@ -819,14 +819,15 @@ Optional, same size, if wanted in the same patch: F10 (pad the narration in the 
 
 ### 8.2 Widget tests (pytest-qt, offscreen)
 
-- **T-Q1..Q15:**
+- **T-Q1..Q16:**
     - boot and lock; theme;
     - shell layout; player controller with a fake mpv; timeline seek and zoom;
     - shortcut context (Space in a text field types a space);
     - drag produces one command; ripple via keyboard; marquee;
     - EDL rewrite; track headers; Script/Inspector sync;
     - status flow on a fake queue; subtitle drag to `\pos`;
-    - relink dialog flow.
+    - relink dialog flow;
+    - script search: filter, match counter, Enter/Shift+Enter jump selects the segment and seeks, Esc clears, Ctrl/⌘+F focus, no undo entry.
 - **T-K1, T-K2:** Khmer shaping golden; `KhmerTextEdit` keeps composed input.
 - **T-D1 (design conformance):** each implemented screen is rendered at 1440x900 offscreen with fixture data. Region rectangles (top bar, rail, panels, transport, toolbar, track heights) are compared against values parsed from the design HTML, with a tolerance of 2 px. Colours of key widgets are sampled against the tokens.
 - **GL tests** are marked `gl` and run on macOS CI and locally.
@@ -880,14 +881,14 @@ Optional, same size, if wanted in the same patch: F10 (pad the narration in the 
 | D7 | The app is proprietary. LICENSE "All rights reserved". libmpv LGPL (`-Dgpl=false`) on Windows and macOS. FFmpeg CLI is a separate executable via `subprocess`. Third-party notices ship in the installer and in About > Licences with exact-source links. PySide6 is used with dynamic linking (LGPL). |
 | D8 | The macOS beta is Apple Silicon only. |
 | D9 | The Phase 0a quick-fix list ships before Phase 0. |
+| D10 | LICENSE copyright holder: **Ron Raksmey** (Q15). `PUBLISHER` stays the product name; a new `COPYRIGHT_HOLDER` constant carries the owner (0a-10). |
+| D11 | Subtitle default font: **Kantumruy Pro** (Regular + Bold). Hanuman is for the UI only and is not offered as a subtitle font (Q16). |
+| D12 | Script search is in: search field in the script panel header, filter + jump to segment, Ctrl/⌘+F (Q17, P3-2). |
 
 ### 9.2 Open items
 
 | # | Question or risk | Recommendation |
 |---|------------------|----------------|
-| Q15 | LICENSE holder: `AI Video Studio` (the current `PUBLISHER`) or a legal name? | Confirm the legal owner; it is a one-line change in LICENSE and `src/__version__.py`. |
-| Q16 | Subtitle default font: the design's preview inherits the UI font (Hanuman); exports use Kantumruy Pro today. | Keep **Kantumruy Pro** as the default (no change in output) and offer Hanuman in the Style inspector. |
-| Q17 | Script search is not in the design. | Add the header search icon (4.3) only if approved. |
 | Q10 | Media probing without ffprobe | With our own FFmpeg build (P1-1c), ship `ffprobe` from the same build; until then, extend `ffmpeg -i` parsing. |
 | Q11 | Edge word boundaries for karaoke timing | Spike in P4-5. |
 | Q12 | `control_instruction` and the dead cloud path (F17) | Leave as is until Phase 3. |

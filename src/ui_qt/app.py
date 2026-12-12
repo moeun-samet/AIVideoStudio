@@ -97,6 +97,10 @@ def create_app(argv: Optional[List[str]] = None) -> QApplication:
     QCoreApplication.setApplicationName(APP_NAME)
     # libmpv requires the C numeric locale; Qt may have set the user's locale.
     locale.setlocale(locale.LC_NUMERIC, "C")
+    from src.ui_qt.theme.qss import apply_theme
+    report = apply_theme(app)
+    for problem in report.errors:
+        app_logger.warning(f"Editor font: {problem}")
     return app
 
 

@@ -84,7 +84,10 @@ def run_smoke_test(out_path: str = "") -> int:
         # Bundled resources
         fonts = {
             name: (paths.ASSETS_DIR / "fonts" / name).is_file()
-            for name in ("KhmerOSBattambang.ttf", "KantumruyPro-Regular.ttf")
+            for name in ("KhmerOSBattambang.ttf", "KantumruyPro-Regular.ttf", "KantumruyPro-Bold.ttf",
+                         "Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf",
+                         "Hanuman-Regular.ttf", "Hanuman-Bold.ttf",
+                         "JetBrainsMono-Regular.ttf", "JetBrainsMono-Medium.ttf")
         }
         report["fonts"] = fonts
         for name, ok in fonts.items():
@@ -111,6 +114,18 @@ def run_smoke_test(out_path: str = "") -> int:
         report["modules"] = {"checked": len(modules), "failed": failed}
         if failed:
             errors.append(f"{len(failed)} module(s) failed to import")
+
+        # Qt editor fonts register with Qt (offscreen; no window)
+        if qt:
+            import os
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            from PySide6.QtGui import QGuiApplication
+            from src.ui_qt.theme.fonts import register_fonts
+            _qt_app = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])
+            font_report = register_fonts()
+            report["qt_fonts"] = {k: v[:1] for k, v in font_report.families.items()}
+            report["qt_platform"] = _qt_app.platformName()
+            errors.extend(f"qt font: {e}" for e in font_report.errors)
 
         # Fonts actually chosen for the UI
         from src.ui import theme

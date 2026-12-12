@@ -100,7 +100,40 @@ homepage = "https://github.com/sovichet/kantumruy-pro"
 source_url = "https://github.com/sovichet/kantumruy-pro"
 license_files = ["packaging/licenses/texts/OFL-1.1.txt"]
 copyright = "Copyright 2022 The Kantumruy Project Authors (https://www.github.com/sovichet/kantumruy-pro)"
-notes = "Subtitle font."
+notes = "Subtitle font (Regular, and Bold from commit dfca20df61b64efa148539a0103e52189aca78bc for real bold glyphs)."
+
+[[component]]
+name = "Inter (font)"
+version = "4.1"
+license = "OFL-1.1"
+kind = "font"
+homepage = "https://rsms.me/inter/"
+source_url = "https://github.com/rsms/inter/releases/tag/v4.1"
+license_files = ["packaging/licenses/texts/OFL-1.1.txt"]
+copyright = "Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)"
+notes = "Editor (beta) user interface font: Inter-Regular, Inter-SemiBold and Inter-Bold from Inter-4.1.zip (extras/ttf)."
+
+[[component]]
+name = "Hanuman (font)"
+version = "9.000"
+license = "OFL-1.1"
+kind = "font"
+homepage = "https://github.com/danhhong/Hanuman"
+source_url = "https://github.com/danhhong/Hanuman/tree/7188b3c0e5722ad0126f045d4eeb895176e12c14"
+license_files = ["packaging/licenses/texts/OFL-1.1.txt"]
+copyright = "Copyright 2019 The Hanuman Project Authors (https://github.com/danhhong/Hanuman)"
+notes = "Editor (beta) Khmer user interface font: Hanuman-Regular and Hanuman-Bold from Release/ttf."
+
+[[component]]
+name = "JetBrains Mono (font)"
+version = "2.304"
+license = "OFL-1.1"
+kind = "font"
+homepage = "https://www.jetbrains.com/lp/mono/"
+source_url = "https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304"
+license_files = ["packaging/licenses/texts/OFL-1.1.txt"]
+copyright = "Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)"
+notes = "Editor (beta) font for timecodes and counters: JetBrainsMono-Regular and JetBrainsMono-Medium."
 
 [[component]]
 name = "Battambang (font, file KhmerOSBattambang.ttf)"

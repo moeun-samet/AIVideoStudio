@@ -86,10 +86,16 @@ class ProjectInspector(Panel):
         lay.addWidget(self.hint)
         lay.addStretch(1)
 
-    def update_project(self, p: Project) -> None:
+    def update_project(self, p: Project, overflow: int = 0) -> None:
+        """`overflow`: ready segments whose audio runs past their slot (from the timeline
+        layout); they count under បញ្ហា (Error/Overflow), not Ready."""
         self.length.value.setText(timecode.format_cc(timeline.timeline_length(p), always_cc=True))
         self.size.value.setText(size_text(p))
         self.voice.value.setText(voice_text(p))
         self.orig.value.setText(orig_audio_text(p))
-        for key, n in segment_status.status_counts(p).items():
+        counts = segment_status.status_counts(p)
+        overflow = min(overflow, counts[segment_status.READY])
+        counts[segment_status.READY] -= overflow
+        counts[segment_status.ERROR] += overflow
+        for key, n in counts.items():
             self.tiles[key].set_value(str(n))

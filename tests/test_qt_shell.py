@@ -342,3 +342,20 @@ def test_a_new_project_undone_to_empty_is_not_saved(qapp, qtbot, store, tmp_path
     doc.undo()                                   # back to the pristine state before any save
     w.close()
     assert store.list_ids() == [] and not doc.persisted
+
+
+def test_long_media_names_are_elided(window, qapp, tmp_path):
+    """A long file name shortens with "…" instead of widening the 300 px panel (which pushed
+    the status pill out and added a horizontal scrollbar)."""
+    name = "ការបង្រៀនបង្កើតគណនី Gmail ថ្មី ជំហានទាំងអស់ final version 2026-12-12.mp4"
+    clip = tmp_path / name
+    clip.write_bytes(b"x")
+    window.doc.import_paths([str(clip)])
+    qapp.processEvents()
+    panel = window.media_panel
+    (row,) = panel.rows
+    assert row.name.full_text == name and row.name.text().endswith("…") and row.name.text() != name
+    assert row.name.toolTip() == str(clip)
+    assert not panel.list_area.horizontalScrollBar().isVisible()
+    pill = row.pill.mapTo(panel, row.pill.rect().topRight())
+    assert pill.x() < panel.width()

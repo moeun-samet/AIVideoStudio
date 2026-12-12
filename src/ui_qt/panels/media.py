@@ -90,7 +90,7 @@ class MediaRow(QFrame):
                             f" border-radius: {tokens.RADIUS['clip']}px;")
         text = QVBoxLayout()
         text.setSpacing(2)
-        self.name = W.label(os.path.basename(media.path) or media.id, tokens.TYPE_SIZE["body"], 600)
+        self.name = W.elided_label(os.path.basename(media.path) or media.id, tokens.TYPE_SIZE["body"], 600)
         self.name.setToolTip(media.path)
         self.meta = W.label(media_meta(media), tokens.TYPE_SIZE["meta"], 400, "text.secondary", mono=True)
         text.addWidget(self.name)
@@ -139,6 +139,7 @@ class MediaPanel(Panel):
         # list state
         self.list_area = QScrollArea()
         self.list_area.setWidgetResizable(True)
+        self.list_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_area.setFrameShape(QFrame.Shape.NoFrame)
         self.list_area.setStyleSheet("QScrollArea { background: transparent; }")
         holder = QWidget()

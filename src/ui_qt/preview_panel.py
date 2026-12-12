@@ -1,5 +1,6 @@
 """Preview area (plan 4.2): the frame (drop zone while the project has no media) and the
 transport bar. The player (libmpv) replaces the frame placeholder in P1-5."""
+import os
 from typing import List, Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -21,9 +22,11 @@ FRAME_SIZE = {"16:9": (724, 407), "9:16": (248, 440)}
 
 
 def local_video_paths(mime) -> List[str]:
+    """Local video files in a drop, with native separators (Qt gives C:/... on Windows)."""
     if not mime.hasUrls():
         return []
-    return [u.toLocalFile() for u in mime.urls() if u.isLocalFile() and is_video_path(u.toLocalFile())]
+    return [os.path.normpath(u.toLocalFile()) for u in mime.urls()
+            if u.isLocalFile() and is_video_path(u.toLocalFile())]
 
 
 class DropZone(W.DashedFrame):

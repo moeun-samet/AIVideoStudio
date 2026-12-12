@@ -52,8 +52,12 @@ class ShortcutRow(QWidget):
         lay.addLayout(keys)
 
 
+ABOUT_LINK = "អំពីកម្មវិធី និងអាជ្ញាប័ណ្ណ (About & Licences)"
+
+
 class ShortcutsCard(QFrame):
     closeRequested = Signal()
+    aboutRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -112,15 +116,31 @@ class ShortcutsCard(QFrame):
         grid.setColumnStretch(1, 1)
         lay.addWidget(body)
 
+        # Not in editor-08: the one place About & Licences is reachable on every platform
+        # (macOS also has it in the Help menu).
+        footer = QFrame()
+        footer.setObjectName("ShortcutsFooter")
+        footer.setFixedHeight(44)
+        footer.setStyleSheet(f"#ShortcutsFooter {{ border: none; border-top: 1px solid {C('border.default')}; }}")
+        f = QHBoxLayout(footer)
+        f.setContentsMargins(12, 0, 12, 0)
+        self.about_link = W.ghost_button(ABOUT_LINK.replace("&", "&&"), height=30)   # not a mnemonic
+        self.about_link.clicked.connect(self.aboutRequested)
+        f.addWidget(self.about_link)
+        f.addStretch(1)
+        lay.addWidget(footer)
+
 
 class ShortcutsOverlay(QWidget):
     """Covers its parent window; hidden until toggled."""
+    aboutRequested = Signal()
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.card = ShortcutsCard(self)
         self.card.closeRequested.connect(self.hide)
+        self.card.aboutRequested.connect(self._about)
         lay = QVBoxLayout(self)
         lay.addStretch(1)
         lay.addWidget(self.card, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -128,6 +148,10 @@ class ShortcutsOverlay(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         parent.installEventFilter(self)
         self.hide()
+
+    def _about(self) -> None:
+        self.hide()
+        self.aboutRequested.emit()
 
     def toggle(self) -> None:
         self.hide() if self.isVisible() else self.open()

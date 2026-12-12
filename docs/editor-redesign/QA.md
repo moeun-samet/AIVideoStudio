@@ -19,5 +19,6 @@ For each run, record:
 | 7 | Cancel at each stage: script generation, voice generation, mixing, export | The app returns to an idle state. No half-written output file is left. A new run works. |
 | 8 | Reopen from the Library. Then move the source video and reopen. | Script, voice and settings come back, including speed (0a-8). The relink flow applies only to the new editor (Phase 2). |
 | 9 | Install from the installer or DMG. Open Settings > អំពី & អាជ្ញាប័ណ្ណ (About & Licences). | The installer shows LICENSE. Windows has a Start-menu entry "AI Video Studio Third-party licences". The DMG has a Licences folder. In the app, every component opens its licence text, Source opens a browser, and the Licences folder button opens the folder (0a-10). |
+| 10 | New editor (Beta): press `?`, then អំពីកម្មវិធី និងអាជ្ញាប័ណ្ណ (About & Licences). On macOS also use Help > About. | The dialog lists every component with its licence text. Search filters the list. Upstream and Exact source open a browser; Licences folder opens the folder. The section on replacing Qt and libmpv names the right library file for the OS (P1-10). |
 
 A PR id in parentheses, such as (0a-6), names the Phase 0a fix that the scenario checks. Until that PR is merged, the scenario shows the old behaviour.

@@ -8,6 +8,7 @@ import os
 from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction, QGuiApplication
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QSplitter,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -20,7 +21,8 @@ from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
 from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
-from src.ui_qt.dialogs.shortcuts_overlay import ShortcutsOverlay
+from src.ui_qt.dialogs.about import AboutDialog
+from src.ui_qt.dialogs.shortcuts_overlay import ABOUT_LINK, ShortcutsOverlay
 from src.ui_qt.preview_panel import PreviewPanel
 from src.ui_qt.theme import tokens
 from src.ui_qt.timeline.panel import TimelinePanel
@@ -152,6 +154,9 @@ class EditorWindow(QMainWindow):
         self.timeline.lanes.seekRequested.connect(self._seeked)
         self.overlay = ShortcutsOverlay(self)
         self.topbar.shortcutsRequested.connect(self.overlay.toggle)
+        self.overlay.aboutRequested.connect(self.show_about)
+        self.about_dialog = None
+        self._build_menu()
         self.shortcuts = ShortcutManager(self, blocked=self.overlay.isVisible)
         self._bind_shortcuts()
         self.doc.changed.connect(lambda _e: self.refresh())
@@ -188,6 +193,29 @@ class EditorWindow(QMainWindow):
         sc.on("fit", lambda _k: self.timeline.lanes.fit())
         sc.on("frame_step", lambda k: self.step_frames(-1 if k == "Left" else 1))
         sc.on("second_step", lambda k: self.step_us(-1_000_000 if k == "Shift+Left" else 1_000_000))
+
+    def _build_menu(self) -> None:
+        """macOS: a native Help menu (About also goes to the app menu). Elsewhere a menu bar
+        would push the design's layout down, so About is reached from the shortcuts overlay."""
+        self.help_menu = None
+        if QGuiApplication.platformName() != "cocoa":
+            return
+        bar = self.menuBar()
+        bar.setNativeMenuBar(True)
+        self.help_menu = bar.addMenu("Help")
+        about = QAction(ABOUT_LINK.replace("&", "&&"), self)
+        about.setMenuRole(QAction.MenuRole.AboutRole)
+        about.triggered.connect(self.show_about)
+        self.help_menu.addAction(about)
+        keys = QAction("ផ្លូវកាត់ក្តារចុច (Shortcuts)", self)
+        keys.triggered.connect(self.overlay.open)
+        self.help_menu.addAction(keys)
+
+    def show_about(self) -> AboutDialog:
+        if self.about_dialog is None:
+            self.about_dialog = AboutDialog(self)
+        self.about_dialog.open()
+        return self.about_dialog
 
     # playhead (the player drives it from P1-5) --------------------------------
     def seek(self, us: int) -> None:

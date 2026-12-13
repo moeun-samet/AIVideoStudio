@@ -239,6 +239,17 @@ def derived_record(media: Media, paths: Mapping[str, str], source_sha: str) -> D
     return rec
 
 
+def derived_path(media: Media, key: str, project_dir) -> Optional[str]:
+    """A derived file of the media ("proxy", "thumbs", "peaks") when it exists and was made
+    from the media's current bytes."""
+    d = media.derived or {}
+    sha = media.fingerprint.head_tail_sha256
+    if not d.get(key) or not sha or d.get("source_sha") != sha or project_dir is None:
+        return None
+    path = os.path.join(str(project_dir), str(d[key]))
+    return path if os.path.isfile(path) else None
+
+
 def complete(derived: Mapping[str, object], project_dir, needs_audio: bool) -> bool:
     """All derived files of a record exist."""
     keys = ["proxy", "thumbs"] + (["peaks"] if needs_audio else [])

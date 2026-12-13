@@ -104,6 +104,7 @@ class RulerWidget(QWidget):
         if self.dragging:
             self.dragging = False
             self.update()
+            self.area.scrubEnded.emit(self.area.playhead_us)
 
 
 class TimelineView(QGraphicsView):
@@ -154,7 +155,9 @@ class TimelineView(QGraphicsView):
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e) -> None:
-        self.dragging = False
+        if self.dragging:
+            self.dragging = False
+            self.area.scrubEnded.emit(self.area.playhead_us)
         super().mouseReleaseEvent(e)
 
     def resizeEvent(self, e) -> None:
@@ -177,6 +180,7 @@ class TimelineView(QGraphicsView):
 class TimelineArea(QWidget):
     """Ruler + lanes. `pps` is the zoom in pixels per second."""
     seekRequested = Signal(int)       # µs, after the playhead moved here
+    scrubEnded = Signal(int)          # µs, the mouse released after a click or drag seek
     zoomChanged = Signal(float)       # pixels per second
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -323,6 +327,11 @@ class TimelineArea(QWidget):
                 bar = self.view.horizontalScrollBar()
                 bar.setValue(int(scale.x_for(self.playhead_us, self.pps) - w * 0.25))
         self.ruler.update()
+
+    @property
+    def scrubbing(self) -> bool:
+        """The mouse is down on the ruler or the lanes, moving the playhead."""
+        return self.ruler.dragging or self.view.dragging
 
     def seek_to_view_x(self, view_x: float) -> None:
         if self.model.empty:

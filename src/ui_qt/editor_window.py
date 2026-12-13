@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBo
 from src.__version__ import APP_NAME
 from src.core import timecode, timeline
 from src.ui_qt import indexing
+from src.ui_qt import player as player_pkg
 from src.ui_qt.document import NEW_TITLE, VIDEO_EXTENSIONS, EditorDocument
 from src.ui_qt.indexing import IndexController
 from src.ui_qt.media_assets import MediaAssets
@@ -22,6 +23,7 @@ from src.ui_qt.inspector.project import ProjectInspector
 from src.ui_qt.panels.base import PlaceholderPanel
 from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
+from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
 from src.ui_qt.dialogs.about import AboutDialog
@@ -56,7 +58,7 @@ def _sizes(value, count: int, default):
 class EditorWindow(QMainWindow):
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
-                 parent=None):
+                 player=None, player_view=None, parent=None):
         super().__init__(parent)
         self.session = session
         if config is None:
@@ -159,6 +161,8 @@ class EditorWindow(QMainWindow):
         self.preview.importRequested.connect(self.browse_import)
         self.preview.filesDropped.connect(self.doc.import_paths)
         self.timeline.lanes.seekRequested.connect(self._seeked)
+        self.timeline.lanes.scrubEnded.connect(self._scrub_ended)
+        self._init_player(player, player_view)
         self.overlay = ShortcutsOverlay(self)
         self.topbar.shortcutsRequested.connect(self.overlay.toggle)
         self.overlay.aboutRequested.connect(self.show_about)
@@ -189,6 +193,8 @@ class EditorWindow(QMainWindow):
         self.timeline.set_project(p)
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.transport.set_time(self.timeline.lanes.playhead_us, length)
+        self.preview.transport.set_enabled(self.doc.has_media, can_play=self.player is not None)
+        self._update_player_source()
 
     def project_dir(self):
         return self.session.store.project_dir(self.doc.project.id)
@@ -203,6 +209,7 @@ class EditorWindow(QMainWindow):
         sc.on("snap", lambda _k: self.timeline.toolbar.snap.toggle())
         sc.on("zoom", lambda k: self.timeline.lanes.zoom_by(-2 if k == "-" else 2))
         sc.on("fit", lambda _k: self.timeline.lanes.fit())
+        sc.on("play_pause", lambda _k: self.play_pause())
         sc.on("frame_step", lambda k: self.step_frames(-1 if k == "Left" else 1))
         sc.on("second_step", lambda k: self.step_us(-1_000_000 if k == "Shift+Left" else 1_000_000))
 
@@ -229,14 +236,64 @@ class EditorWindow(QMainWindow):
         self.about_dialog.open()
         return self.about_dialog
 
-    # playhead (the player drives it from P1-5) --------------------------------
+    # player and playhead (P1-5) -----------------------------------------------
+    def _init_player(self, player, view) -> None:
+        """The preview player: given (tests), or libmpv when it loads and the platform has
+        OpenGL. Without one the frame stays black and the banner says why."""
+        problem = ""
+        if player is None:
+            player, view, problem = player_pkg.create(self)
+        self.player, self.player_view = player, view
+        if view is not None:
+            self.preview.set_player_view(view)
+            view.failed.connect(lambda _reason: self.preview.show_problem(player_pkg.GL_FAILED_TEXT))
+        self.preview.show_problem(problem)
+        if player is not None:
+            player.positionChanged.connect(self._player_moved)
+            player.playingChanged.connect(self.preview.transport.set_playing)
+        self.preview.transport.playRequested.connect(self.play_pause)
+        self.preview.transport.stepRequested.connect(self.step_frames)
+
+    def _update_player_source(self) -> None:
+        if self.player is None:
+            return
+        url = None
+        if self.doc.has_media:
+            try:
+                project_dir = self.project_dir()
+            except Exception:
+                project_dir = None
+            url = preview_edl.edl_url(self.doc.project, project_dir)
+        self.player.set_source(url)
+
+    def play_pause(self) -> None:
+        if self.player is not None and self.doc.has_media:
+            self.player.play_pause()
+
+    def _player_moved(self, us: int) -> None:
+        """Playback moves the playhead, except while the user drags it."""
+        lanes = self.timeline.lanes
+        if lanes.scrubbing:
+            return
+        lanes.set_playhead(us, ensure_visible=True)
+        self.preview.transport.set_time(lanes.playhead_us, lanes.model.length_us)
+
     def seek(self, us: int) -> None:
         lanes = self.timeline.lanes
         lanes.set_playhead(us, ensure_visible=True)
         self.preview.transport.set_time(lanes.playhead_us, lanes.model.length_us)
+        if self.player is not None:
+            self.player.seek(lanes.playhead_us, exact=True)
 
     def _seeked(self, us: int) -> None:
+        """A click or drag on the timeline: keyframe seeks while dragging, exact on release."""
         self.preview.transport.set_time(us, self.timeline.lanes.model.length_us)
+        if self.player is not None:
+            self.player.seek(us, exact=not self.timeline.lanes.scrubbing)
+
+    def _scrub_ended(self, us: int) -> None:
+        if self.player is not None:
+            self.player.seek(us, exact=True)
 
     def step_us(self, delta_us: int) -> None:
         if not self.timeline.lanes.empty:
@@ -289,6 +346,9 @@ class EditorWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self.shortcuts.remove()
         self.indexer.cancel_all()
+        if self.player is not None:
+            view = self.player_view
+            self.player.shutdown(before_terminate=view.release if view is not None else lambda: None)
         self.doc.flush()
         self.save_prefs()
         self.session.close()

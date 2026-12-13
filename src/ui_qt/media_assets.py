@@ -44,15 +44,10 @@ class MediaAssets:
         self._cache: Dict[Tuple[str, str], Tuple[Tuple[str, int], object]] = {}
 
     def _file(self, media: Media, key: str) -> Optional[str]:
-        d = media.derived or {}
-        if not d.get(key) or d.get("source_sha") != media.fingerprint.head_tail_sha256 or \
-                not media.fingerprint.head_tail_sha256:
-            return None
         try:
-            path = os.path.join(str(self._project_dir()), str(d[key]))
+            return mi.derived_path(media, key, self._project_dir())
         except Exception:
             return None
-        return path if os.path.isfile(path) else None
 
     def _cached(self, media: Media, key: str, load):
         path = self._file(media, key)

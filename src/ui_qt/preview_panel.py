@@ -1,5 +1,6 @@
 """Preview area (plan 4.2): the frame (drop zone while the project has no media) and the
-transport bar. The player (libmpv) replaces the frame placeholder in P1-5."""
+transport bar. The player's picture (libmpv, P1-5) sits inside the frame at the canvas
+aspect; without a player the frame stays black and a banner says why."""
 import os
 from typing import List, Optional
 
@@ -81,15 +82,31 @@ class DropZone(W.DashedFrame):
 
 
 class FramePlaceholder(QWidget):
-    """The canvas-shaped preview frame (black) until the player arrives."""
+    """The canvas-shaped preview frame (black), holding the player's picture when there is one."""
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.aspect = (16, 9)
+        self.view: Optional[QWidget] = None
+
+    def set_view(self, view: QWidget) -> None:
+        self.view = view
+        view.setParent(self)
+        self._place()
+        view.show()
 
     def set_canvas(self, w: int, h: int) -> None:
         self.aspect = (w or 16, h or 9)
+        self._place()
         self.update()
+
+    def _place(self) -> None:
+        if self.view is not None:
+            self.view.setGeometry(*self.frame_rect())
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self._place()
 
     def frame_rect(self):
         aw, ah = self.aspect
@@ -169,9 +186,20 @@ class TransportBar(QFrame):
         self.timecode.setText(f'<span style="color:{C("text.primary")}">{cur} </span>'
                               f'<span style="color:{C("text.tertiary")}">/ {tot}</span>')
 
-    def set_enabled(self, on: bool) -> None:
-        for b in (self.prev, self.play, self.next, self.safe, self.fit):
+    def set_enabled(self, on: bool, can_play: bool = True) -> None:
+        """Frame steps move the playhead with or without a player; Play needs one. Safe area
+        and Fit stay off until their overlays exist."""
+        for b in (self.prev, self.next):
             b.setEnabled(on)
+        self.play.setEnabled(on and can_play)
+        for b in (self.safe, self.fit):
+            b.setEnabled(False)
+
+    def set_playing(self, playing: bool) -> None:
+        name, text = ("pause", "Pause") if playing else ("play", "Play")
+        self.play.setIcon(icons.icon(name, C("bg.app"), 14))
+        self.play.setToolTip(f"{text} · Space")
+        self.play.setAccessibleName(text)
 
 
 class PreviewPanel(QFrame):
@@ -186,6 +214,15 @@ class PreviewPanel(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        self.banner = QLabel()
+        self.banner.setObjectName("PreviewBanner")
+        self.banner.setWordWrap(True)
+        self.banner.setStyleSheet(f"#PreviewBanner {{ background: {C('toast.error.bg')};"
+                                  f" border: none; border-bottom: 1px solid {C('toast.error.border')};"
+                                  f" color: {C('danger.fg')}; padding: 8px 12px;"
+                                  f" font-size: {tokens.TYPE_SIZE['body']}px; }}")
+        self.banner.hide()
+        lay.addWidget(self.banner)
         self.stage = QWidget()
         self.stack = QStackedLayout(self.stage)
         empty = QWidget()
@@ -202,6 +239,14 @@ class PreviewPanel(QFrame):
         lay.addWidget(self.stage, 1)
         self.transport = TransportBar()
         lay.addWidget(self.transport)
+
+    def set_player_view(self, view: QWidget) -> None:
+        self.frame.set_view(view)
+
+    def show_problem(self, text: str) -> None:
+        """Full-width banner above the preview (plan 5.6); empty text hides it."""
+        self.banner.setText(text)
+        self.banner.setVisible(bool(text))
 
     def set_has_media(self, has_media: bool, canvas=(1920, 1080), total_us: int = 0) -> None:
         self.stack.setCurrentIndex(1 if has_media else 0)

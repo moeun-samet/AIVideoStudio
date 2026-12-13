@@ -260,3 +260,54 @@ def test_app_handles_missing_or_hostile_notices(tmp_path):
     inner.mkdir()
     assert licences.read_component_text({"text_file": "../secret.txt"}, inner) == ""
     assert licences.read_component_text({}, inner) == ""
+
+
+# ---------------------------------------------------------------- the Qt editor (P1-1a, T-L5/T-L6)
+NATIVE = ("libmpv", "FFmpeg libraries (used by libmpv)", "libplacebo", "FriBidi", "libass", "HarfBuzz", "FreeType")
+
+
+def test_pin_versions_and_exact_sources():
+    assert [mn.pin_version(t) for t in ("n9.1", "v0.42.0", "VER-2-15-0", "0.17.5", "v7.387.0")] == [
+        "9.1", "0.42.0", "2.15.0", "0.17.5", "7.387.0"]
+    assert mn.pin_source_url("https://github.com/mpv-player/mpv.git", "abc") == \
+        "https://github.com/mpv-player/mpv/archive/abc.tar.gz"
+    assert mn.pin_source_url("https://code.videolan.org/videolan/libplacebo.git", "abc") == \
+        "https://code.videolan.org/videolan/libplacebo/-/archive/abc/libplacebo-abc.tar.gz"
+    got = mn.probe_pin("ffmpeg")
+    assert got["version"] == "9.1" and got["source_url"].endswith(".tar.gz") and len(got["source_url"]) > 60
+
+
+def test_native_libraries_are_listed_only_when_bundled():
+    without = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: False})
+    assert not {c.name for c in without.components} & set(NATIVE)
+    with_ = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: True})
+    by = {c.name: c for c in with_.components}
+    assert set(NATIVE) <= set(by) and with_.problems == without.problems == []
+    mpv = by["libmpv"]
+    assert (mpv.version, mpv.license, mpv.kind) == ("0.42.0", "LGPL-2.1-or-later", "native-library")
+    assert "b0841e8c4d156b8403dc1876c4cbd9011eb583f3" in mpv.source_url and "re-sign" in mpv.notes
+    assert by["FFmpeg libraries (used by libmpv)"].version == "9.1"
+    for name in NATIVE:
+        assert by[name].texts, name
+
+
+def test_lgpl_binaries_need_a_replaceability_review():
+    native = _comp(name="libx", license="LGPL-2.1-or-later", kind="native-library")
+    assert any("replaceable-library review" in p for p in mn.check_policy([native], set()))
+    native.replaceable = "shared library"
+    assert mn.check_policy([native], set()) == []
+    qt = _comp(name="PySide6-Essentials", license="LGPL-3.0-only", top_level=["PySide6"], replaceable="shared libraries")
+    assert mn.check_policy([qt], set()) == []
+
+
+def test_qt_packages_use_their_lgpl_option():
+    import importlib.metadata as md
+    try:
+        md.distribution("PySide6-Essentials")
+    except md.PackageNotFoundError:
+        pytest.skip("PySide6 not installed")
+    report = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: True})
+    by = {c.name: c for c in report.components}
+    assert by["PySide6_Essentials"].license == by["shiboken6"].license == "LGPL-3.0-only"
+    assert by["PySide6_Essentials"].replaceable and "GNU LESSER GENERAL PUBLIC LICENSE" in by["PySide6_Essentials"].texts[0][1]
+    assert by["python-mpv"].license == "LGPL-2.1-or-later" and "mpv" in mn.spec_py_modules(SPEC_FILE)

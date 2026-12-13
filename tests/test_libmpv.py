@@ -138,3 +138,13 @@ def test_python_mpv_plays_through_the_loader():
     assert info["problems"] == [] and info["gpl"] is False
     assert info["ffmpeg_licence"].startswith("LGPL") and info["end_reason"] == "0"
     assert info["mpv_version"].startswith("mpv v" + pins.load()["mpv"]["tag"].lstrip("v"))
+
+
+def test_release_builds_bundle_libmpv_with_the_qt_editor():
+    spec = (ROOT / "packaging" / "AIVideoStudio.spec").read_text(encoding="utf-8")
+    assert '"mpv": "py"' in spec and "AIVS_LIBMPV_DIR" in spec and "raise SystemExit" in spec
+    build = (ROOT / "packaging" / "build_macos.sh").read_text(encoding="utf-8")
+    assert "requirements-qt.txt" in build and "build_libmpv.sh" in build and "check_native.py" in build
+    assert "rm -rf build dist" not in build                    # the libmpv build survives rebuilds
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "Frameworks/libmpv.2.dylib" in release and "Resources/mpv.py" in release

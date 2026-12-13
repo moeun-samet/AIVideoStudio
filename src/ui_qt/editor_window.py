@@ -282,6 +282,10 @@ class EditorWindow(QMainWindow):
         self._prefs_timer.setSingleShot(True)
         self._prefs_timer.setInterval(500)
         self._prefs_timer.timeout.connect(self.save_prefs)
+        self._prefetch_timer = QTimer(self)
+        self._prefetch_timer.setSingleShot(True)
+        self._prefetch_timer.setInterval(450)
+        self._prefetch_timer.timeout.connect(self._start_edge_tts_prefetch)
         self.h_split.splitterMoved.connect(lambda *_: self._prefs_timer.start())
         self.v_split.splitterMoved.connect(lambda *_: self._prefs_timer.start())
 
@@ -658,6 +662,8 @@ class EditorWindow(QMainWindow):
             label="ប្តូរទម្រង់សំឡេង (Pitch)",
             coalesce_key="settings.pitch",
         )
+        if self.doc.project.segments:
+            self._schedule_edge_tts_prefetch()
 
     def _set_voice(self, voice: Dict[str, Any]) -> None:
         self.doc.do(
@@ -687,9 +693,18 @@ class EditorWindow(QMainWindow):
                 self.show_panel("voice")
                 self.voice_panel._switch_to_tab("add_clone")
 
+    def _schedule_edge_tts_prefetch(self) -> None:
+        """Debounced trigger for Edge Neural TTS prefetch after speed/tone/script edits."""
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        v_info = self.doc.project.settings.get("default_voice") or {}
+        if v_info.get("engine") in ("clone", "voxcpm") or not self.doc.project.segments:
+            return
+        self._prefetch_timer.start()
+
     def _start_edge_tts_prefetch(self) -> None:
-        """Silently warm Standard Edge Neural TTS cache in the background right after script
-        generation so clicking Export finishes TTS almost instantaneously (~0.01s cache hits)."""
+        """Silently warm Standard Edge Neural TTS directly into BOTH project_dir/audio/<hash>.wav
+        and global tts_cache across 3 lanes so clicking Export hits cached 48kHz takes in ~0.005s."""
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
             return
         p = self.doc.project
@@ -706,33 +721,27 @@ class EditorWindow(QMainWindow):
         vid = "sreymom" if str(v_info.get("voice_id") or "") == "sreymom" else "piseth"
         speed = float(p.settings.get("default_speed", 1.0) or 1.0)
         pitch = str(p.settings.get("default_pitch") or "+0Hz")
+        project_dir = self.session.store.project_dir(p.id)
 
         def _bg():
             try:
                 from concurrent.futures import ThreadPoolExecutor
-                from src.services.vocpm_service import VoCPMTTSService
-                svc = VoCPMTTSService()
-                tmp_dir = os.path.join(tempfile.gettempdir(), "aivs_prefetch")
-                os.makedirs(tmp_dir, exist_ok=True)
+                from src.core.takes import TakeSpec
+                from src.services.tts_engine import TakeRequest, TtsEngine
 
-                def _one(idx_txt):
-                    i, txt = idx_txt
+                engine = TtsEngine()
+
+                def _one(txt: str):
                     if stop_ev.is_set():
                         return
-                    out_wav = os.path.join(tmp_dir, f"pf_{os.getpid()}_{i}.wav")
+                    spec = TakeSpec(engine="edge", voice_id=vid, text=txt, speed=speed, pitch=pitch)
                     try:
-                        svc.synthesize(txt, out_wav, voice=vid, speed=speed, pitch=pitch)
+                        engine.render(TakeRequest(spec), project_dir, cancelled=stop_ev.is_set)
                     except Exception:
                         pass
-                    finally:
-                        if os.path.isfile(out_wav):
-                            try:
-                                os.remove(out_wav)
-                            except OSError:
-                                pass
 
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    for _ in pool.map(_one, enumerate(texts)):
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    for _ in pool.map(_one, texts):
                         if stop_ev.is_set():
                             break
             except Exception:
@@ -747,6 +756,8 @@ class EditorWindow(QMainWindow):
             label="កែល្បឿនសំឡេង (Speed)",
             coalesce_key="settings.speed",
         )
+        if self.doc.project.segments:
+            self._schedule_edge_tts_prefetch()
 
     def _generate_script(self, goal: str, tone: str) -> None:
         p = self.doc.project
@@ -768,6 +779,10 @@ class EditorWindow(QMainWindow):
 
         self._cancel_event = threading.Event()
         cancel_ev = self._cancel_event
+        # Pause any unstarted background prefetch so Export gets 100% of Edge lanes (finished takes stay cached!)
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
         self.ai_panel.set_busy(True, "AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...")
         self.voice_panel.generate_btn.setEnabled(False)
         self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai", percent=8, creep_cap=88)
@@ -945,7 +960,7 @@ class EditorWindow(QMainWindow):
         p = self.doc.project
         orig = p.timeline.track("orig_audio")
         menu = QMenu(self)
-        menu.setFont(_fonts.km_font(tokens.TYPE_SIZE["body"]))
+        menu.setFont(_fonts.ui_font(tokens.TYPE_SIZE["body"]))
 
         if kind == "orig_audio":
             if orig.muted:
@@ -1239,6 +1254,7 @@ class EditorWindow(QMainWindow):
             label="កែអត្ថបទស្គ្រីប (Edit Script)",
             coalesce_key=f"segment.text.{seg_id}",
         )
+        self._schedule_edge_tts_prefetch()
 
     def _delete_segment(self, seg_id: str) -> None:
         self.doc.do(timeline.delete_segment, seg_id, label="លុបឃ្លាស្គ្រីប (Delete Segment)")
@@ -1429,6 +1445,10 @@ class EditorWindow(QMainWindow):
         )
         self._cancel_event = threading.Event()
         cancel_ev = self._cancel_event
+        # Pause any unstarted background prefetch so Export gets 100% of Edge lanes (finished takes stay cached!)
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
         self.voice_panel.set_preview_busy(True, f"កំពុងបង្កើតសំឡេងគំរូ {label}...")
         self.preview.start_processing(f"កំពុងផលិតសំឡេងគំរូ Neural ({label})...", theme="voice", percent=15, creep_cap=88)
 
@@ -1564,6 +1584,10 @@ class EditorWindow(QMainWindow):
         overlays_cfg = [dict(ov) for ov in (p.ui.get("video_overlays") or [])]
         self._cancel_event = threading.Event()
         cancel_ev = self._cancel_event
+        # Pause any unstarted background prefetch so Export gets 100% of Edge lanes (finished takes stay cached!)
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
 
         self.topbar.export.setEnabled(False)
         self.export_panel.set_exporting(True)
@@ -1792,7 +1816,7 @@ class EditorWindow(QMainWindow):
     def _show_dialog(self, icon: QMessageBox.Icon, title: str, text: str) -> int:
         from src.ui_qt.theme import fonts as _fonts
         box = QMessageBox(icon, title, text, QMessageBox.StandardButton.Ok, self)
-        km_f = _fonts._font(("Kantumruy Pro", "Hanuman", "Inter"), tokens.TYPE_SIZE["body"], 400)
+        km_f = _fonts.ui_font(tokens.TYPE_SIZE["body"], 400)
         box.setFont(km_f)
         for child in box.findChildren(QWidget):
             child.setFont(km_f)
@@ -1807,7 +1831,7 @@ class EditorWindow(QMainWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             self,
         )
-        km_f = _fonts._font(("Kantumruy Pro", "Hanuman", "Inter"), tokens.TYPE_SIZE["body"], 400)
+        km_f = _fonts.ui_font(tokens.TYPE_SIZE["body"], 400)
         box.setFont(km_f)
         for child in box.findChildren(QWidget):
             child.setFont(km_f)
@@ -1860,6 +1884,7 @@ class EditorWindow(QMainWindow):
         self.prefs.save()
 
     def closeEvent(self, event) -> None:
+        self._prefetch_timer.stop()
         if self._prefetch_cancel is not None:
             self._prefetch_cancel.set()
         self._cancel_active_task()

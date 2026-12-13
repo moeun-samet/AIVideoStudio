@@ -257,8 +257,8 @@ class ScanOverlay(QWidget):
             pct = self.current_percent()
             pct_text = f"{pct}%"
 
-            # Clean Khmer+Latin font (weight 400 avoids Windows faux-bold distortion on Hanuman)
-            msg_font = fonts._font(("Kantumruy Pro", "Hanuman", "Inter"), tokens.TYPE_SIZE["body"], 400)
+            # Clean Khmer+Latin font (Inter + Hanuman Regular — avoids thin variable font / faux-bold)
+            msg_font = fonts.ui_font(tokens.TYPE_SIZE["body"], 400)
             pct_font = fonts.mono_font(tokens.TYPE_SIZE["body"], 700)
 
             p.setFont(pct_font)

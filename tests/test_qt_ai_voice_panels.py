@@ -462,3 +462,46 @@ def test_khmer_export_filename_voice_quick_switch_and_clean_ocr(qtbot, tmp_path)
     win.export_panel.voice_seg.button("piseth").click()
     assert win.doc.project.settings["default_voice"]["voice_id"] == "piseth"
     assert "ពិសិដ្ឋ" in win.voice_panel.active_voice_lbl.full_text
+
+
+def test_khmer_tooltip_popup_fonts_and_direct_48khz_studio_tts(qapp, tmp_path, monkeypatch):
+    import subprocess
+    import wave
+    from PySide6.QtWidgets import QToolTip
+    from src.services import tts_engine
+    from src.services.vocpm_service import VoCPMTTSService
+    from src.ui_qt.theme import qss
+    from src.utils.ffmpeg_utils import get_ffmpeg_binary
+
+    # 1. Theme binds bundled Inter + Hanuman font stack to QToolTip, QMenu, QComboBox popup & QListWidget
+    qss.apply_theme(qapp)
+    tip_fams = QToolTip.font().families()
+    assert "Inter" in tip_fams and "Hanuman" in tip_fams
+    css = qss.stylesheet()
+    assert 'QToolTip {' in css and '"Hanuman"' in css
+    assert 'QComboBox QAbstractItemView, QListWidget' in css
+
+    # 2. _convert_mp3_to_wav writes direct 48kHz mono s16 PCM WAV so level_to_take skips 2nd FFmpeg spawn!
+    ff = get_ffmpeg_binary()
+    sample_mp3 = str(tmp_path / "sample.mp3")
+    out_wav = str(tmp_path / "studio48k.wav")
+    subprocess.run(
+        [ff, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.6", "-b:a", "96k", sample_mp3],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+    )
+    svc = VoCPMTTSService()
+    svc._convert_mp3_to_wav(sample_mp3, out_wav, eff_speed=1.0, male_shift=False, boost_clarity=True)
+    with wave.open(out_wav, "rb") as w:
+        assert w.getframerate() == 48_000
+        assert w.getnchannels() == 1
+        assert w.getsampwidth() == 2
+
+    # Verify level_to_take processes the 48kHz WAV purely in-memory with ZERO FFmpeg subprocess calls!
+    def fail_if_ffmpeg_called(*args, **kwargs):
+        raise AssertionError("level_to_take should not spawn a 2nd FFmpeg on 48kHz mono WAV!")
+
+    monkeypatch.setattr(tts_engine.subprocess, "run", fail_if_ffmpeg_called)
+    take_dst = tmp_path / "take.wav"
+    dur_us, peak_dbfs = tts_engine.level_to_take(out_wav, take_dst)
+    assert dur_us >= 500_000 and peak_dbfs is not None
+    assert take_dst.is_file()

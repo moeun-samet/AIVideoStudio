@@ -13,6 +13,7 @@ from src.utils.platform_utils import IS_MAC, IS_WINDOWS, ensure_executable, extr
 
 _FFMPEG_BIN_CACHE: Optional[str] = None
 _PROBE_CACHE: Dict[tuple, Dict[str, Any]] = {}
+_PROBE_MEDIA_CACHE: Dict[tuple, Dict[str, Any]] = {}
 _HW_ENCODER_CACHE: Optional[Dict[str, Any]] = None
 
 
@@ -127,7 +128,7 @@ def detect_hardware_encoder(force_refresh: bool = False) -> Dict[str, Any]:
         ]
     else:
         hw_candidates = [
-            ("h264_nvenc", "NVIDIA NVENC GPU", ["-preset", "p2", "-profile:v", "high", "-g", "60", "-rc", "vbr", "-cq", "21", "-b:v", "0"]),
+            ("h264_nvenc", "NVIDIA NVENC GPU", ["-preset", "p1", "-profile:v", "high", "-g", "60", "-rc", "vbr", "-cq", "21", "-b:v", "0"]),
             ("h264_qsv", "Intel QuickSync GPU", ["-preset", "veryfast", "-global_quality", "22"]),
             ("h264_amf", "AMD AMF GPU", ["-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "22"]),
         ]
@@ -291,7 +292,15 @@ def parse_ffmpeg_info(stderr_output: str) -> Dict[str, Any]:
 
 
 def probe_media(path: str) -> Optional[Dict[str, Any]]:
-    """`parse_ffmpeg_info` for a file, or None when FFmpeg cannot read it."""
+    """`parse_ffmpeg_info` for a file (cached by path + mtime + size), or None when unreadable."""
+    cache_key = None
+    try:
+        st = os.stat(path)
+        cache_key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+        if cache_key in _PROBE_MEDIA_CACHE:
+            return dict(_PROBE_MEDIA_CACHE[cache_key])
+    except Exception:
+        cache_key = None
     try:
         res = subprocess.run(
             [get_ffmpeg_binary(), "-hide_banner", "-i", path],
@@ -303,6 +312,10 @@ def probe_media(path: str) -> Optional[Dict[str, Any]]:
     info = parse_ffmpeg_info(res.stderr)
     if not info["has_video"] and not info["has_audio"]:
         return None
+    if cache_key is not None:
+        if len(_PROBE_MEDIA_CACHE) > 64:
+            _PROBE_MEDIA_CACHE.clear()
+        _PROBE_MEDIA_CACHE[cache_key] = dict(info)
     return info
 
 

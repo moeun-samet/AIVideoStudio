@@ -9,7 +9,7 @@ height is set by the text widgets themselves (QTextBlockFormat).
 from string import Template
 
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QToolTip
 
 from src.ui_qt.theme import fonts, tokens
 
@@ -40,10 +40,11 @@ def _vars() -> dict:
 
 QSS_TEMPLATE = Template("""
 QWidget { color: $text_primary; font-size: ${body}px; }
-QMainWindow, QDialog, QMessageBox { background: $bg_app; font-family: "Kantumruy Pro", "Khmer OS Battambang", "Hanuman", "Inter", "Leelawadee UI", sans-serif; }
-QMessageBox QLabel { color: $text_primary; font-family: "Kantumruy Pro", "Khmer OS Battambang", "Hanuman", "Leelawadee UI", sans-serif; font-size: 13px; }
+QMainWindow, QDialog, QMessageBox, QStatusBar { background: $bg_app; font-family: "Inter", "Hanuman", "Kantumruy Pro", sans-serif; }
+QMessageBox QLabel { color: $text_primary; font-family: "Inter", "Hanuman", "Kantumruy Pro", sans-serif; font-size: 13px; }
 QToolTip { background: $bg_hover; color: $text_primary; border: 1px solid $toast_border;
-           border-radius: ${r_control}px; padding: 4px 8px; }
+           border-radius: ${r_control}px; padding: 4px 8px;
+           font-family: "Inter", "Hanuman", "Kantumruy Pro", sans-serif; font-size: ${meta}px; }
 
 QPushButton { min-height: 30px; max-height: 32px; padding: 0 12px; border-radius: ${r_control}px;
               font-size: ${body}px; }
@@ -81,10 +82,12 @@ QPlainTextEdit, QTextEdit { padding: 8px 10px; }
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus { border-color: $accent; }
 QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled {
     background: $bg_panel; border-color: $border_subtle; color: $text_disabled; }
-QComboBox QAbstractItemView { background: $bg_surface; color: $text_primary;
-                              border: 1px solid $border_default;
-                              selection-background-color: $bg_active;
-                              selection-color: $text_primary; outline: none; }
+QComboBox QAbstractItemView, QListWidget, QListView, QTreeWidget, QTableWidget {
+    background: $bg_surface; color: $text_primary;
+    border: 1px solid $border_default;
+    selection-background-color: $bg_active;
+    selection-color: $text_primary; outline: none;
+    font-family: "Inter", "Hanuman", "Kantumruy Pro", sans-serif; }
 
 QCheckBox { spacing: 8px; color: $text_primary; }
 QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px;
@@ -112,7 +115,8 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 
 QSplitter::handle { background: $border_default; }
 QSplitter::handle:hover { background: $accent; }
-QMenu { background: $bg_surface; color: $text_primary; border: 1px solid $border_default; padding: 4px; }
+QMenu { background: $bg_surface; color: $text_primary; border: 1px solid $border_default;
+        padding: 4px; font-family: "Inter", "Hanuman", "Kantumruy Pro", sans-serif; }
 QMenu::item { padding: 6px 12px; border-radius: 4px; }
 QMenu::item:selected { background: $bg_hover; }
 """)
@@ -151,11 +155,49 @@ def palette() -> QPalette:
     return p
 
 
+def _apply_app_fonts(app: QApplication) -> None:
+    """Bind the bundled Inter + Hanuman Khmer font stack to every Qt widget/popup class so
+    Windows never falls back to Segoe UI -> MS Sans Serif (garbled Khmer glyphs) on tooltips,
+    context menus, combo popups, or dialogs."""
+    ui_f = fonts.ui_font()
+    tip_f = fonts.ui_font(tokens.TYPE_SIZE["meta"])
+    app.setFont(ui_f)
+    for cls_name in (
+        "QWidget",
+        "QMenu",
+        "QMenuBar",
+        "QAbstractItemView",
+        "QListView",
+        "QListWidget",
+        "QTreeView",
+        "QTreeWidget",
+        "QTableView",
+        "QTableWidget",
+        "QComboBox",
+        "QMessageBox",
+        "QDialog",
+        "QTipLabel",
+        "QLabel",
+        "QPushButton",
+        "QToolButton",
+        "QCheckBox",
+        "QRadioButton",
+        "QLineEdit",
+        "QTextEdit",
+        "QPlainTextEdit",
+        "QTabBar",
+        "QGroupBox",
+        "QStatusBar",
+    ):
+        app.setFont(ui_f, cls_name)
+    QToolTip.setFont(tip_f)
+
+
 def apply_theme(app: QApplication) -> fonts.FontReport:
     """Register the fonts and set the app font, palette and stylesheet."""
     report = fonts.register_fonts()
     app.setStyle("Fusion")          # same widget metrics under the QSS on Windows and macOS
-    app.setFont(fonts.ui_font())
+    _apply_app_fonts(app)
     app.setPalette(palette())
     app.setStyleSheet(stylesheet())
     return report
@@ -165,5 +207,6 @@ def refresh_app_theme(app: QApplication | None = None) -> None:
     """Re-apply palette and stylesheet to the running QApplication after token customisation."""
     inst = app if app is not None else QApplication.instance()
     if isinstance(inst, QApplication):
+        _apply_app_fonts(inst)
         inst.setPalette(palette())
         inst.setStyleSheet(stylesheet())

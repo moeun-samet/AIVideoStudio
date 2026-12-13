@@ -327,10 +327,12 @@ def package_components(dists: Dict[str, object], overrides: Dict[str, dict]) -> 
         ov = overrides.get(key, {})
         if ov.get("license"):
             expr, raw = ov["license"], f"{raw} (overridden: {ov.get('reason', '')})".strip()
-        texts = _dist_licence_texts(dist)
+        # The licence we chose (override) comes first, then what the package ships.
+        texts = []
         for rel in ov.get("license_files", []):
             path = ROOT / rel
             texts.append((path.name, path.read_text(encoding="utf-8", errors="replace")))
+        texts += _dist_licence_texts(dist)
         out.append(Component(
             name=name,
             version=dist.version,

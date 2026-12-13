@@ -34,6 +34,8 @@ The script ends by running `check_native.py`, which fails the build unless:
 
 Only the build prefix is searched for dependencies (`PKG_CONFIG_LIBDIR`, FFmpeg `--disable-autodetect`), so Homebrew libraries never leak in. To rebuild single steps on top of an earlier run, use for example `ONLY="mpv"`.
 
+`packaging/build_macos.sh` builds it the same way when `build/thirdparty-macos/out` has none, checks it with the gate, and bundles it on Apple Silicon. The dylibs go to `Contents/Frameworks`, python-mpv goes to `Contents/Resources/mpv.py` as source, and the notices list every library with its exact-source archive. The frozen smoke test plays through the bundled copy.
+
 When run from source, the app finds the build in `build/thirdparty-macos/out/lib`, or in `AIVS_LIBMPV_DIR` when that is set (`src/utils/libmpv.py`). CI builds it on the macOS job, cached until the pins, scripts or patches change. It runs the gate there, and the tests and the smoke test then use the build.
 
 ### What is built

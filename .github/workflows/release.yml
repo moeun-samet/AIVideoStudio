@@ -154,6 +154,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Apple Silicon builds bundle the Qt editor with our LGPL libmpv; build_macos.sh builds it
+      # when this cache (shared with ci.yml) has none for the current pins and scripts.
+      - name: Restore libmpv build
+        if: runner.arch == 'ARM64'
+        uses: actions/cache@v4
+        with:
+          path: build/thirdparty-macos/out
+          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', 'packaging/thirdparty/requirements-build.txt') }}
+
       - name: Import signing certificate into a temporary keychain
         if: env.MAC_CERT_P12_BASE64 != ''
         run: |
@@ -189,6 +198,15 @@ jobs:
             [[ -f "$f" ]] || { ls -la "$MNT"; echo "::error::Missing: $f"; exit 1; }
           done
           echo "Licences OK"
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            # Qt editor: our libmpv as separate dylibs, python-mpv (LGPL) as .py source
+            APPC="$MNT/AI Video Studio.app/Contents"
+            for f in "$APPC/Frameworks/libmpv.2.dylib" "$APPC/Resources/mpv.py"; do
+              [[ -e "$f" ]] || { echo "::error::Missing: $f"; exit 1; }
+            done
+            grep -q '"libmpv"' "$RES/licenses/notices.json" || { echo "::error::libmpv not in notices"; exit 1; }
+            echo "libmpv OK"
+          fi
           ditto "$MNT/AI Video Studio.app" "$HOME/Applications/AI Video Studio.app"
           hdiutil detach "$MNT"
           "$HOME/Applications/AI Video Studio.app/Contents/MacOS/AIVideoStudio" --smoke-test

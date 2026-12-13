@@ -2,7 +2,7 @@
 """
 Cross-platform PyInstaller spec (onedir). Build from the project root:
 
-    pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/AIVideoStudio.spec
+    pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/AIVideoStudio.spec
 
 Windows -> dist/AIVideoStudio/AIVideoStudio.exe
 macOS   -> dist/AI Video Studio.app
@@ -89,6 +89,27 @@ hiddenimports += h
 if not ffmpeg_files:
     raise SystemExit("imageio-ffmpeg binary not found: pip install imageio-ffmpeg in the build env")
 
+# ---------------------------------------------------------------- the Qt editor (beta)
+# Bundled when the build env has PySide6 (requirements-qt.txt): then our own LGPL libmpv must
+# be bundled too (packaging/thirdparty; AIVS_LIBMPV_DIR or the default build output). The
+# libraries stay separate files (onedir), so users can replace them (LGPL).
+try:
+    import PySide6  # noqa: F401
+    HAS_QT = True
+except ImportError:
+    HAS_QT = False
+if HAS_QT:
+    default = ROOT / "build" / ("thirdparty-windows/out/bin" if IS_WIN else "thirdparty-macos/out/lib")
+    LIBMPV_DIR = Path(os.environ.get("AIVS_LIBMPV_DIR") or default)
+    lib_glob = "*.dll" if IS_WIN else "*.dylib"
+    libmpv_name = "libmpv-2.dll" if IS_WIN else "libmpv.2.dylib"
+    if not (LIBMPV_DIR / libmpv_name).is_file():
+        raise SystemExit(f"PySide6 is installed but {LIBMPV_DIR / libmpv_name} is missing: build it with "
+                         f"packaging/thirdparty (see its README), or leave requirements-qt.txt out")
+    for lib in sorted(LIBMPV_DIR.glob(lib_glob)):
+        binaries.append((str(lib), "."))
+    hiddenimports += ["mpv"]
+
 datas += collect_data_files("google.genai")
 datas += copy_metadata("google.genai")
 hiddenimports += collect_submodules("google.genai")
@@ -112,9 +133,10 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=EXCLUDES,
-    # LGPL: edge-tts ships as plain .py files (not inside the PYZ archive) so users can replace
-    # it with a modified version. packaging/make_notices.py --check enforces this.
-    module_collection_mode={"edge_tts": "py", "edge_playback": "py"},
+    # LGPL: edge-tts and python-mpv ship as plain .py files (not inside the PYZ archive) so
+    # users can replace them with a modified version. packaging/make_notices.py --check
+    # enforces this.
+    module_collection_mode={"edge_tts": "py", "edge_playback": "py", "mpv": "py"},
     noarchive=False,
     optimize=0,
 )

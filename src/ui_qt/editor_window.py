@@ -519,7 +519,99 @@ class EditorWindow(QMainWindow):
             self.doc.import_paths(paths)
 
     def _export(self) -> None:
-        QMessageBox.information(self, "នាំចេញ (Export)", EXPORT_LATER)
+        p = self.doc.project
+        primary = timeline.primary_media(p)
+        if primary is None or not primary.path or not os.path.isfile(primary.path):
+            QMessageBox.warning(self, "នាំចេញ (Export)", "សូមនាំចូលវីដេអូជាមុនសិន។")
+            return
+        if not p.segments:
+            QMessageBox.information(
+                self,
+                "នាំចេញ (Export)",
+                "មិនទាន់មានស្គ្រីបអត្ថាធិប្បាយទេ។ សូមចូលផ្ទាំង AI ដើម្បីបង្កើតស្គ្រីបជាមុនសិន។",
+            )
+            return
+
+        from src.core.constants import ASSETS_DIR, DEFAULT_OUTPUT_DIR
+        safe_title = "".join(c for c in (p.title or "AIVideo_Export") if c.isalnum() or c in " _-").strip() or "AIVideo_Export"
+        os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
+        default_out = os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.mp4")
+        out_path, _ = QFileDialog.getSaveFileName(self, "នាំចេញវីដេអូ (Export MP4)", default_out, "MP4 Video (*.mp4)")
+        if not out_path:
+            return
+
+        # Build v1-compatible segment rows from the timeline
+        vc_by_seg = {vc.segment: vc for vc in p.timeline.voice.clips}
+        sc_by_seg = {sc.segment: sc for sc in p.timeline.sub.clips}
+        total_us = max(1_000_000, timeline.timeline_length(p))
+        rows = []
+        for idx, seg in enumerate(p.segments):
+            vc = vc_by_seg.get(seg.id)
+            sc = sc_by_seg.get(seg.id)
+            start_us = vc.start_us if vc else (sc.start_us if sc else 0)
+            end_us = sc.end_us if sc else min(total_us, start_us + 4_000_000)
+            rows.append({
+                "start": timecode.format_cc(start_us),
+                "end": timecode.format_cc(max(start_us + 500_000, end_us)),
+                "text": seg.text,
+            })
+
+        v_info = p.settings.get("default_voice") or {}
+        vid = str(v_info.get("voice_id") or "piseth")
+        vlabel = str(v_info.get("label") or ("ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"))
+        speed = float(p.settings.get("default_speed", 1.0) or 1.0)
+        pitch = str(p.settings.get("default_pitch") or "+0Hz")
+        gen = p.generation or {}
+        goal = str(gen.get("goal") or "")
+        tone = str(gen.get("tone") or "")
+        cfg = dict(self.config) if isinstance(self.config, dict) else {}
+
+        self.topbar.export.setEnabled(False)
+        self.ai_panel.status_label.setText("កំពុងផលិតសំឡេង និងនាំចេញវីដេអូ MP4...")
+
+        def work():
+            from src.core.voice_manager import voice_manager
+            from src.services.studio_export import StudioCallbacks, StudioExport, StudioExportRequest
+            from src.services.tts_engine import TtsEngine
+            from src.utils.ffmpeg_utils import get_ffmpeg_binary
+
+            narration_tmp = os.path.join(tempfile.gettempdir(), f"aivs_qt_master_{p.id}.wav")
+            req = StudioExportRequest(
+                project_id=p.id,
+                title=p.title or safe_title,
+                video_path=primary.path,
+                segments=rows,
+                script_text="\n".join(r["text"] for r in rows),
+                output_video=out_path,
+                narration_path=narration_tmp,
+                goal=goal,
+                tone=tone,
+                voice_label=vlabel,
+                voice_id="clone" if v_info.get("engine") == "clone" else vid,
+                speed=speed,
+                pitch=pitch,
+                config=cfg,
+                profiles=voice_manager.get_all(),
+                fonts_dir=str(ASSETS_DIR / "fonts"),
+                ffmpeg=get_ffmpeg_binary(),
+            )
+            return StudioExport(store=self.session.store, engine=TtsEngine()).run(req, StudioCallbacks())
+
+        def on_done(res):
+            self.topbar.export.setEnabled(self.doc.has_media)
+            self.ai_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
+            QMessageBox.information(
+                self,
+                "នាំចេញជោគជ័យ (Export Complete)",
+                f"បាននាំចេញវីដេអូរួចរាល់!\n{res.output}",
+            )
+
+        def on_error(exc: Exception):
+            self.topbar.export.setEnabled(self.doc.has_media)
+            self.ai_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
+            self._message("error", f"នាំចេញមិនបាន៖ {exc}")
+
+        call_async(work, on_done, on_error)
 
     def _message(self, kind: str, text: str) -> None:
         if kind == "error":

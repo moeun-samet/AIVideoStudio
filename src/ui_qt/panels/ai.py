@@ -111,8 +111,8 @@ class AiPanel(Panel):
 
         self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
         self.goal_edit.setPlaceholderText("សរសេរគោលបំណងវីដេអូ ឬប្រធានបទដែលចង់ឱ្យ AI អត្ថាធិប្បាយ...")
-        self.goal_edit.setMinimumHeight(96)
-        self.goal_edit.setMaximumHeight(168)
+        self.goal_edit.setMinimumHeight(76)
+        self.goal_edit.setMaximumHeight(124)
         self.goal_edit.edited.connect(self._on_goal_edited)
         lay.addWidget(self.goal_edit)
 
@@ -132,26 +132,33 @@ class AiPanel(Panel):
         self.tone_hint = W.label("", tokens.TYPE_SIZE["meta"], 400, "text.secondary")
         self.tone_hint.setWordWrap(True)
         lay.addWidget(self.tone_hint)
+        lay.addStretch(1)
 
-        lay.addSpacing(4)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
 
-        # 3. Generate button & status
+        # 3. Pinned footer with Generate button & status (always visible without scrolling)
+        outer.addWidget(W.divider(False))
+        footer = QWidget()
+        footer.setStyleSheet("background: transparent;")
+        foot_lay = QVBoxLayout(footer)
+        foot_lay.setContentsMargins(16, 10, 16, 12)
+        foot_lay.setSpacing(6)
+
         self.generate_btn = W.primary_button("បង្កើតស្គ្រីប AI (Generate Script)", height=36)
         self.generate_btn.clicked.connect(self._on_generate_clicked)
-        lay.addWidget(self.generate_btn)
+        foot_lay.addWidget(self.generate_btn)
 
         self.status_label = W.label(
-            "នាំចូលវីដេអូ រួចកំណត់គោលបំណង និងទម្រង់សំឡេង ដើម្បីឱ្យ AI សរសេរស្គ្រីប។",
+            "កំណត់គោលបំណង និងទម្រង់សំឡេង រួចចុចបង្កើតស្គ្រីប។",
             tokens.TYPE_SIZE["meta"],
             400,
             "text.secondary",
         )
         self.status_label.setWordWrap(True)
-        lay.addWidget(self.status_label)
-        lay.addStretch(1)
+        foot_lay.addWidget(self.status_label)
+        outer.addWidget(footer)
 
-        scroll.setWidget(content)
-        outer.addWidget(scroll)
         self._refresh_tone_hint(self.tone_combo.currentText())
 
     # getters ----------------------------------------------------------

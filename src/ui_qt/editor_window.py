@@ -136,6 +136,31 @@ def _prepare_export_fonts_dir() -> str:
         return str(src_dir)
 
 
+def _safe_filename(name: str, fallback: str = "AIVideo_Export") -> str:
+    """Sanitize a Windows/macOS filename while keeping ALL Khmer letters, vowels & coeng intact."""
+    import re
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", str(name or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned or fallback
+
+
+def _notify_windows_shell_file(path: str) -> None:
+    """Tell Windows Explorer to immediately refresh the file icon & generate a video thumbnail."""
+    if sys.platform != "win32" or not path:
+        return
+    try:
+        import ctypes
+        SHCNE_UPDATEITEM = 0x00002000
+        SHCNE_UPDATEDIR = 0x00001000
+        SHCNF_PATHW = 0x0005
+        abs_p = os.path.abspath(path)
+        shell32 = ctypes.windll.shell32
+        shell32.SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, ctypes.c_wchar_p(abs_p), None)
+        shell32.SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, ctypes.c_wchar_p(os.path.dirname(abs_p)), None)
+    except Exception:
+        pass
+
+
 def _sizes(value, count: int, default):
     if isinstance(value, list) and len(value) == count and all(isinstance(v, int) and v >= 0 for v in value):
         return value
@@ -309,6 +334,7 @@ class EditorWindow(QMainWindow):
         self.edit_video_panel.deleteSubtitleRequested.connect(self._delete_subtitle_at_playhead)
         self.export_panel.aspectChanged.connect(self._set_aspect)
         self.export_panel.origAudioChanged.connect(self._set_orig_audio)
+        self.export_panel.voiceQuickChosen.connect(self._on_export_voice_quick_chosen)
         self.export_panel.exportRequested.connect(self._export)
         self.export_panel.cancelRequested.connect(self._cancel_active_task)
         self.settings_panel.keysSaved.connect(self._save_api_keys)
@@ -328,6 +354,7 @@ class EditorWindow(QMainWindow):
         self._sound_audio = None
         self._has_user_edits = False
         self._cancel_event: Optional[threading.Event] = None
+        self._prefetch_cancel: Optional[threading.Event] = None
         self._voxcpm_installer = None
         self._avatar_demo_timer = QTimer(self)
         self._avatar_demo_timer.setSingleShot(True)
@@ -639,6 +666,79 @@ class EditorWindow(QMainWindow):
             label="ប្តូរសំឡេង (Voice)",
             coalesce_key="settings.voice",
         )
+        if (voice or {}).get("engine") == "edge" and self.doc.project.segments:
+            self._start_edge_tts_prefetch()
+
+    def _on_export_voice_quick_chosen(self, key: str) -> None:
+        if key in ("piseth", "sreymom"):
+            self.voice_panel._switch_to_tab("edge")
+            idx = self.voice_panel.std_combo.findData(key)
+            if idx >= 0:
+                self.voice_panel.std_combo.setCurrentIndex(idx)
+            label = "ពិសិដ្ឋ" if key == "piseth" else "ស្រីមុំ"
+            gender = "male" if key == "piseth" else "female"
+            self._set_voice({"engine": "edge", "voice_id": key, "label": label, "gender": gender})
+        elif key == "clone":
+            if self.voice_panel._clone_profiles:
+                self.voice_panel._switch_to_tab("clone")
+                self._set_voice(self.voice_panel.current_voice())
+            else:
+                self.rail.select("voice")
+                self.show_panel("voice")
+                self.voice_panel._switch_to_tab("add_clone")
+
+    def _start_edge_tts_prefetch(self) -> None:
+        """Silently warm Standard Edge Neural TTS cache in the background right after script
+        generation so clicking Export finishes TTS almost instantaneously (~0.01s cache hits)."""
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        p = self.doc.project
+        v_info = p.settings.get("default_voice") or {}
+        if v_info.get("engine") in ("clone", "voxcpm"):
+            return
+        texts = [str(s.text or "").strip() for s in p.segments if str(s.text or "").strip()]
+        if not texts:
+            return
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
+        stop_ev = threading.Event()
+        self._prefetch_cancel = stop_ev
+        vid = "sreymom" if str(v_info.get("voice_id") or "") == "sreymom" else "piseth"
+        speed = float(p.settings.get("default_speed", 1.0) or 1.0)
+        pitch = str(p.settings.get("default_pitch") or "+0Hz")
+
+        def _bg():
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                from src.services.vocpm_service import VoCPMTTSService
+                svc = VoCPMTTSService()
+                tmp_dir = os.path.join(tempfile.gettempdir(), "aivs_prefetch")
+                os.makedirs(tmp_dir, exist_ok=True)
+
+                def _one(idx_txt):
+                    i, txt = idx_txt
+                    if stop_ev.is_set():
+                        return
+                    out_wav = os.path.join(tmp_dir, f"pf_{os.getpid()}_{i}.wav")
+                    try:
+                        svc.synthesize(txt, out_wav, voice=vid, speed=speed, pitch=pitch)
+                    except Exception:
+                        pass
+                    finally:
+                        if os.path.isfile(out_wav):
+                            try:
+                                os.remove(out_wav)
+                            except OSError:
+                                pass
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    for _ in pool.map(_one, enumerate(texts)):
+                        if stop_ev.is_set():
+                            break
+            except Exception:
+                pass
+
+        threading.Thread(target=_bg, name="edge-tts-prefetch", daemon=True).start()
 
     def _set_speed(self, speed: float) -> None:
         self.doc.do(
@@ -713,7 +813,7 @@ class EditorWindow(QMainWindow):
                     last_err = exc
 
             if groq_key and not cancel_ev.is_set():
-                self._processProgress.emit(24, "Groq AI កំពុងរៀបចំ Script តាមទម្រង់សំឡេង...")
+                self._processProgress.emit(24, "Groq AI កំពុងអានរូបភាពវីដេអូ និងរៀបរៀង Script...")
                 from src.services.groq_service import GroqScriptGenerator
                 gen = GroqScriptGenerator(api_key=groq_key)
                 data = gen.generate_script(
@@ -721,6 +821,7 @@ class EditorWindow(QMainWindow):
                     video_duration_sec=duration_sec,
                     tone=tone,
                     voice_gender=gender,
+                    video_path=video_path or None,
                     progress_cb=emit_ai_msg,
                     cancel_check=cancel_ev.is_set,
                 )
@@ -750,6 +851,7 @@ class EditorWindow(QMainWindow):
                 tone=tone,
                 label="បង្កើតស្គ្រីប AI (Generate Script)",
             )
+            self._start_edge_tts_prefetch()
 
         def on_error(exc: Exception):
             self._cancel_event = None
@@ -774,7 +876,8 @@ class EditorWindow(QMainWindow):
 
     def _on_process_progress(self, pct: int, msg: str) -> None:
         p_val = pct if pct >= 0 else None
-        self.preview.update_processing(msg, percent=p_val)
+        cap = min(96, pct + 10) if (pct is not None and pct >= 0) else None
+        self.preview.update_processing(msg, percent=p_val, creep_cap=cap)
         self.ai_panel.set_progress(pct, msg)
         self.export_panel.set_progress(pct, msg)
 
@@ -1179,7 +1282,7 @@ class EditorWindow(QMainWindow):
         from src.core.constants import DEFAULT_OUTPUT_DIR
         from src.services.subtitle_renderer import legacy_srt
 
-        safe_title = "".join(c for c in (p.title or "subtitles") if c.isalnum() or c in " _-").strip() or "subtitles"
+        safe_title = _safe_filename(p.title or "subtitles", fallback="subtitles")
         os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
         out_srt, _ = QFileDialog.getSaveFileName(
             self, "នាំចេញឯកសារ .SRT", os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.srt"), "SubRip (*.srt)"
@@ -1408,8 +1511,8 @@ class EditorWindow(QMainWindow):
             )
             return
 
-        from src.core.constants import ASSETS_DIR, DEFAULT_OUTPUT_DIR
-        safe_title = "".join(c for c in (p.title or "AIVideo_Export") if c.isalnum() or c in " _-").strip() or "AIVideo_Export"
+        from src.core.constants import DEFAULT_OUTPUT_DIR
+        safe_title = _safe_filename(p.title or "AIVideo_Export")
         os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
         default_out = os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.mp4")
         out_path, _ = QFileDialog.getSaveFileName(self, "នាំចេញវីដេអូ (Export MP4)", default_out, "MP4 Video (*.mp4)")
@@ -1464,8 +1567,14 @@ class EditorWindow(QMainWindow):
 
         self.topbar.export.setEnabled(False)
         self.export_panel.set_exporting(True)
-        self.ai_panel.status_label.setText("កំពុងផលិតសំឡេង និងនាំចេញវីដេអូ MP4...")
-        self.preview.start_processing("កំពុងផលិតសំឡេង Neural និងនាំចេញវីដេអូ MP4...", theme="export", percent=3, creep_cap=94)
+        is_clone_voice = v_info.get("engine") in ("clone", "voxcpm")
+        start_msg = (
+            f"កំពុងផលិតសំឡេង Clone ({vlabel}) និងនាំចេញវីដេអូ MP4..."
+            if is_clone_voice
+            else f"កំពុងផលិតសំឡេង {vlabel} (Neural TTS លឿន) និងនាំចេញវីដេអូ MP4..."
+        )
+        self.ai_panel.status_label.setText(start_msg)
+        self.preview.start_processing(start_msg, theme="export", percent=2, creep_cap=16)
 
         # Render custom text/badge overlays to a crisp full-res RGBA PNG on the GUI thread (QPainter/QFont safe)
         aspect_val = str((p.settings.get("canvas") or {}).get("aspect", "original")).lower()
@@ -1495,6 +1604,7 @@ class EditorWindow(QMainWindow):
             avatar_sprites_pack = prerender_avatar_sprites(avatar_cfg, out_w, out_h)
 
         def work():
+            import shutil
             import subprocess
             from src.core.voice_manager import voice_manager
             from src.services.studio_export import StudioCallbacks, StudioExport, StudioExportRequest
@@ -1506,18 +1616,26 @@ class EditorWindow(QMainWindow):
             ffmpeg_bin = get_ffmpeg_binary()
             narration_tmp = os.path.join(tempfile.gettempdir(), f"aivs_qt_master_{p.id}.wav")
             has_avatar = bool(avatar_cfg.get("enabled"))
+            # Stage final MP4 inside %TEMP% first, then atomically move to out_path so Windows Explorer
+            # NEVER caches a blank icon on an unfinished 0-byte file and generates the video thumbnail immediately!
+            staged_final = os.path.join(tempfile.gettempdir(), f"aivs_qt_final_{p.id}.mp4")
             render_target = (
                 os.path.join(tempfile.gettempdir(), f"aivs_qt_base_{p.id}.mp4")
                 if has_avatar
-                else out_path
+                else staged_final
             )
-            is_clone = v_info.get("engine") == "clone"
+            is_clone = v_info.get("engine") in ("clone", "voxcpm")
+            eff_vid = vid
+            eff_vlabel = vlabel
+            if not is_clone:
+                eff_vid = "sreymom" if ("sreymom" in vid.lower() or "ស្រីមុំ" in vlabel) else "piseth"
+                eff_vlabel = "ស្រីមុំ" if eff_vid == "sreymom" else "ពិសិដ្ឋ"
             vdur_est = max(1.0, (primary.duration_us or total_us) / 1_000_000.0)
             extra_vf = build_video_edits_vf(video_edits_cfg, duration_s=vdur_est) or None
             export_fonts_dir = _prepare_export_fonts_dir()
 
-            stage_scale = 0.78 if has_avatar else 0.99
-            last_pct = [3]
+            stage_scale = 0.78 if has_avatar else 0.98
+            last_pct = [2]
 
             def on_notify(msg: str) -> None:
                 self._processProgress.emit(last_pct[0], str(msg))
@@ -1526,7 +1644,7 @@ class EditorWindow(QMainWindow):
                 f = float(frac)
                 if f > 1.0:
                     f = f / 100.0
-                pct_int = max(last_pct[0], min(99, int(round(f * 100.0 * stage_scale))))
+                pct_int = max(last_pct[0], min(98, int(round(f * 100.0 * stage_scale))))
                 last_pct[0] = pct_int
                 self._processProgress.emit(pct_int, str(msg) if msg else f"កំពុងដំណើរការ {pct_int}%...")
 
@@ -1540,8 +1658,8 @@ class EditorWindow(QMainWindow):
                 narration_path=narration_tmp,
                 goal=goal,
                 tone=tone,
-                voice_label=f"សំឡេង Clone: {vlabel}" if is_clone else vlabel,
-                voice_id=vid,
+                voice_label=f"សំឡេង Clone: {eff_vlabel}" if is_clone else eff_vlabel,
+                voice_id=eff_vid,
                 speed=speed,
                 pitch=pitch,
                 config=cfg,
@@ -1561,7 +1679,7 @@ class EditorWindow(QMainWindow):
                 res = StudioExport(
                     store=self.session.store,
                     engine=TtsEngine(),
-                    lanes={"edge": 4, "voxcpm": 1},
+                    lanes={"edge": 3, "voxcpm": 1},
                 ).run(req, cbs)
             finally:
                 if overlay_png_tmp and os.path.isfile(overlay_png_tmp):
@@ -1597,14 +1715,14 @@ class EditorWindow(QMainWindow):
                     vdur = float(meta.get("duration") or res.duration_s or 10.0)
 
                     def on_avatar_prog(f: float) -> None:
-                        pct_int = min(99, 80 + int(round(max(0.0, min(1.0, f)) * 19.0)))
+                        pct_int = min(98, 80 + int(round(max(0.0, min(1.0, f)) * 18.0)))
                         self._processProgress.emit(pct_int, f"កំពុងភ្ជាប់តុក្កតា Studio Cute ({pct_int}%)...")
 
                     composite_avatar_on_mp4(
                         ffmpeg_bin=ffmpeg_bin,
                         input_mp4=res.output,
                         narration_wav=lip_wav,
-                        output_mp4=out_path,
+                        output_mp4=staged_final,
                         avatar_cfg=avatar_cfg,
                         video_w=vw,
                         video_h=vh,
@@ -1613,11 +1731,11 @@ class EditorWindow(QMainWindow):
                         progress_cb=on_avatar_prog,
                         prerendered=avatar_sprites_pack,
                     )
-                    res.output = out_path
+                    res.output = staged_final
                 finally:
                     for tmpf in (render_target, env_wav, narration_tmp):
                         try:
-                            if tmpf != out_path and os.path.isfile(tmpf):
+                            if tmpf != staged_final and os.path.isfile(tmpf):
                                 os.remove(tmpf)
                         except OSError:
                             pass
@@ -1626,6 +1744,18 @@ class EditorWindow(QMainWindow):
                     os.remove(narration_tmp)
                 except OSError:
                     pass
+
+            # Atomically place complete finished MP4 into final destination & notify Windows Explorer for instant thumbnail!
+            if os.path.isfile(staged_final):
+                os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+                if os.path.isfile(out_path):
+                    try:
+                        os.remove(out_path)
+                    except OSError:
+                        pass
+                shutil.move(staged_final, out_path)
+                _notify_windows_shell_file(out_path)
+                res.output = out_path
             self._processProgress.emit(100, "នាំចេញវីដេអូសម្រេច 100%!")
             return res
 
@@ -1730,6 +1860,8 @@ class EditorWindow(QMainWindow):
         self.prefs.save()
 
     def closeEvent(self, event) -> None:
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
         self._cancel_active_task()
         self._cancel_voxcpm_install()
         if self._sound_player is not None:

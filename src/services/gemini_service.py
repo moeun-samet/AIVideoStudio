@@ -130,10 +130,11 @@ class GeminiVideoAnalyzer:
 
             # Use proven low-latency Flash models first (skip high-503 candidates unless needed)
             priority_models = [
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+                "gemini-2.5-flash-lite",
                 "gemini-3.5-flash",
-                "gemini-3.5-flash-lite",
                 self.model_name,
-                "gemini-3.6-flash",
             ]
             candidate_gemini_models = []
             for pm in priority_models:

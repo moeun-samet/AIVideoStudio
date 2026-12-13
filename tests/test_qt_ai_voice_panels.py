@@ -439,3 +439,26 @@ def test_avatar_export_lip_sync_moves_mouth_and_keeps_full_video_duration(qtbot,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
     diff = np.abs(np.array(Image.open(f0)).astype(int) - np.array(Image.open(f1)).astype(int)).max()
     assert diff > 120
+
+
+def test_khmer_export_filename_voice_quick_switch_and_clean_ocr(qtbot, tmp_path):
+    from src.services.groq_service import _clean_ocr_text
+    from src.ui_qt.editor_window import _safe_filename
+
+    # 1. Khmer filename preserves all Khmer vowels & subscripts (never turns គម្រោងថ្មី into គមរងថម!)
+    assert _safe_filename("គម្រោងថ្មី (Untitled)") == "គម្រោងថ្មី (Untitled)"
+    assert _safe_filename('តេស្ត/វីដេអូ:ថ្មី*1') == "តេស្ត វីដេអូ ថ្មី 1"
+
+    # 2. OCR cleaner keeps clean brand/UI words & Khmer while dropping garbled noise
+    cleaned = _clean_ocr_text("Google brevo.com Sign up with Google $$$###")
+    assert "Google" in cleaned and "brevo.com" in cleaned and "$$$###" not in cleaned
+
+    # 3. ExportPanel Voice quick-switch toggles between fast Piseth/Sreymom Neural TTS cleanly
+    win = _make_window(qtbot, tmp_path)
+    win.export_panel.voice_seg.button("sreymom").click()
+    assert win.doc.project.settings["default_voice"]["engine"] == "edge"
+    assert win.doc.project.settings["default_voice"]["voice_id"] == "sreymom"
+    assert "ស្រីមុំ" in win.voice_panel.active_voice_lbl.full_text
+    win.export_panel.voice_seg.button("piseth").click()
+    assert win.doc.project.settings["default_voice"]["voice_id"] == "piseth"
+    assert "ពិសិដ្ឋ" in win.voice_panel.active_voice_lbl.full_text

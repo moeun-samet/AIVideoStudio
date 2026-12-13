@@ -44,6 +44,7 @@ _COMBO_QSS = (
 class ExportPanel(Panel):
     aspectChanged = Signal(str)
     origAudioChanged = Signal(bool, float)  # (muted, gain)
+    voiceQuickChosen = Signal(str)          # "piseth" | "sreymom" | "clone"
     exportRequested = Signal(str)           # quality key
     cancelRequested = Signal()
 
@@ -65,6 +66,21 @@ class ExportPanel(Panel):
         lay = QVBoxLayout(content)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
+
+        # 0. Active Voice quick confirmation/switch right before Export
+        lay.addWidget(W.label("សំឡេងនាំចេញ (Voice Engine)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.voice_seg = W.Segmented(
+            [("piseth", "ពិសិដ្ឋ (លឿន)"), ("sreymom", "ស្រីមុំ (លឿន)"), ("clone", "Clone")],
+            value="piseth",
+            height=30,
+        )
+        self.voice_seg.changed.connect(self._on_voice_quick_changed)
+        lay.addWidget(self.voice_seg)
+        self.voice_engine_hint = W.label("ប្រើ Microsoft Edge Neural TTS លឿន (មិនផ្ទុក VoxCPM)", 11, 400, "status.ready.fg")
+        self.voice_engine_hint.setWordWrap(True)
+        lay.addWidget(self.voice_engine_hint)
+
+        lay.addWidget(W.divider(False))
 
         # 1. Aspect Ratio
         lay.addWidget(W.label("ខ្នាតអេក្រង់ (Aspect Ratio)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
@@ -201,6 +217,22 @@ class ExportPanel(Panel):
     def update_project(self, p: Project) -> None:
         self._syncing = True
         try:
+            v_info = p.settings.get("default_voice") or {}
+            v_eng = str(v_info.get("engine") or "edge")
+            v_id = str(v_info.get("voice_id") or "piseth")
+            if v_eng in ("clone", "voxcpm"):
+                self.voice_seg.set_value("clone")
+                v_lbl = str(v_info.get("label") or v_id)
+                self.voice_engine_hint.setText(f"ប្រើសំឡេង Clone «{v_lbl}» (VoxCPM GPU)")
+                self.voice_engine_hint.setProperty("_theme_fg", "status.stale.fg")
+                self.voice_engine_hint.setStyleSheet(f"color: {C('status.stale.fg')}; background: transparent;")
+            else:
+                key = "sreymom" if v_id == "sreymom" else "piseth"
+                self.voice_seg.set_value(key)
+                self.voice_engine_hint.setText("ប្រើ Microsoft Edge Neural TTS លឿន (មិនផ្ទុក VoxCPM)")
+                self.voice_engine_hint.setProperty("_theme_fg", "status.ready.fg")
+                self.voice_engine_hint.setStyleSheet(f"color: {C('status.ready.fg')}; background: transparent;")
+
             aspect = (p.settings.get("canvas") or {}).get("aspect", "original")
             self.aspect_seg.set_value(aspect)
             orig = p.timeline.track("orig_audio")
@@ -216,6 +248,10 @@ class ExportPanel(Panel):
     def _on_aspect_changed(self, aspect: str) -> None:
         if not self._syncing:
             self.aspectChanged.emit(aspect)
+
+    def _on_voice_quick_changed(self, key: str) -> None:
+        if not self._syncing:
+            self.voiceQuickChosen.emit(key)
 
     def _on_audio_changed(self, checked: bool) -> None:
         self.vol_slider.setEnabled(checked)

@@ -644,7 +644,7 @@ def composite_avatar_on_mp4(
     if hw.get("is_hw") and hw.get("codec"):
         hw_args = list(hw.get("extra_args") or [])
         if hw["codec"] == "h264_nvenc":
-            hw_args = ["-preset", "p1", "-rc", "vbr", "-cq", "21", "-b:v", "0"]
+            hw_args = ["-preset", "p1", "-profile:v", "high", "-g", "60", "-rc", "vbr", "-cq", "21", "-b:v", "0"]
         codec_attempts.append(["-c:v", hw["codec"], *hw_args, "-pix_fmt", "yuv420p"])
     codec_attempts.append(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "0"])
 

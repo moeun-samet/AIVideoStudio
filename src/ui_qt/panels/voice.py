@@ -206,6 +206,22 @@ class VoicePanel(Panel):
         fl.setContentsMargins(14, 10, 14, 12)
         fl.setSpacing(6)
 
+        # Unmistakable active voice & engine badge (prevents accidental VoxCPM when Standard TTS intended!)
+        self.active_voice_bar = QFrame()
+        self.active_voice_bar.setObjectName("ActiveVoiceBar")
+        av_lay = QHBoxLayout(self.active_voice_bar)
+        av_lay.setContentsMargins(8, 5, 6, 5)
+        av_lay.setSpacing(6)
+        self.active_voice_lbl = W.elided_label("កំពុងប្រើ៖ ពិសិដ្ឋ (TTS លឿន)", tokens.TYPE_SIZE["meta"], 600, "status.ready.fg")
+        av_lay.addWidget(self.active_voice_lbl, 1)
+        self.quick_std_btn = W.ghost_button("ប្តូរទៅ TTS លឿន", height=22)
+        self.quick_std_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.quick_std_btn.setFont(fonts.ui_font(11, 600))
+        self.quick_std_btn.clicked.connect(lambda: self._switch_to_tab("edge"))
+        self.quick_std_btn.hide()
+        av_lay.addWidget(self.quick_std_btn)
+        fl.addWidget(self.active_voice_bar)
+
         self.preview_btn = W.secondary_button("ស្តាប់គំរូសំឡេង (Preview Sample)", height=32)
         self.preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.preview_btn.clicked.connect(self._on_preview_clicked)
@@ -227,6 +243,7 @@ class VoicePanel(Panel):
 
         self.refresh_clones()
         self._apply_mode_visibility("edge")
+        self._refresh_active_voice_banner()
 
     # Page 0: Standard Neural & Saved Clone Voices ---------------------
     def _build_voice_page(self) -> QWidget:
@@ -652,8 +669,32 @@ class VoicePanel(Panel):
             self.speed_slider.setValue(slider_val)
             self.speed_value.setText(f"{slider_val / 100.0:.2f}×")
             self.header.set_meta("Clone" if mode == "clone" else "Neural")
+            self._refresh_active_voice_banner()
         finally:
             self._syncing = False
+
+    def _refresh_active_voice_banner(self) -> None:
+        v = self.current_voice()
+        is_clone = v.get("engine") == "clone"
+        lbl = str(v.get("label") or ("ពិសិដ្ឋ" if v.get("voice_id") == "piseth" else "ស្រីមុំ"))
+        if is_clone:
+            self.active_voice_lbl.set_full_text(f"កំពុងប្រើ៖ {lbl} (VoxCPM Clone)")
+            self.active_voice_lbl.setProperty("_theme_fg", "status.stale.fg")
+            self.active_voice_lbl.setStyleSheet(f"color: {C('status.stale.fg')}; background: transparent;")
+            self.active_voice_bar.setStyleSheet(
+                f"#ActiveVoiceBar {{ background: {C('status.stale.bg')};"
+                f" border: 1px solid {C('status.stale.border')}; border-radius: {tokens.RADIUS['control']}px; }}"
+            )
+            self.quick_std_btn.show()
+        else:
+            self.active_voice_lbl.set_full_text(f"កំពុងប្រើ៖ {lbl} (Neural TTS លឿន)")
+            self.active_voice_lbl.setProperty("_theme_fg", "status.ready.fg")
+            self.active_voice_lbl.setStyleSheet(f"color: {C('status.ready.fg')}; background: transparent;")
+            self.active_voice_bar.setStyleSheet(
+                f"#ActiveVoiceBar {{ background: {C('status.ready.bg')};"
+                f" border: 1px solid {C('status.ready.border')}; border-radius: {tokens.RADIUS['control']}px; }}"
+            )
+            self.quick_std_btn.hide()
 
     def set_preview_busy(self, busy: bool, message: str = "") -> None:
         self._preview_busy = busy
@@ -685,6 +726,7 @@ class VoicePanel(Panel):
             return
         self._active_engine = tab
         self.header.set_meta("Clone" if tab == "clone" else "Neural")
+        self._refresh_active_voice_banner()
         if not self._syncing:
             self.voiceChanged.emit(self.current_voice())
 
@@ -768,3 +810,4 @@ class VoicePanel(Panel):
             btn.setStyleSheet(chip_qss)
         self.clone_name_input.setStyleSheet(input_qss)
         self._style_clone_audio_ui()
+        self._refresh_active_voice_banner()

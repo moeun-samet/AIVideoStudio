@@ -127,7 +127,7 @@ def detect_hardware_encoder(force_refresh: bool = False) -> Dict[str, Any]:
         ]
     else:
         hw_candidates = [
-            ("h264_nvenc", "NVIDIA NVENC GPU", ["-preset", "p2", "-rc", "vbr", "-cq", "21", "-b:v", "0"]),
+            ("h264_nvenc", "NVIDIA NVENC GPU", ["-preset", "p2", "-profile:v", "high", "-g", "60", "-rc", "vbr", "-cq", "21", "-b:v", "0"]),
             ("h264_qsv", "Intel QuickSync GPU", ["-preset", "veryfast", "-global_quality", "22"]),
             ("h264_amf", "AMD AMF GPU", ["-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "22"]),
         ]

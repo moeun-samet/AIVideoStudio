@@ -168,9 +168,10 @@ class _PersistentVoxCPMDaemon:
 
 
 _VOXCPM_DAEMON = _PersistentVoxCPMDaemon()
-_EDGE_WS_SEM = threading.Semaphore(4)
+_EDGE_WS_SEM = threading.Semaphore(3)
 _EDGE_PACE_LOCK = threading.Lock()
 _EDGE_LAST_CONNECT_TS = 0.0
+_EDGE_SSL_CTX: Optional[ssl.SSLContext] = None
 _HTTP_LOCAL = threading.local()
 _PREWARM_LOCK = threading.Lock()
 _PREWARM_RUNNING = False
@@ -648,8 +649,11 @@ class VoCPMTTSService:
             )
 
         async def _single_attempt(session: aiohttp.ClientSession, use_pitch: bool) -> bytes:
+            global _EDGE_SSL_CTX
             audio = bytearray()
-            ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+            if _EDGE_SSL_CTX is None:
+                _EDGE_SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+            ssl_ctx = _EDGE_SSL_CTX
             url = (
                 f"{WSS_URL}&ConnectionId={connect_id()}"
                 f"&Sec-MS-GEC={DRM.generate_sec_ms_gec()}"
@@ -711,10 +715,10 @@ class VoCPMTTSService:
                     delay = min(0.65, 0.12 + 0.06 * attempt) if is_empty else min(1.5, 0.28 + 0.16 * attempt)
                     time.sleep(delay)
                 with _EDGE_WS_SEM:
-                    # Lightly stagger handshakes by >=0.08s so 4 parallel lanes run fast without burst 1006
+                    # Stagger handshakes by >=0.18s across 3 lanes so Edge WS succeeds on Attempt 1 without burst 1006
                     with _EDGE_PACE_LOCK:
                         now_ts = time.monotonic()
-                        wait_s = 0.08 - (now_ts - _EDGE_LAST_CONNECT_TS)
+                        wait_s = 0.18 - (now_ts - _EDGE_LAST_CONNECT_TS)
                         if wait_s > 0:
                             time.sleep(wait_s)
                         _EDGE_LAST_CONNECT_TS = time.monotonic()

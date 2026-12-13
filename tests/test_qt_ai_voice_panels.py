@@ -101,17 +101,46 @@ def test_apply_generated_script_populates_segments_and_timeline(qtbot, tmp_path)
 
 def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     win = _make_window(qtbot, tmp_path)
-    # No placeholders left across all 6 left-rail panels (including 'edit' replacing 'subtitle')
-    for key in ("media", "script", "ai", "voice", "edit", "export"):
+    # No placeholders left across all 7 left-rail panels (including 'edit' & 'settings')
+    for key in ("media", "script", "ai", "voice", "edit", "export", "settings"):
         assert win.panels[key].__class__.__name__ != "PlaceholderPanel"
 
-    # Script panel add / edit / delete
+    # Settings panel exposes Gemini Key, Groq Key, and VoxCPM installer controls
+    sp = win.settings_panel
+    assert sp.gemini_input is not None
+    assert sp.groq_input is not None
+    assert sp.install_btn is not None
+
+    # Cancel buttons exist on ScanOverlay, AI panel, and Export panel
+    import threading
+    win._cancel_event = threading.Event()
+    win.preview.frame.scan_overlay.cancel_btn.click()
+    assert win._cancel_event.is_set() is True
+
+    # Cute Studio Avatar with Mic: drop onto video, move, and paint talking frame cleanly
+    win._on_video_item_dropped({"kind": "avatar", "character": "sreymom_cute", "title": "ស្រីមុំ Cute"}, 0.80, 0.72)
+    av = win.doc.project.ui.get("avatar") or {}
+    assert av["enabled"] is True and av["character"] == "sreymom_cute"
+    win._move_avatar(0.22, 0.75)
+    assert win.doc.project.ui["avatar"]["x"] == 0.22
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QImage, QPainter
+    from src.ui_qt.avatar_renderer import draw_cute_studio_avatar
+    img = QImage(160, 160, QImage.Format.Format_RGBA8888)
+    painter = QPainter(img)
+    draw_cute_studio_avatar(painter, QRectF(0, 0, 160, 160), character="sreymom_cute", mouth_open=0.85)
+    painter.end()
+
+    # Script panel add / edit / split subtitle / delete
     win.script_panel.add_btn.click()
     assert len(win.doc.project.segments) == 1
-    win.script_panel.text_edit.setPlainText("សួស្ដីពិភពលោក")
-    assert win.doc.project.segments[0].text == "សួស្ដីពិភពលោក"
+    win.script_panel.text_edit.setPlainText("សួស្ដី ពិភពលោក ដ៏ស្រស់ស្អាត")
+    assert win.doc.project.segments[0].text == "សួស្ដី ពិភពលោក ដ៏ស្រស់ស្អាត"
+    win.seek(1_500_000)
+    win._split_subtitle_at_playhead()
+    assert len(win.doc.project.segments) == 2
     win.script_panel.del_btn.click()
-    assert len(win.doc.project.segments) == 0
+    assert len(win.doc.project.segments) == 1
 
     # Edit Video panel: click preset card adds overlay, drag-drop filter applies filter, move & delete work
     win.edit_video_panel.text_cards[0].activated.emit(dict(win.edit_video_panel.text_cards[0].payload))

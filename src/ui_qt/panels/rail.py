@@ -17,6 +17,7 @@ TABS = (
     ("voice", "voice", "សំឡេង", "Voice", "សំឡេង (Voice)"),
     ("edit", "split", "កាត់ត", "Edit Video", "កាត់តវីដេអូ (Edit Video)"),
     ("export", "export", "នាំចេញ", "Export", "នាំចេញ (Export)"),
+    ("settings", "settings", "កំណត់", "Settings", "ការកំណត់ (Settings)"),
 )
 
 

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QStacke
                                QToolButton, QVBoxLayout, QWidget)
 
 from src.core import timecode
+from src.ui_qt.avatar_renderer import draw_cute_studio_avatar
 from src.ui_qt.document import is_video_path
 from src.ui_qt.panels.edit_video import MIME_VIDEO_ITEM
 from src.ui_qt.theme import fonts, icons, tokens
@@ -85,7 +86,9 @@ class DropZone(W.DashedFrame):
 
 
 class ScanOverlay(QWidget):
-    """Modern translucent AI scanner overlay drawn over the video preview while processing."""
+    """Modern translucent AI scanner overlay drawn over the video preview while processing,
+    with a live Cancel button so the user can abort any long-running task at any time."""
+    cancelRequested = Signal()
 
     THEMES = {
         "ai": ("#6D5DFC", "#22D3EE"),      # Violet -> Cyan neon scan beam
@@ -95,7 +98,6 @@ class ScanOverlay(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._phase = 0.0
         self._message = ""
@@ -103,7 +105,23 @@ class ScanOverlay(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(16)  # ~60fps smooth sweep
         self._timer.timeout.connect(self._tick)
+
+        self.cancel_btn = QPushButton("បោះបង់ (Cancel)", self)
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setFixedHeight(28)
+        self.cancel_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
+        self.cancel_btn.setStyleSheet(
+            "QPushButton { background: rgba(127, 29, 29, 225); color: #FEE2E2;"
+            " border: 1.2px solid #EF4444; border-radius: 14px; padding: 0 12px; }"
+            "QPushButton:hover { background: #DC2626; color: #FFFFFF; }"
+        )
+        self.cancel_btn.clicked.connect(self.cancelRequested)
         self.hide()
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        bw = self.cancel_btn.sizeHint().width()
+        self.cancel_btn.setGeometry(max(12, self.width() - bw - 18), 16, bw, 28)
 
     def start(self, message: str, theme: str = "ai") -> None:
         self._message = message
@@ -111,6 +129,10 @@ class ScanOverlay(QWidget):
         if not self._timer.isActive():
             self._phase = 0.0
             self._timer.start()
+        bw = self.cancel_btn.sizeHint().width()
+        self.cancel_btn.setGeometry(max(12, self.width() - bw - 18), 16, bw, 28)
+        self.cancel_btn.setEnabled(True)
+        self.cancel_btn.setText("បោះបង់ (Cancel)")
         self.raise_()
         self.show()
         self.update()
@@ -243,17 +265,31 @@ def _parse_rgba(text: str) -> QColor:
 
 
 class VideoCanvasOverlay(QWidget):
-    """Interactive layer over the video frame: accepts dragged text/filter cards from Edit Video
-    and lets the user click, drag-to-move, or delete text overlays directly on the video."""
+    """Interactive layer over the video frame: accepts dragged text/filter/avatar cards from
+    Edit Video, renders & animates the Cute Studio Talking Avatar with Mic, and lets the user
+    click, drag-to-move, or delete items directly on the video."""
     itemDropped = Signal(dict, float, float)      # (payload, norm_x, norm_y)
     overlayMoved = Signal(str, float, float)      # (overlay_id, norm_x, norm_y)
     overlayDeleted = Signal(str)                  # overlay_id
+    avatarMoved = Signal(float, float)            # (norm_x, norm_y)
+    avatarClosed = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setAcceptDrops(True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._overlays: List[Dict[str, Any]] = []
+        self._avatar: Dict[str, Any] = {}
+        self._avatar_rect: Optional[QRectF] = None
+        self._avatar_del_rect: Optional[QRectF] = None
+        self._avatar_selected = False
+        self._dragging_avatar = False
+        self._avatar_talking = False
+        self._avatar_phase = 0.0
+        self._avatar_tick = 0
+        self._avatar_timer = QTimer(self)
+        self._avatar_timer.setInterval(42)  # ~24fps smooth lip-sync & blink
+        self._avatar_timer.timeout.connect(self._step_avatar)
         self._rects: Dict[str, QRectF] = {}
         self._del_rects: Dict[str, QRectF] = {}
         self._selected_id: Optional[str] = None
@@ -267,6 +303,28 @@ class VideoCanvasOverlay(QWidget):
         if self._selected_id not in ids:
             self._selected_id = None
         self.update()
+
+    def set_avatar(self, avatar: Dict[str, Any]) -> None:
+        self._avatar = dict(avatar or {})
+        enabled = bool(self._avatar.get("enabled", False))
+        if enabled and not self._avatar_timer.isActive():
+            self._avatar_timer.start()
+        elif not enabled:
+            self._avatar_timer.stop()
+            self._avatar_selected = False
+            self._avatar_rect = None
+        self.update()
+
+    def set_avatar_talking(self, talking: bool) -> None:
+        self._avatar_talking = bool(talking)
+        if bool(self._avatar.get("enabled", False)):
+            self.update()
+
+    def _step_avatar(self) -> None:
+        self._avatar_tick += 1
+        self._avatar_phase = (self._avatar_phase + 0.34) % (2.0 * math.pi * 100.0)
+        if self.isVisible():
+            self.update()
 
     # Drag & drop from EditVideoPanel ----------------------------------
     def dragEnterEvent(self, event) -> None:
@@ -304,7 +362,13 @@ class VideoCanvasOverlay(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
         pt = event.position()
-        # Check red delete badge first
+        # Check red delete badge on avatar first
+        if self._avatar_selected and self._avatar_del_rect is not None and self._avatar_del_rect.contains(pt):
+            self._avatar_selected = False
+            self.avatarClosed.emit()
+            self.update()
+            return
+        # Check red delete badge on selected text overlay
         if self._selected_id and self._selected_id in self._del_rects:
             if self._del_rects[self._selected_id].contains(pt):
                 oid = self._selected_id
@@ -312,21 +376,40 @@ class VideoCanvasOverlay(QWidget):
                 self.overlayDeleted.emit(oid)
                 self.update()
                 return
+        # Hit test avatar
+        if self._avatar.get("enabled") and self._avatar_rect is not None and self._avatar_rect.contains(pt):
+            self._avatar_selected = True
+            self._dragging_avatar = True
+            self._selected_id = None
+            self._drag_offset = pt - self._avatar_rect.center()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self.update()
+            return
         # Hit test overlays top-to-bottom
         for ov in reversed(self._overlays):
             oid = ov.get("id")
             r = self._rects.get(oid)
             if r is not None and r.contains(pt):
                 self._selected_id = oid
+                self._avatar_selected = False
                 self._dragging_id = oid
                 self._drag_offset = pt - r.center()
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
                 self.update()
                 return
         self._selected_id = None
+        self._avatar_selected = False
         self.update()
 
     def mouseMoveEvent(self, event) -> None:
+        if self._dragging_avatar:
+            pt = event.position() - self._drag_offset
+            nx = max(0.08, min(0.92, pt.x() / max(1.0, float(self.width()))))
+            ny = max(0.08, min(0.92, pt.y() / max(1.0, float(self.height()))))
+            self._avatar["x"] = nx
+            self._avatar["y"] = ny
+            self.update()
+            return
         if self._dragging_id:
             pt = event.position() - self._drag_offset
             nx = max(0.06, min(0.94, pt.x() / max(1.0, float(self.width()))))
@@ -338,12 +421,19 @@ class VideoCanvasOverlay(QWidget):
                     break
             self.update()
             return
-        # Hover cursor over overlays
+        # Hover cursor over overlays or avatar
         pt = event.position()
-        hit = any(r.contains(pt) for r in self._rects.values())
+        hit = any(r.contains(pt) for r in self._rects.values()) or (
+            self._avatar.get("enabled") and self._avatar_rect is not None and self._avatar_rect.contains(pt)
+        )
         self.setCursor(Qt.CursorShape.OpenHandCursor if hit else Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._dragging_avatar and event.button() == Qt.MouseButton.LeftButton:
+            self._dragging_avatar = False
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.avatarMoved.emit(float(self._avatar.get("x", 0.84)), float(self._avatar.get("y", 0.74)))
+            return
         if self._dragging_id and event.button() == Qt.MouseButton.LeftButton:
             oid = self._dragging_id
             self._dragging_id = None
@@ -400,6 +490,46 @@ class VideoCanvasOverlay(QWidget):
                 # Red × delete handle at top-right
                 dr = QRectF(rect.right() - 8, rect.top() - 10, 18, 18)
                 self._del_rects[oid] = dr
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#EF4444"))
+                p.drawEllipse(dr)
+                p.setPen(QPen(QColor("#FFFFFF"), 1.8))
+                p.drawLine(dr.left() + 5, dr.top() + 5, dr.right() - 5, dr.bottom() - 5)
+                p.drawLine(dr.right() - 5, dr.top() + 5, dr.left() + 5, dr.bottom() - 5)
+
+        # Cute Studio Talking Avatar with Mic (animated live!)
+        self._avatar_rect = None
+        self._avatar_del_rect = None
+        if self._avatar.get("enabled"):
+            side = max(68.0, min(min(w, h) * 0.55, float(self._avatar.get("size", 150)) * scale))
+            ax = max(6.0, min(w - side - 6.0, float(self._avatar.get("x", 0.84)) * w - side / 2.0))
+            ay = max(6.0, min(h - side - 6.0, float(self._avatar.get("y", 0.74)) * h - side / 2.0))
+            arect = QRectF(ax, ay, side, side)
+            self._avatar_rect = arect
+            if self._avatar_talking:
+                # Natural multi-harmonic syllable mouth rhythm
+                t = self._avatar_phase
+                mouth = 0.45 + 0.35 * math.sin(t * 2.3) + 0.20 * math.sin(t * 5.1)
+                mouth = max(0.10, min(1.0, mouth))
+            else:
+                mouth = 0.0
+            blink = (self._avatar_tick % 96) in (0, 1, 2)
+            draw_cute_studio_avatar(
+                p,
+                arect,
+                character=str(self._avatar.get("character", "piseth_cute")),
+                shape=str(self._avatar.get("shape", "card")),
+                mouth_open=mouth,
+                blink=blink,
+                bob_phase=self._avatar_phase,
+                mic_glow=bool(self._avatar.get("mic_glow", True)),
+            )
+            if self._avatar_selected:
+                p.setPen(QPen(QColor("#FFFFFF"), 1.6, Qt.PenStyle.DashLine))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(arect.adjusted(-3, -3, 3, 3), 12, 12)
+                dr = QRectF(arect.right() - 8, arect.top() - 10, 18, 18)
+                self._avatar_del_rect = dr
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor("#EF4444"))
                 p.drawEllipse(dr)
@@ -555,6 +685,9 @@ class PreviewPanel(QFrame):
     videoItemDropped = Signal(dict, float, float)
     overlayMoved = Signal(str, float, float)
     overlayDeleted = Signal(str)
+    avatarMoved = Signal(float, float)
+    avatarClosed = Signal()
+    cancelProcessingRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -588,6 +721,9 @@ class PreviewPanel(QFrame):
         self.frame.canvas_overlay.itemDropped.connect(self.videoItemDropped)
         self.frame.canvas_overlay.overlayMoved.connect(self.overlayMoved)
         self.frame.canvas_overlay.overlayDeleted.connect(self.overlayDeleted)
+        self.frame.canvas_overlay.avatarMoved.connect(self.avatarMoved)
+        self.frame.canvas_overlay.avatarClosed.connect(self.avatarClosed)
+        self.frame.scan_overlay.cancelRequested.connect(self.cancelProcessingRequested)
         self.stack.addWidget(self.frame)
         lay.addWidget(self.stage, 1)
         self.transport = TransportBar()
@@ -608,6 +744,12 @@ class PreviewPanel(QFrame):
 
     def set_overlays(self, overlays: List[Dict[str, Any]]) -> None:
         self.frame.canvas_overlay.set_overlays(overlays)
+
+    def set_avatar(self, avatar: Dict[str, Any]) -> None:
+        self.frame.canvas_overlay.set_avatar(avatar)
+
+    def set_avatar_talking(self, talking: bool) -> None:
+        self.frame.canvas_overlay.set_avatar_talking(talking)
 
     def start_processing(self, message: str, theme: str = "ai") -> None:
         self.frame.scan_overlay.start(message, theme=theme)

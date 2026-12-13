@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QHBoxLayout,
+    QPushButton,
     QScrollArea,
     QSlider,
     QVBoxLayout,
@@ -43,6 +44,7 @@ class ExportPanel(Panel):
     aspectChanged = Signal(str)
     origAudioChanged = Signal(bool, float)  # (muted, gain)
     exportRequested = Signal(str)           # quality key
+    cancelRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("នាំចេញ (Export)", "MP4", parent)
@@ -116,9 +118,26 @@ class ExportPanel(Panel):
         fl = QVBoxLayout(foot)
         fl.setContentsMargins(16, 10, 16, 12)
         fl.setSpacing(6)
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 0, 0, 0)
+        btn_row.setSpacing(6)
         self.export_btn = W.primary_button("នាំចេញវីដេអូ MP4 (Export)", height=36)
         self.export_btn.clicked.connect(lambda: self.exportRequested.emit(self.current_quality()))
-        fl.addWidget(self.export_btn)
+        btn_row.addWidget(self.export_btn, 1)
+
+        self.cancel_btn = QPushButton("បោះបង់ (Cancel)")
+        self.cancel_btn.setFixedHeight(36)
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setStyleSheet(
+            f"QPushButton {{ background: {C('toast.error.bg')}; color: {C('danger.fg')};"
+            f" border: 1px solid {C('danger.border')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 0 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {C('danger.hover.bg')}; border-color: {C('danger.hover.border')}; }}"
+        )
+        self.cancel_btn.clicked.connect(self.cancelRequested)
+        self.cancel_btn.hide()
+        btn_row.addWidget(self.cancel_btn)
+        fl.addLayout(btn_row)
         self.status_label = W.label(
             "ប្រើ NVIDIA NVENC GPU / FFmpeg + អក្សរខ្មែរ Kantumruy Pro",
             tokens.TYPE_SIZE["meta"],
@@ -131,6 +150,10 @@ class ExportPanel(Panel):
 
     def current_quality(self) -> str:
         return str(self.quality_combo.currentData() or "original")
+
+    def set_exporting(self, active: bool) -> None:
+        self.export_btn.setEnabled(not active)
+        self.cancel_btn.setVisible(active)
 
     def update_project(self, p: Project) -> None:
         self._syncing = True

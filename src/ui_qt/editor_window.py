@@ -6,6 +6,7 @@ editor_prefs.json.
 """
 import os
 import tempfile
+import threading
 from typing import Any, Dict, Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -29,6 +30,7 @@ from src.ui_qt.panels.export import ExportPanel
 from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
 from src.ui_qt.panels.script import ScriptPanel
+from src.ui_qt.panels.settings import SettingsPanel
 from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.prefs import EditorPrefs
@@ -64,6 +66,7 @@ def _sizes(value, count: int, default):
 
 class EditorWindow(QMainWindow):
     _processProgress = Signal(str)
+    _voxProgress = Signal(float, str)
 
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
@@ -117,6 +120,7 @@ class EditorWindow(QMainWindow):
         self.edit_video_panel = EditVideoPanel()
         self.subtitle_panel = self.edit_video_panel.subtitle_panel
         self.export_panel = ExportPanel()
+        self.settings_panel = SettingsPanel(config=self.config)
         self.panels = {
             "media": self.media_panel,
             "script": self.script_panel,
@@ -124,6 +128,7 @@ class EditorWindow(QMainWindow):
             "voice": self.voice_panel,
             "edit": self.edit_video_panel,
             "export": self.export_panel,
+            "settings": self.settings_panel,
         }
         for key, _icon, _text, _name, title in TABS:
             if key not in self.panels:
@@ -189,6 +194,7 @@ class EditorWindow(QMainWindow):
         self.ai_panel.goalChanged.connect(self._set_goal)
         self.ai_panel.toneChanged.connect(self._set_tone)
         self.ai_panel.generateRequested.connect(self._generate_script)
+        self.ai_panel.cancelRequested.connect(self._cancel_active_task)
         self.voice_panel.voiceChanged.connect(self._set_voice)
         self.voice_panel.speedChanged.connect(self._set_speed)
         self.voice_panel.toneChanged.connect(self._set_tone)
@@ -201,20 +207,38 @@ class EditorWindow(QMainWindow):
         self.edit_video_panel.overlayAdded.connect(self._add_video_overlay)
         self.edit_video_panel.overlayDeleted.connect(self._delete_video_overlay)
         self.edit_video_panel.videoEditsChanged.connect(self._set_video_edits)
+        self.edit_video_panel.avatarChanged.connect(self._set_avatar)
+        self.edit_video_panel.testAvatarTalkRequested.connect(self._test_avatar_talk)
         self.edit_video_panel.timelineAction.connect(self._on_timeline_tool)
         self.edit_video_panel.subtitleStyleChanged.connect(self._set_subtitle_style)
         self.edit_video_panel.exportSrtRequested.connect(self._export_srt)
+        self.edit_video_panel.splitSubtitleRequested.connect(self._split_subtitle_at_playhead)
+        self.edit_video_panel.deleteSubtitleRequested.connect(self._delete_subtitle_at_playhead)
         self.export_panel.aspectChanged.connect(self._set_aspect)
         self.export_panel.origAudioChanged.connect(self._set_orig_audio)
         self.export_panel.exportRequested.connect(self._export)
+        self.export_panel.cancelRequested.connect(self._cancel_active_task)
+        self.settings_panel.keysSaved.connect(self._save_api_keys)
+        self.settings_panel.installVoxcpmRequested.connect(self._install_voxcpm)
+        self.settings_panel.cancelVoxcpmRequested.connect(self._cancel_voxcpm_install)
+        self.settings_panel.uninstallVoxcpmRequested.connect(self._uninstall_voxcpm)
         self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
         self._audio_preview = None
+        self._cancel_event: Optional[threading.Event] = None
+        self._voxcpm_installer = None
+        self._avatar_demo_timer = QTimer(self)
+        self._avatar_demo_timer.setSingleShot(True)
+        self._avatar_demo_timer.timeout.connect(lambda: self.preview.set_avatar_talking(False))
         self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
+        self._voxProgress.connect(self._on_vox_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.filesDropped.connect(self.doc.import_paths)
         self.preview.videoItemDropped.connect(self._on_video_item_dropped)
         self.preview.overlayMoved.connect(self._move_video_overlay)
         self.preview.overlayDeleted.connect(self._delete_video_overlay)
+        self.preview.avatarMoved.connect(self._move_avatar)
+        self.preview.avatarClosed.connect(lambda: self._set_avatar({"enabled": False}))
+        self.preview.cancelProcessingRequested.connect(self._cancel_active_task)
         self.timeline.lanes.seekRequested.connect(self._seeked)
         self.timeline.lanes.scrubEnded.connect(self._scrub_ended)
         self._init_player(player, player_view)
@@ -251,6 +275,7 @@ class EditorWindow(QMainWindow):
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
         self.preview.set_overlays(list(p.ui.get("video_overlays") or []))
+        self.preview.set_avatar(dict(p.ui.get("avatar") or {}))
         v_edits = p.ui.get("video_edits") or {}
         if self.player_view is not None and hasattr(self.player_view, "set_video_edits"):
             self.player_view.set_video_edits(v_edits)
@@ -316,7 +341,7 @@ class EditorWindow(QMainWindow):
         self.preview.show_problem(problem)
         if player is not None:
             player.positionChanged.connect(self._player_moved)
-            player.playingChanged.connect(self.preview.transport.set_playing)
+            player.playingChanged.connect(self._on_playing_changed)
         self.preview.transport.playRequested.connect(self.play_pause)
         self.preview.transport.stepRequested.connect(self.step_frames)
 
@@ -336,6 +361,11 @@ class EditorWindow(QMainWindow):
         if self.player is not None and self.doc.has_media:
             self.player.play_pause()
 
+    def _on_playing_changed(self, playing: bool) -> None:
+        self.preview.transport.set_playing(playing)
+        if not playing and not self._avatar_demo_timer.isActive():
+            self.preview.set_avatar_talking(False)
+
     def _player_moved(self, us: int) -> None:
         """Playback moves the playhead, except while the user drags it."""
         lanes = self.timeline.lanes
@@ -343,6 +373,12 @@ class EditorWindow(QMainWindow):
             return
         lanes.set_playhead(us, ensure_visible=True)
         self.preview.transport.set_time(lanes.playhead_us, lanes.model.length_us)
+        # Animate Cute Studio Avatar mouth whenever playhead passes through a spoken segment
+        p = self.doc.project
+        if (p.ui.get("avatar") or {}).get("enabled") and not self._avatar_demo_timer.isActive():
+            subs = p.timeline.sub.clips
+            speaking = any(sc.start_us <= us <= sc.end_us for sc in subs) if subs else True
+            self.preview.set_avatar_talking(speaking)
 
     def seek(self, us: int) -> None:
         lanes = self.timeline.lanes
@@ -446,6 +482,8 @@ class EditorWindow(QMainWindow):
         duration_sec = max(10.0, timeline.timeline_length(p) / 1_000_000.0) if p.media else 30.0
         topic = goal_clean
 
+        self._cancel_event = threading.Event()
+        cancel_ev = self._cancel_event
         self.ai_panel.set_busy(True, "AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...")
         self.voice_panel.generate_btn.setEnabled(False)
         self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai")
@@ -459,7 +497,7 @@ class EditorWindow(QMainWindow):
             gender = "male" if vid == "piseth" else ("female" if vid == "sreymom" else "neutral")
             last_err: Optional[Exception] = None
 
-            if video_path and gemini_key:
+            if video_path and gemini_key and not cancel_ev.is_set():
                 try:
                     from src.services.gemini_service import GeminiVideoAnalyzer
                     analyzer = GeminiVideoAnalyzer(api_key=gemini_key)
@@ -469,14 +507,17 @@ class EditorWindow(QMainWindow):
                         tone=tone,
                         voice_gender=gender,
                         progress_cb=self._processProgress.emit,
+                        cancel_check=cancel_ev.is_set,
                     )
                     items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                     if items:
                         return items
+                except InterruptedError:
+                    raise
                 except Exception as exc:
                     last_err = exc
 
-            if groq_key:
+            if groq_key and not cancel_ev.is_set():
                 from src.services.groq_service import GroqScriptGenerator
                 gen = GroqScriptGenerator(api_key=groq_key)
                 data = gen.generate_script(
@@ -485,18 +526,25 @@ class EditorWindow(QMainWindow):
                     tone=tone,
                     voice_gender=gender,
                     progress_cb=self._processProgress.emit,
+                    cancel_check=cancel_ev.is_set,
                 )
                 items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                 if items:
                     return items
 
+            if cancel_ev.is_set():
+                raise InterruptedError("បានបោះបង់ការបង្កើតស្គ្រីប (Cancelled)")
             if last_err is not None:
                 raise last_err
-            raise RuntimeError("សូមបញ្ចូល Groq ឬ Gemini API Key ក្នុងការកំណត់ជាមុនសិន។")
+            raise RuntimeError("សូមបញ្ចូល Groq ឬ Gemini API Key ក្នុងផ្ទាំង «កំណត់ (Settings)» ជាមុនសិន។")
 
         def on_done(items):
+            self._cancel_event = None
             self.preview.stop_processing()
             self.voice_panel.generate_btn.setEnabled(True)
+            if cancel_ev.is_set():
+                self.ai_panel.set_busy(False, "បានបោះបង់ការបង្កើតស្គ្រីប។")
+                return
             self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបជោគជ័យ៖ {len(items)} ឃ្លា។")
             self.doc.do(
                 timeline.apply_generated_script,
@@ -507,12 +555,25 @@ class EditorWindow(QMainWindow):
             )
 
         def on_error(exc: Exception):
+            self._cancel_event = None
             self.preview.stop_processing()
             self.voice_panel.generate_btn.setEnabled(True)
+            if isinstance(exc, InterruptedError) or cancel_ev.is_set():
+                self.ai_panel.set_busy(False, "បានបោះបង់ការបង្កើតស្គ្រីប។")
+                return
             self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបមិនបាន៖ {exc}")
             self._message("error", str(exc))
 
         call_async(work, on_done, on_error)
+
+    def _cancel_active_task(self) -> None:
+        if self._cancel_event is not None:
+            self._cancel_event.set()
+            self.preview.frame.scan_overlay.cancel_btn.setEnabled(False)
+            self.preview.frame.scan_overlay.cancel_btn.setText("កំពុងបោះបង់...")
+            self.preview.update_processing("កំពុងបោះបង់ដំណើរការ (Cancelling)...")
+            self.ai_panel.status_label.setText("កំពុងបោះបង់ដំណើរការ...")
+            self.export_panel.status_label.setText("កំពុងបោះបង់ដំណើរការ...")
 
     def _on_process_progress(self, msg: str) -> None:
         if msg:
@@ -548,17 +609,130 @@ class EditorWindow(QMainWindow):
             if ok:
                 self.timeline.toolbar.set_status("បានលុបឃ្លីបវីដេអូរួចរាល់")
 
-    # interactive video editing (drag-to-video overlays & color/transform) -----
+    # interactive video editing (drag-to-video overlays, avatar & color/transform)
     def _on_video_item_dropped(self, payload: Dict[str, Any], nx: float, ny: float) -> None:
         kind = payload.get("kind")
         if kind == "filter":
             self._set_video_edits({"filter": str(payload.get("filter") or "none")})
             self.timeline.toolbar.set_status(f"បានប្រើពណ៌៖ {payload.get('title') or payload.get('filter')}")
+        elif kind == "avatar":
+            self._set_avatar({"enabled": True, "character": str(payload.get("character") or "piseth_cute"), "x": nx, "y": ny})
+            self._test_avatar_talk()
+            self.timeline.toolbar.set_status(f"បានដាក់តុក្កតា Studio៖ {payload.get('title') or 'Avatar'}")
         elif kind == "overlay":
             item = dict(payload)
             item["x"] = nx
             item["y"] = ny
             self._add_video_overlay(item)
+
+    def _set_avatar(self, updates: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.set_avatar,
+            label="កែតុក្កតា Studio Avatar",
+            coalesce_key="video.avatar",
+            **updates,
+        )
+
+    def _move_avatar(self, nx: float, ny: float) -> None:
+        self._set_avatar({"x": nx, "y": ny})
+
+    def _test_avatar_talk(self) -> None:
+        if not (self.doc.project.ui.get("avatar") or {}).get("enabled"):
+            self._set_avatar({"enabled": True})
+        self.preview.set_avatar_talking(True)
+        self._avatar_demo_timer.start(3500)
+
+    def _split_subtitle_at_playhead(self) -> None:
+        p = self.doc.project
+        t_us = self.timeline.lanes.playhead_us
+        hit_sc = next((sc for sc in p.timeline.sub.clips if sc.start_us < t_us < sc.end_us), None)
+        if hit_sc is None:
+            # If playhead sits on the edge of a subtitle clip, split cleanly at its midpoint
+            hit_sc = next((sc for sc in p.timeline.sub.clips if sc.start_us <= t_us <= sc.end_us), None)
+            if hit_sc is None:
+                self._message("error", "សូមដាក់បន្ទាត់ក្រហម Playhead លើឃ្លាអក្សររត់ដែលចង់បំបែក។")
+                return
+            t_us = (hit_sc.start_us + hit_sc.end_us) // 2
+        try:
+            seg = p.segment_by_id(hit_sc.segment)
+        except timeline.TimelineError:
+            return
+        words = seg.text.split()
+        if len(words) >= 2:
+            mid = len(words) // 2
+            left_txt, right_txt = " ".join(words[:mid]), " ".join(words[mid:])
+        else:
+            half = max(1, len(seg.text) // 2)
+            left_txt, right_txt = seg.text[:half], seg.text[half:] or seg.text
+        dur_right = max(1_000_000, hit_sc.end_us - t_us)
+        with self.doc.stack.macro("បំបែកអក្សររត់ (Split Subtitle)"):
+            self.doc.do(timeline.update_segment_text, seg.id, left_txt, label="បំបែកអក្សររត់")
+            self.doc.do(timeline.add_segment, text=right_txt, start_us=t_us, dur_us=dur_right, label="បំបែកអក្សររត់")
+
+    def _delete_subtitle_at_playhead(self) -> None:
+        p = self.doc.project
+        t_us = self.timeline.lanes.playhead_us
+        hit_sc = next((sc for sc in p.timeline.sub.clips if sc.start_us <= t_us <= sc.end_us), None)
+        if hit_sc is None:
+            self._message("error", "គ្មានឃ្លាអក្សររត់នៅត្រង់ទីតាំង Playhead ទេ។")
+            return
+        self.doc.do(timeline.delete_segment, hit_sc.segment, label="លុបឃ្លាអក្សររត់ (Delete Subtitle)")
+
+    # Settings: API Keys & VoxCPM Engine Installer ----------------------------
+    def _save_api_keys(self, gemini_key: str, groq_key: str) -> None:
+        from src.core.config import config_manager
+        config_manager.set("gemini_api_key", gemini_key)
+        config_manager.set("groq_api_key", groq_key)
+        if isinstance(self.config, dict):
+            self.config["gemini_api_key"] = gemini_key
+            self.config["groq_api_key"] = groq_key
+
+    def _on_vox_progress(self, frac: float, msg: str) -> None:
+        self.settings_panel.set_installing(True, frac, msg)
+
+    def _install_voxcpm(self) -> None:
+        from src.services.voxcpm_engine_installer import VoxCPMEngineInstaller
+        if self._voxcpm_installer is not None:
+            return
+        inst = VoxCPMEngineInstaller(
+            on_progress=lambda f, m: self._voxProgress.emit(float(f), str(m)),
+        )
+        self._voxcpm_installer = inst
+        self.settings_panel.set_installing(True, 0.02, "កំពុងចាប់ផ្តើមដំឡើង VoxCPM Engine...")
+
+        def work():
+            return inst.install()
+
+        def on_done(ok: bool):
+            self._voxcpm_installer = None
+            msg = "ដំឡើង VoxCPM Engine ជោគជ័យ ១០០%! អាចប្រើសំឡេង Clone បានហើយ។" if ok else "ការដំឡើងត្រូវបានបោះបង់។"
+            self.settings_panel.set_installing(False, 1.0 if ok else 0.0, msg)
+            self.voice_panel.refresh_clones()
+
+        def on_error(exc: Exception):
+            self._voxcpm_installer = None
+            self.settings_panel.set_installing(False, 0.0, f"ដំឡើងមិនបាន៖ {exc}")
+            self._message("error", f"ដំឡើង VoxCPM មិនបាន៖ {exc}")
+
+        call_async(work, on_done, on_error)
+
+    def _cancel_voxcpm_install(self) -> None:
+        if self._voxcpm_installer is not None:
+            self._voxcpm_installer.cancel()
+            self.settings_panel.vox_log.setText("កំពុងបោះបង់ការដំឡើង VoxCPM...")
+
+    def _uninstall_voxcpm(self) -> None:
+        reply = QMessageBox.question(
+            self,
+            "លុប VoxCPM Engine",
+            "តើបងពិតជាចង់លុប VoxCPM Engine Add-on ចេញមែនទេ?",
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        from src.services.voxcpm_engine_installer import uninstall_engine
+        uninstall_engine()
+        self.settings_panel.refresh_engine_status()
+        self.settings_panel.vox_log.setText("បានលុប VoxCPM Engine ចេញរួចរាល់។")
 
     def _add_video_overlay(self, payload: Dict[str, Any]) -> None:
         self.doc.do(
@@ -684,10 +858,14 @@ class EditorWindow(QMainWindow):
             if vid != "sreymom"
             else "សួស្ដីមិត្តៗទាំងអស់គ្នា នាងខ្ញុំស្រីមុំរួចរាល់ក្នុងការអត្ថាធិប្បាយហើយចាស។"
         )
+        self._cancel_event = threading.Event()
+        cancel_ev = self._cancel_event
         self.voice_panel.set_preview_busy(True, f"កំពុងបង្កើតសំឡេងគំរូ {label}...")
         self.preview.start_processing(f"កំពុងផលិតសំឡេងគំរូ Neural ({label})...", theme="voice")
 
         def work():
+            if cancel_ev.is_set():
+                raise InterruptedError("បានបោះបង់")
             from src.core.voice_manager import voice_manager
             from src.services.vocpm_service import VoCPMTTSService
 
@@ -719,10 +897,17 @@ class EditorWindow(QMainWindow):
             return out_path, bool(info.get("authentic", True))
 
         def on_done(res):
+            self._cancel_event = None
             self.preview.stop_processing()
+            if cancel_ev.is_set():
+                self.voice_panel.set_preview_busy(False, "បានបោះបង់ការស្តាប់គំរូ។")
+                return
             out_path, authentic = res
             tag = "Neural ដើម" if authentic else "Fallback"
             self.voice_panel.set_preview_busy(False, f"កំពុងចាក់សំឡេងគំរូ {label} ({tag})...")
+            if (self.doc.project.ui.get("avatar") or {}).get("enabled"):
+                self.preview.set_avatar_talking(True)
+                self._avatar_demo_timer.start(4200)
             try:
                 from src.utils.audio_preview import AudioPreviewPlayer
                 if self._audio_preview is None:
@@ -732,7 +917,11 @@ class EditorWindow(QMainWindow):
                 self.voice_panel.set_preview_busy(False, f"ចាក់សំឡេងមិនបាន៖ {exc}")
 
         def on_error(exc: Exception):
+            self._cancel_event = None
             self.preview.stop_processing()
+            if isinstance(exc, InterruptedError) or cancel_ev.is_set():
+                self.voice_panel.set_preview_busy(False, "បានបោះបង់ការស្តាប់គំរូ។")
+                return
             self.voice_panel.set_preview_busy(False, f"បង្កើតសំឡេងគំរូមិនបាន៖ {exc}")
             self._message("error", str(exc))
 
@@ -806,25 +995,37 @@ class EditorWindow(QMainWindow):
         cfg["studio_aspect_ratio"] = str((p.settings.get("canvas") or {}).get("aspect", "original"))
         cfg["studio_video_quality"] = str(quality or self.export_panel.current_quality() or "original")
 
+        avatar_cfg = dict(p.ui.get("avatar") or {})
+        self._cancel_event = threading.Event()
+        cancel_ev = self._cancel_event
+
         self.topbar.export.setEnabled(False)
-        self.export_panel.export_btn.setEnabled(False)
+        self.export_panel.set_exporting(True)
         self.ai_panel.status_label.setText("កំពុងផលិតសំឡេង និងនាំចេញវីដេអូ MP4...")
         self.preview.start_processing("កំពុងផលិតសំឡេង Neural និងនាំចេញវីដេអូ MP4...", theme="export")
 
         def work():
+            import subprocess
             from src.core.voice_manager import voice_manager
             from src.services.studio_export import StudioCallbacks, StudioExport, StudioExportRequest
             from src.services.tts_engine import TtsEngine
-            from src.utils.ffmpeg_utils import get_ffmpeg_binary
+            from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video
+            from src.utils.platform_utils import no_window_flags
 
+            ffmpeg_bin = get_ffmpeg_binary()
             narration_tmp = os.path.join(tempfile.gettempdir(), f"aivs_qt_master_{p.id}.wav")
+            render_target = (
+                os.path.join(tempfile.gettempdir(), f"aivs_qt_base_{p.id}.mp4")
+                if avatar_cfg.get("enabled")
+                else out_path
+            )
             req = StudioExportRequest(
                 project_id=p.id,
                 title=p.title or safe_title,
                 video_path=primary.path,
                 segments=rows,
                 script_text="\n".join(r["text"] for r in rows),
-                output_video=out_path,
+                output_video=render_target,
                 narration_path=narration_tmp,
                 goal=goal,
                 tone=tone,
@@ -835,17 +1036,57 @@ class EditorWindow(QMainWindow):
                 config=cfg,
                 profiles=voice_manager.get_all(),
                 fonts_dir=str(ASSETS_DIR / "fonts"),
-                ffmpeg=get_ffmpeg_binary(),
+                ffmpeg=ffmpeg_bin,
             )
             cbs = StudioCallbacks(
                 notify=self._processProgress.emit,
                 progress=lambda pct, msg: self._processProgress.emit(f"[{int(pct)}%] {msg}" if msg else f"កំពុងដំណើរការ {int(pct)}%..."),
+                cancelled=cancel_ev.is_set,
             )
-            return StudioExport(store=self.session.store, engine=TtsEngine()).run(req, cbs)
+            res = StudioExport(store=self.session.store, engine=TtsEngine()).run(req, cbs)
+
+            if avatar_cfg.get("enabled") and not cancel_ev.is_set():
+                from src.ui_qt.avatar_renderer import composite_avatar_on_mp4
+                self._processProgress.emit("កំពុងភ្ជាប់តុក្កតា Studio Cute ហើបមាត់តាមសំឡេង...")
+                env_wav = os.path.join(tempfile.gettempdir(), f"aivs_qt_env_{p.id}.wav")
+                try:
+                    subprocess.run(
+                        [ffmpeg_bin, "-y", "-i", res.output, "-vn", "-ac", "1", "-ar", "16000", env_wav],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=no_window_flags(),
+                        timeout=60,
+                    )
+                    meta = probe_video(res.output)
+                    vw = int(meta.get("width") or meta.get("w") or 1920)
+                    vh = int(meta.get("height") or meta.get("h") or 1080)
+                    vdur = float(meta.get("duration") or res.duration_s or 10.0)
+                    composite_avatar_on_mp4(
+                        ffmpeg_bin=ffmpeg_bin,
+                        input_mp4=res.output,
+                        narration_wav=env_wav,
+                        output_mp4=out_path,
+                        avatar_cfg=avatar_cfg,
+                        video_w=vw,
+                        video_h=vh,
+                        duration_s=vdur,
+                        cancel_check=cancel_ev.is_set,
+                    )
+                    res.output = out_path
+                finally:
+                    for tmpf in (render_target, env_wav):
+                        try:
+                            if tmpf != out_path and os.path.isfile(tmpf):
+                                os.remove(tmpf)
+                        except OSError:
+                            pass
+            return res
 
         def on_done(res):
+            self._cancel_event = None
             self.preview.stop_processing()
             self.topbar.export.setEnabled(self.doc.has_media)
+            self.export_panel.set_exporting(False)
             self.export_panel.export_btn.setEnabled(self.doc.has_media)
             self.ai_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
             self.export_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
@@ -856,9 +1097,15 @@ class EditorWindow(QMainWindow):
             )
 
         def on_error(exc: Exception):
+            self._cancel_event = None
             self.preview.stop_processing()
             self.topbar.export.setEnabled(self.doc.has_media)
+            self.export_panel.set_exporting(False)
             self.export_panel.export_btn.setEnabled(self.doc.has_media)
+            if isinstance(exc, InterruptedError) or cancel_ev.is_set() or "បោះបង់" in str(exc):
+                self.ai_panel.status_label.setText("បានបោះបង់ការនាំចេញវីដេអូ។")
+                self.export_panel.status_label.setText("បានបោះបង់ការនាំចេញវីដេអូ។")
+                return
             self.ai_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
             self.export_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
             self._message("error", f"នាំចេញមិនបាន៖ {exc}")
@@ -876,6 +1123,8 @@ class EditorWindow(QMainWindow):
         self.prefs.save()
 
     def closeEvent(self, event) -> None:
+        self._cancel_active_task()
+        self._cancel_voxcpm_install()
         self.shortcuts.remove()
         self.indexer.cancel_all()
         if self.player is not None:

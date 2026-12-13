@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QGridLayout,
+    QHBoxLayout,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -70,6 +71,7 @@ class AiPanel(Panel):
     goalChanged = Signal(str)
     toneChanged = Signal(str)
     generateRequested = Signal(str, str)  # (goal, tone)
+    cancelRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("AI ស្គ្រីប", "0 ឃ្លា", parent)
@@ -145,9 +147,26 @@ class AiPanel(Panel):
         foot_lay.setContentsMargins(16, 10, 16, 12)
         foot_lay.setSpacing(6)
 
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 0, 0, 0)
+        btn_row.setSpacing(6)
         self.generate_btn = W.primary_button("បង្កើតស្គ្រីប AI (Generate Script)", height=36)
         self.generate_btn.clicked.connect(self._on_generate_clicked)
-        foot_lay.addWidget(self.generate_btn)
+        btn_row.addWidget(self.generate_btn, 1)
+
+        self.cancel_btn = QPushButton("បោះបង់")
+        self.cancel_btn.setFixedHeight(36)
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setStyleSheet(
+            f"QPushButton {{ background: {C('toast.error.bg')}; color: {C('danger.fg')};"
+            f" border: 1px solid {C('danger.border')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 0 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {C('danger.hover.bg')}; border-color: {C('danger.hover.border')}; }}"
+        )
+        self.cancel_btn.clicked.connect(self.cancelRequested)
+        self.cancel_btn.hide()
+        btn_row.addWidget(self.cancel_btn)
+        foot_lay.addLayout(btn_row)
 
         self.status_label = W.label(
             "កំណត់គោលបំណង និងទម្រង់សំឡេង រួចចុចបង្កើតស្គ្រីប។",
@@ -188,6 +207,7 @@ class AiPanel(Panel):
     def set_busy(self, busy: bool, message: str = "") -> None:
         self._busy = busy
         self.generate_btn.setEnabled(not busy)
+        self.cancel_btn.setVisible(busy)
         self.generate_btn.setText(
             "កំពុងបង្កើតស្គ្រីប AI..." if busy else "បង្កើតស្គ្រីប AI (Generate Script)"
         )

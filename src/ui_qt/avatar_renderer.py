@@ -1,0 +1,499 @@
+"""Cute Studio Cartoon Avatar renderer with studio condenser microphone & real-time mouth lip-sync.
+
+Draws crisp high-DPI chibi characters inside a cozy neon podcast studio booth:
+  - piseth_cute: Cute Studio Boy (headphones, hoodie, mic in front)
+  - sreymom_cute: Cute Studio Girl (bob hair, pink clip, headphones, mic in front)
+  - bear_cute: Cute Studio Teddy Bear (round ears, bow-tie, headphones, mic in front)
+  - cat_cute: Cute Studio Cat (cat ears, whiskers, headphones, mic in front)
+
+Used both live at 24fps on PreviewPanel's VideoCanvasOverlay AND for burning real audio-driven
+lip-sync animation onto the final exported MP4 video via FFmpeg!
+"""
+import math
+import os
+import subprocess
+import wave
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
+
+AVATAR_PRESETS = (
+    {
+        "id": "piseth_cute",
+        "title": "ពិសិដ្ឋ Cute",
+        "sub": "Studio Boy",
+        "accent": "#6D5DFC",
+        "bg1": "#1E1B4B",
+        "bg2": "#0F172A",
+        "skin": "#FDE2C8",
+        "hair": "#1E293B",
+        "shirt": "#4F46E5",
+        "headphone": "#38BDF8",
+    },
+    {
+        "id": "sreymom_cute",
+        "title": "ស្រីមុំ Cute",
+        "sub": "Studio Girl",
+        "accent": "#EC4899",
+        "bg1": "#3B133D",
+        "bg2": "#1A102B",
+        "skin": "#FFE6D5",
+        "hair": "#2D1B2E",
+        "shirt": "#EC4899",
+        "headphone": "#F472B6",
+    },
+    {
+        "id": "bear_cute",
+        "title": "កូនខ្លាឃ្មុំ Cute",
+        "sub": "Studio Bear",
+        "accent": "#F59E0B",
+        "bg1": "#2D1E12",
+        "bg2": "#141016",
+        "skin": "#C68B59",
+        "hair": "#9A6238",
+        "shirt": "#0EA5E9",
+        "headphone": "#FBBF24",
+    },
+    {
+        "id": "cat_cute",
+        "title": "កូនឆ្មា Cute",
+        "sub": "Studio Cat",
+        "accent": "#22D3EE",
+        "bg1": "#102A3A",
+        "bg2": "#0E1420",
+        "skin": "#FFF5E8",
+        "hair": "#FDBA74",
+        "shirt": "#10B981",
+        "headphone": "#22D3EE",
+    },
+)
+
+_BY_ID: Dict[str, dict] = {a["id"]: a for a in AVATAR_PRESETS}
+
+
+def get_avatar_preset(character_id: str) -> dict:
+    return _BY_ID.get(str(character_id), AVATAR_PRESETS[0])
+
+
+def draw_cute_studio_avatar(
+    p: QPainter,
+    rect: QRectF,
+    character: str = "piseth_cute",
+    shape: str = "card",
+    mouth_open: float = 0.0,
+    blink: bool = False,
+    bob_phase: float = 0.0,
+    mic_glow: bool = True,
+) -> None:
+    """Draw the cute studio avatar with studio mic & animated lip-sync mouth inside `rect`."""
+    preset = get_avatar_preset(character)
+    mouth = max(0.0, min(1.0, float(mouth_open)))
+    w, h = rect.width(), rect.height()
+    if w < 24 or h < 24:
+        return
+
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    # Clip to rounded studio card or circle
+    clip = QPainterPath()
+    if shape == "circle":
+        side = min(w, h)
+        crect = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)
+        clip.addEllipse(crect)
+    else:
+        crect = QRectF(rect)
+        clip.addRoundedRect(crect, min(w, h) * 0.16, min(w, h) * 0.16)
+    p.setClipPath(clip)
+
+    # Normalize drawing to a 200x200 virtual studio canvas
+    sx, sy = crect.width() / 200.0, crect.height() / 200.0
+    s = min(sx, sy)
+    p.translate(crect.center().x() - 100.0 * s, crect.center().y() - 100.0 * s)
+    p.scale(s, s)
+
+    # 1. Cozy neon studio backdrop + acoustic wall stripes + soft ring light
+    bg_grad = QLinearGradient(0, 0, 0, 200)
+    bg_grad.setColorAt(0.0, QColor(preset["bg1"]))
+    bg_grad.setColorAt(1.0, QColor(preset["bg2"]))
+    p.fillRect(QRectF(0, 0, 200, 200), bg_grad)
+
+    # Subtle studio acoustic foam diagonal lines
+    p.setPen(QPen(QColor(255, 255, 255, 16), 2))
+    for x in range(-40, 240, 22):
+        p.drawLine(x, 0, x + 50, 140)
+
+    # Soft studio backlight halo behind character
+    halo = QRadialGradient(100, 96, 82)
+    ac = QColor(preset["accent"])
+    halo.setColorAt(0.0, QColor(ac.red(), ac.green(), ac.blue(), 110 + int(45 * mouth)))
+    halo.setColorAt(0.7, QColor(ac.red(), ac.green(), ac.blue(), 22))
+    halo.setColorAt(1.0, QColor(0, 0, 0, 0))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(halo)
+    p.drawEllipse(QRectF(16, 14, 168, 168))
+
+    # Gentle lively head/body bob while speaking
+    bob_y = -2.8 * math.sin(bob_phase) * (0.25 + 0.75 * mouth)
+
+    # 2. Cozy studio desk at bottom
+    p.setBrush(QColor("#1E202C"))
+    p.drawRect(QRectF(0, 164, 200, 40))
+    p.setPen(QPen(QColor(preset["accent"]), 2.0))
+    p.drawLine(0, 164, 200, 164)
+
+    p.save()
+    p.translate(0, bob_y)
+
+    # 3. Cute shoulders / hoodie
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(preset["shirt"]))
+    p.drawRoundedRect(QRectF(52, 134, 96, 52), 28, 28)
+    # Hoodie collar / cute accent
+    p.setBrush(QColor(255, 255, 255, 45))
+    p.drawRoundedRect(QRectF(80, 138, 40, 16), 8, 8)
+    if character == "bear_cute":
+        # Cute red bow-tie
+        p.setBrush(QColor("#EF4444"))
+        p.drawEllipse(QRectF(84, 142, 14, 10))
+        p.drawEllipse(QRectF(102, 142, 14, 10))
+        p.setBrush(QColor("#FCA5A5"))
+        p.drawEllipse(QRectF(96, 144, 8, 6))
+
+    # Neck
+    p.setBrush(QColor(preset["skin"]))
+    p.drawRoundedRect(QRectF(90, 124, 20, 18), 6, 6)
+
+    # 4. Back hair (for Sreymom) or animal ears (Bear / Cat)
+    if character == "sreymom_cute":
+        p.setBrush(QColor(preset["hair"]))
+        p.drawRoundedRect(QRectF(42, 42, 116, 102), 46, 46)
+    elif character == "bear_cute":
+        p.setBrush(QColor(preset["skin"]))
+        p.drawEllipse(QRectF(44, 34, 32, 32))
+        p.drawEllipse(QRectF(124, 34, 32, 32))
+        p.setBrush(QColor("#F3C5A2"))
+        p.drawEllipse(QRectF(52, 42, 16, 16))
+        p.drawEllipse(QRectF(132, 42, 16, 16))
+    elif character == "cat_cute":
+        p.setBrush(QColor(preset["skin"]))
+        left_ear = QPainterPath()
+        left_ear.moveTo(50, 72)
+        left_ear.lineTo(54, 32)
+        left_ear.lineTo(84, 54)
+        left_ear.closeSubpath()
+        p.drawPath(left_ear)
+        right_ear = QPainterPath()
+        right_ear.moveTo(150, 72)
+        right_ear.lineTo(146, 32)
+        right_ear.lineTo(116, 54)
+        right_ear.closeSubpath()
+        p.drawPath(right_ear)
+        p.setBrush(QColor("#F9A8D4"))
+        inner_l = QPainterPath()
+        inner_l.moveTo(57, 66)
+        inner_l.lineTo(59, 43)
+        inner_l.lineTo(76, 56)
+        inner_l.closeSubpath()
+        p.drawPath(inner_l)
+        inner_r = QPainterPath()
+        inner_r.moveTo(143, 66)
+        inner_r.lineTo(141, 43)
+        inner_r.lineTo(124, 56)
+        inner_r.closeSubpath()
+        p.drawPath(inner_r)
+
+    # 5. Studio Headphone Arch (over top of head)
+    hp_col = QColor(preset["headphone"])
+    p.setPen(QPen(hp_col, 8.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawArc(QRectF(42, 30, 116, 114), 10 * 16, 160 * 16)
+
+    # 6. Cute Chibi Head
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(preset["skin"]))
+    p.drawEllipse(QRectF(52, 46, 96, 88))
+
+    # Front hair bangs (Human characters)
+    if character == "piseth_cute":
+        p.setBrush(QColor(preset["hair"]))
+        bangs = QPainterPath()
+        bangs.addRoundedRect(QRectF(50, 38, 100, 42), 26, 26)
+        p.drawPath(bangs)
+        # Cute side-swept hair tuft
+        tuft = QPainterPath()
+        tuft.moveTo(62, 68)
+        tuft.quadTo(92, 86, 128, 66)
+        tuft.lineTo(148, 76)
+        tuft.lineTo(148, 54)
+        tuft.lineTo(52, 54)
+        tuft.closeSubpath()
+        p.drawPath(tuft)
+    elif character == "sreymom_cute":
+        p.setBrush(QColor(preset["hair"]))
+        p.drawRoundedRect(QRectF(50, 40, 100, 36), 24, 24)
+        # Cute pink star hairclip
+        p.setBrush(QColor("#F472B6"))
+        p.drawRoundedRect(QRectF(122, 60, 16, 7), 3.5, 3.5)
+    elif character == "bear_cute":
+        # Cute lighter snout muzzle
+        p.setBrush(QColor("#F7DFC4"))
+        p.drawEllipse(QRectF(80, 96, 40, 28))
+        p.setBrush(QColor("#3E2723"))
+        p.drawEllipse(QRectF(94, 98, 12, 8))
+    elif character == "cat_cute":
+        # Cute pink triangle nose + whiskers
+        p.setBrush(QColor("#FB7185"))
+        p.drawEllipse(QRectF(96, 98, 8, 6))
+        p.setPen(QPen(QColor("#CBD5E1"), 1.6))
+        p.drawLine(56, 96, 74, 99)
+        p.drawLine(54, 104, 73, 104)
+        p.drawLine(144, 96, 126, 99)
+        p.drawLine(146, 104, 127, 104)
+
+    # 7. Headphone Earcups (glowing softly when speaking!)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#1E2433"))
+    p.drawRoundedRect(QRectF(40, 74, 18, 36), 9, 9)
+    p.drawRoundedRect(QRectF(142, 74, 18, 36), 9, 9)
+    p.setBrush(hp_col)
+    p.drawRoundedRect(QRectF(43, 80, 8, 24), 4, 4)
+    p.drawRoundedRect(QRectF(149, 80, 8, 24), 4, 4)
+
+    # 8. Big Shiny Chibi Eyes + Blink
+    if blink:
+        p.setPen(QPen(QColor("#1E1B24"), 3.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(69, 80, 18, 12), 10 * 16, 160 * 16)
+        p.drawArc(QRectF(113, 80, 18, 12), 10 * 16, 160 * 16)
+    else:
+        for ex in (78, 122):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#18181B"))
+            p.drawEllipse(QRectF(ex - 7.5, 78, 15, 17))
+            # Sparkling anime catchlights
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawEllipse(QRectF(ex - 4.5, 81, 5.5, 5.5))
+            p.drawEllipse(QRectF(ex + 1.5, 88, 2.8, 2.8))
+
+    # Cute rosy blushed cheeks
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(251, 113, 133, 95))
+    p.drawEllipse(QRectF(60, 96, 16, 9))
+    p.drawEllipse(QRectF(124, 96, 16, 9))
+
+    # 9. ANIMATED LIP-SYNC MOUTH (ហើបមាត់និយាយ!)
+    mouth_y = 109.0 if character in ("bear_cute", "cat_cute") else 107.0
+    if mouth < 0.08:
+        # Relaxed cute smile
+        p.setPen(QPen(QColor("#5C2D2D"), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(90, mouth_y - 5, 20, 12), 200 * 16, 140 * 16)
+    else:
+        # Talking mouth opens dynamically from subtle 'o' to wide happy speaking 'D'
+        mw = 13.0 + 11.0 * mouth
+        mh = 5.0 + 13.5 * mouth
+        mrect = QRectF(100.0 - mw / 2.0, mouth_y - 2.0, mw, mh)
+        p.setPen(QPen(QColor("#4A1D1D"), 1.8))
+        p.setBrush(QColor("#7F1D1D"))
+        p.drawRoundedRect(mrect, mw * 0.45, mh * 0.48)
+        # Cute pink tongue inside mouth
+        if mh > 8.5:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FB7185"))
+            p.drawEllipse(QRectF(100.0 - mw * 0.30, mrect.bottom() - mh * 0.44, mw * 0.60, mh * 0.42))
+        # Upper teeth highlight
+        if mh > 10.0:
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawRoundedRect(QRectF(100.0 - mw * 0.32, mrect.top() + 1.0, mw * 0.64, 3.0), 1.5, 1.5)
+
+    p.restore()  # end character bob
+
+    # 10. STUDIO CONDENSER MICROPHONE RIGHT IN FRONT OF CHARACTER!
+    # Boom arm coming cleanly from bottom-right desk to front-center-bottom
+    p.setPen(QPen(QColor("#334155"), 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(178, 194), QPointF(146, 152))
+    p.drawLine(QPointF(146, 152), QPointF(112, 142))
+
+    # Shock-mount ring
+    p.setPen(QPen(QColor("#64748B"), 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QRectF(88, 134, 24, 18))
+
+    # Condenser microphone body & grille right in front of the speaker
+    p.setPen(QPen(QColor("#94A3B8"), 1.5))
+    p.setBrush(QColor("#1E293B"))
+    p.drawRoundedRect(QRectF(91, 121, 18, 28), 9, 9)
+    # Metallic mesh lines on mic capsule
+    p.setPen(QPen(QColor("#64748B"), 1.1))
+    for my in (126, 130, 134):
+        p.drawLine(94, my, 106, my)
+
+    # Glowing Live ON-AIR / Voice LED ring on the microphone!
+    led_col = QColor("#22C55E") if (mouth > 0.08 and mic_glow) else QColor("#64748B")
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(led_col)
+    p.drawEllipse(QRectF(97.5, 140, 5, 5))
+
+    # Pulsing voice soundwave arcs around the mic while talking!
+    if mouth > 0.12 and mic_glow:
+        wave_alpha = int(min(220, 90 + 130 * mouth))
+        p.setPen(QPen(QColor(34, 211, 238, wave_alpha), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        spread = 4.0 * mouth
+        p.drawArc(QRectF(77 - spread, 121, 12, 20), 120 * 16, 120 * 16)
+        p.drawArc(QRectF(111 + spread, 121, 12, 20), -60 * 16, 120 * 16)
+
+    # Small glowing "ON AIR" studio pill in top-left corner of studio booth
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(15, 15, 22, 180))
+    p.drawRoundedRect(QRectF(14, 14, 52, 16), 8, 8)
+    p.setBrush(QColor("#EF4444") if mouth > 0.08 else QColor("#64748B"))
+    p.drawEllipse(QRectF(20, 18.5, 7, 7))
+    p.setPen(QColor("#F8FAFC"))
+    f = p.font()
+    f.setPixelSize(8)
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(QRectF(30, 14, 34, 16), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "STUDIO")
+
+    p.restore()
+
+    # Outer sleek neon frame border
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    border_c = QColor(preset["accent"])
+    border_c.setAlpha(200 if mouth > 0.08 else 140)
+    p.setPen(QPen(border_c, 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(clip)
+    p.restore()
+
+
+def _audio_envelope_per_frame(wav_path: str, fps: int, total_frames: int) -> List[float]:
+    """Compute normalized [0.0..1.0] speech loudness per video frame from a WAV file for lip-sync."""
+    if not wav_path or not os.path.isfile(wav_path):
+        return [0.0] * total_frames
+    try:
+        with wave.open(wav_path, "rb") as wf:
+            sr = wf.getframerate()
+            ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            raw = wf.readframes(wf.getnframes())
+        if sw != 2 or not raw:
+            return [0.0] * total_frames
+        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+        if ch > 1:
+            samples = samples.reshape(-1, ch).mean(axis=1)
+        samples = np.abs(samples) / 32768.0
+        spf = max(1, int(round(sr / float(fps))))
+        env: List[float] = []
+        peak = float(np.percentile(samples, 98)) if len(samples) else 1.0
+        norm = max(0.05, peak)
+        prev = 0.0
+        for i in range(total_frames):
+            a = i * spf
+            b = min(len(samples), a + spf)
+            if a >= len(samples):
+                val = 0.0
+            else:
+                rms = float(np.sqrt(np.mean(samples[a:b] ** 2)))
+                val = min(1.0, max(0.0, (rms / norm - 0.06) * 1.45))
+            # Smooth envelope slightly so lip movement looks natural
+            sm = 0.55 * val + 0.45 * prev
+            prev = sm
+            env.append(sm)
+        return env
+    except Exception:
+        return [0.0] * total_frames
+
+
+def composite_avatar_on_mp4(
+    ffmpeg_bin: str,
+    input_mp4: str,
+    narration_wav: str,
+    output_mp4: str,
+    avatar_cfg: dict,
+    video_w: int,
+    video_h: int,
+    duration_s: float,
+    cancel_check=None,
+) -> str:
+    """Burn the real-time audio lip-synced Cute Studio Avatar directly onto the exported MP4."""
+    fps = 15
+    total_frames = max(1, int(math.ceil(duration_s * fps)))
+    scale = max(0.5, min(2.0, video_w / 1280.0))
+    px_size = int(round(max(90, min(260, int(avatar_cfg.get("size", 150)))) * scale))
+    px_size = max(80, px_size - (px_size % 2))  # even dimension for FFmpeg
+
+    cx = int(round(float(avatar_cfg.get("x", 0.84)) * video_w))
+    cy = int(round(float(avatar_cfg.get("y", 0.74)) * video_h))
+    ox = max(8, min(video_w - px_size - 8, cx - px_size // 2))
+    oy = max(8, min(video_h - px_size - 8, cy - px_size // 2))
+
+    char_id = str(avatar_cfg.get("character", "piseth_cute"))
+    shape = str(avatar_cfg.get("shape", "card"))
+    mic_glow = bool(avatar_cfg.get("mic_glow", True))
+    env = _audio_envelope_per_frame(narration_wav, fps, total_frames)
+
+    cmd = [
+        ffmpeg_bin, "-y",
+        "-i", input_mp4,
+        "-f", "rawvideo", "-pix_fmt", "rgba",
+        "-s", f"{px_size}x{px_size}", "-r", str(fps), "-i", "pipe:0",
+        "-filter_complex", f"[0:v][1:v]overlay={ox}:{oy}:shortest=1[vout]",
+        "-map", "[vout]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:a", "copy", "-movflags", "+faststart",
+        output_mp4,
+    ]
+    from src.utils.platform_utils import no_window_flags
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        creationflags=no_window_flags(),
+    )
+    img = QImage(px_size, px_size, QImage.Format.Format_RGBA8888)
+    try:
+        assert proc.stdin is not None
+        for fi in range(total_frames):
+            if cancel_check and cancel_check():
+                proc.terminate()
+                raise InterruptedError("បានបោះបង់ការនាំចេញវីដេអូ")
+            img.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(img)
+            blink = (fi % (fps * 4)) in (0, 1)
+            bob = fi * 0.42
+            draw_cute_studio_avatar(
+                painter,
+                QRectF(2, 2, px_size - 4, px_size - 4),
+                character=char_id,
+                shape=shape,
+                mouth_open=env[fi],
+                blink=blink,
+                bob_phase=bob,
+                mic_glow=mic_glow,
+            )
+            painter.end()
+            proc.stdin.write(img.constBits().tobytes())
+        proc.stdin.close()
+        _, err = proc.communicate(timeout=180)
+        if proc.returncode != 0:
+            raise RuntimeError(f"Avatar overlay export failed: {(err or b'').decode('utf-8', 'ignore')[-250:]}")
+        return output_mp4
+    finally:
+        if proc.poll() is None:
+            proc.kill()

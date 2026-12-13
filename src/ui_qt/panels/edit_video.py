@@ -22,8 +22,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.core.timeline import Project, default_video_edits
+from src.core.timeline import Project, default_avatar, default_video_edits
 from src.ui_qt import widgets as W
+from src.ui_qt.avatar_renderer import AVATAR_PRESETS
 from src.ui_qt.panels.base import Panel
 from src.ui_qt.panels.subtitle import SubtitlePanel
 from src.ui_qt.theme import fonts, tokens
@@ -162,15 +163,20 @@ class EditVideoPanel(Panel):
     overlayAdded = Signal(dict)            # payload dict for add_video_overlay
     overlayDeleted = Signal(str)           # overlay_id
     videoEditsChanged = Signal(dict)       # partial dict for set_video_edits
+    avatarChanged = Signal(dict)           # partial dict for set_avatar
+    testAvatarTalkRequested = Signal()     # briefly animate avatar talking on preview
     timelineAction = Signal(str)           # "split" | "delete" | "ripple" | "gap"
     subtitleStyleChanged = Signal(dict)    # forwarded from embedded SubtitlePanel
     exportSrtRequested = Signal()          # forwarded from embedded SubtitlePanel
+    splitSubtitleRequested = Signal()
+    deleteSubtitleRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("កាត់តវីដេអូ (Edit Video)", "Drag / Click", parent)
         self._syncing = False
         self._custom_color = "#FFFFFF"
         self._filter_cards: Dict[str, DraggablePresetCard] = {}
+        self._avatar_cards: Dict[str, DraggablePresetCard] = {}
         self._speed_btns: Dict[float, QPushButton] = {}
         self._cur_edits: Dict[str, Any] = default_video_edits()
 
@@ -182,10 +188,10 @@ class EditVideoPanel(Panel):
         tab_wrap = QWidget()
         tab_wrap.setStyleSheet("background: transparent;")
         tw_lay = QVBoxLayout(tab_wrap)
-        tw_lay.setContentsMargins(12, 10, 12, 8)
+        tw_lay.setContentsMargins(10, 10, 10, 8)
         tw_lay.setSpacing(0)
         self.subtabs = W.Segmented(
-            [("text", "អក្សរ"), ("filter", "ពណ៌"), ("cut", "កាត់ត"), ("sub", "អក្សររត់")],
+            [("text", "អក្សរ"), ("avatar", "តុក្កតា"), ("filter", "ពណ៌"), ("cut", "កាត់ត"), ("sub", "អក្សររត់")],
             value="text",
             height=30,
         )
@@ -196,16 +202,19 @@ class EditVideoPanel(Panel):
 
         self.pages = QStackedWidget()
         self.pages.setStyleSheet("background: transparent;")
-        self._page_keys = ("text", "filter", "cut", "sub")
+        self._page_keys = ("text", "avatar", "filter", "cut", "sub")
         self.pages.addWidget(self._build_text_page())
+        self.pages.addWidget(self._build_avatar_page())
         self.pages.addWidget(self._build_filter_page())
         self.pages.addWidget(self._build_cut_page())
 
-        # Embed SubtitlePanel body inside the 4th sub-tab (keep header hidden so it blends cleanly)
+        # Embed SubtitlePanel body inside the 5th sub-tab
         self.subtitle_panel = SubtitlePanel()
         self.subtitle_panel.header.hide()
         self.subtitle_panel.styleChanged.connect(self.subtitleStyleChanged)
         self.subtitle_panel.exportSrtRequested.connect(self.exportSrtRequested)
+        self.subtitle_panel.splitSubtitleRequested.connect(self.splitSubtitleRequested)
+        self.subtitle_panel.deleteSubtitleRequested.connect(self.deleteSubtitleRequested)
         self.pages.addWidget(self.subtitle_panel)
 
         outer.addWidget(self.pages, 1)
@@ -315,7 +324,68 @@ class EditVideoPanel(Panel):
         lay.addStretch(1)
         return scroll
 
-    # Page 2: Color Filters, Brightness/Contrast, Zoom, Rotate, Flip ---
+    # Page 2: Cute Studio Talking Avatar with Mic (Drag or Click!) -----
+    def _build_avatar_page(self) -> QWidget:
+        scroll, lay = self._scroll_page()
+
+        self.avatar_enable_chk = QCheckBox("បើកតុក្កតា Studio Cute មានមីក្រូនិយាយ")
+        self.avatar_enable_chk.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"], 600))
+        self.avatar_enable_chk.setStyleSheet(f"color: {C('text.primary')};")
+        self.avatar_enable_chk.toggled.connect(lambda v: self._emit_avatar({"enabled": bool(v)}))
+        lay.addWidget(self.avatar_enable_chk)
+
+        hint = W.label(
+            "ចុច ឬអូសតុក្កតាទម្លាក់លើវីដេអូផ្ទាល់ — ពេលនិយាយ តុក្កតានឹងហើបមាត់តាមសំឡេង!",
+            tokens.TYPE_SIZE["meta"],
+            400,
+            "text.secondary",
+        )
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(6)
+        for idx, ap in enumerate(AVATAR_PRESETS):
+            payload = {"kind": "avatar", "character": ap["id"], "title": ap["title"]}
+            card = DraggablePresetCard(payload, ap["title"], ap["sub"], ap["accent"], checkable=True)
+            card.activated.connect(lambda d: self._emit_avatar({"enabled": True, "character": d["character"]}))
+            grid.addWidget(card, idx // 2, idx % 2)
+            self._avatar_cards[ap["id"]] = card
+        self._avatar_cards["piseth_cute"].setChecked(True)
+        lay.addLayout(grid)
+
+        lay.addWidget(W.divider(False))
+
+        lay.addWidget(W.label("ទម្រង់ស៊ុម Studio (Frame Shape)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.avatar_shape_seg = W.Segmented(
+            [("card", "ស៊ុម Studio"), ("circle", "រង្វង់មូល")],
+            value="card",
+            height=30,
+        )
+        self.avatar_shape_seg.changed.connect(lambda v: self._emit_avatar({"shape": v}))
+        lay.addWidget(self.avatar_shape_seg)
+
+        self.avatar_size_val = W.label("150 px", tokens.TYPE_SIZE["meta"], 600, "text.primary", mono=True)
+        self.avatar_size_slider = self._slider_row(
+            lay,
+            "ទំហំតុក្កតា (Size)",
+            90,
+            240,
+            150,
+            self.avatar_size_val,
+            lambda v: self._emit_avatar({"size": v}),
+            suffix=" px",
+        )
+
+        self.test_talk_btn = W.primary_button("សាកមើលតុក្កតាហើបមាត់និយាយ", height=34)
+        self.test_talk_btn.clicked.connect(self.testAvatarTalkRequested)
+        lay.addWidget(self.test_talk_btn)
+
+        lay.addStretch(1)
+        return scroll
+
+    # Page 3: Color Filters, Brightness/Contrast, Zoom, Rotate, Flip ---
     def _build_filter_page(self) -> QWidget:
         scroll, lay = self._scroll_page()
         lay.addWidget(W.label("ពណ៌វីដេអូ (ចុច ឬអូសទម្លាក់លើវីដេអូ)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
@@ -457,10 +527,23 @@ class EditVideoPanel(Panel):
         edits = default_video_edits()
         edits.update(p.ui.get("video_edits") or {})
         self._cur_edits = edits
+        av = default_avatar()
+        av.update(p.ui.get("avatar") or {})
         overlays = list(p.ui.get("video_overlays") or [])
 
         self._syncing = True
         try:
+            self.avatar_enable_chk.setChecked(bool(av.get("enabled", False)))
+            cid = str(av.get("character") or "piseth_cute")
+            for k, card in self._avatar_cards.items():
+                card.setChecked(k == cid)
+            sh = str(av.get("shape") or "card")
+            if sh in ("card", "circle"):
+                self.avatar_shape_seg.set_value(sh)
+            asz = max(90, min(240, int(av.get("size", 150))))
+            self.avatar_size_slider.setValue(asz)
+            self.avatar_size_val.setText(f"{asz} px")
+
             fid = str(edits.get("filter") or "none")
             for k, card in self._filter_cards.items():
                 card.setChecked(k == fid)
@@ -519,3 +602,7 @@ class EditVideoPanel(Panel):
     def _emit_edits(self, updates: Dict[str, Any]) -> None:
         if not self._syncing:
             self.videoEditsChanged.emit(updates)
+
+    def _emit_avatar(self, updates: Dict[str, Any]) -> None:
+        if not self._syncing:
+            self.avatarChanged.emit(updates)

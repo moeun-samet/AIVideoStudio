@@ -31,6 +31,8 @@ COLOR_SWATCHES = (
 class SubtitlePanel(Panel):
     styleChanged = Signal(dict)        # partial dict for project.subtitle_styles
     exportSrtRequested = Signal()
+    splitSubtitleRequested = Signal()
+    deleteSubtitleRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("អក្សររត់ (Subtitle)", "Khmer", parent)
@@ -50,6 +52,24 @@ class SubtitlePanel(Panel):
         lay = QVBoxLayout(content)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
+
+        # 0. Quick Subtitle Cut/Trim actions (កាត់អក្សររត់)
+        lay.addWidget(W.label("កាត់តអក្សររត់ (Subtitle Cut)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        cut_row = QHBoxLayout()
+        cut_row.setContentsMargins(0, 0, 0, 0)
+        cut_row.setSpacing(6)
+        self.split_sub_btn = W.secondary_button("បំបែកអក្សររត់ (Split)", height=30)
+        self.split_sub_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.split_sub_btn.clicked.connect(self.splitSubtitleRequested)
+        cut_row.addWidget(self.split_sub_btn, 1)
+
+        self.del_sub_btn = W.secondary_button("លុបឃ្លាត្រង់នេះ", height=30)
+        self.del_sub_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.del_sub_btn.clicked.connect(self.deleteSubtitleRequested)
+        cut_row.addWidget(self.del_sub_btn, 1)
+        lay.addLayout(cut_row)
+
+        lay.addWidget(W.divider(False))
 
         # 1. Burn subtitles toggle
         self.enable_chk = QCheckBox("បង្ហាញអក្សររត់លើវីដេអូ (Burn Subtitles)")

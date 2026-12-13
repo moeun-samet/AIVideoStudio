@@ -1292,3 +1292,31 @@ def delete_video_overlay(p: Project, overlay_id: str) -> Project:
     overlays = [ov for ov in (q.ui.get("video_overlays") or []) if ov.get("id") != overlay_id]
     q.ui["video_overlays"] = copy.deepcopy(overlays)
     return q
+
+
+def default_avatar() -> Dict[str, Any]:
+    return {
+        "enabled": False,
+        "character": "piseth_cute",
+        "shape": "card",        # "card" | "circle"
+        "size": 150,            # 90 .. 240 px reference on 720p canvas
+        "x": 0.84,
+        "y": 0.74,
+        "mic_glow": True,
+    }
+
+
+def set_avatar(p: Project, **updates: Any) -> Project:
+    """Update cute talking studio avatar configuration in project.ui['avatar']."""
+    q = p.copy()
+    cur = default_avatar()
+    cur.update(copy.deepcopy(q.ui.get("avatar") or {}))
+    for k, v in updates.items():
+        if k in ("x", "y"):
+            cur[k] = round(max(0.08, min(0.92, float(v))), 4)
+        elif k == "size":
+            cur[k] = max(90, min(240, int(v)))
+        else:
+            cur[k] = copy.deepcopy(v)
+    q.ui["avatar"] = cur
+    return q

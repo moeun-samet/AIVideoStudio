@@ -55,16 +55,25 @@ want libvpl && echo "== build libvpl" && rm -rf "$BUILD/libvpl" && \
     -DBUILD_TOOLS=OFF -DINSTALL_EXAMPLES=OFF -DBUILD_EXPERIMENTAL=OFF && \
   ninja -C "$BUILD/libvpl" -j "$JOBS" install
 
+# FFmpeg's configure failed: show why (its log is not printed otherwise), then fail
+config_log_tail() {
+  echo "== end of ffbuild/config.log"
+  tail -n 80 ffbuild/config.log
+  return 1
+}
+
 want ffmpeg && echo "== build ffmpeg (program)" && rm -rf "$BUILD/ffmpeg" && mkdir -p "$BUILD/ffmpeg" && (
   cd "$BUILD/ffmpeg"
+  # libvpl is C++: its static libstdc++ needs winpthreads, which a C link does not add by
+  # itself (-lpthread resolves to the static copy, see common.sh).
   # GPL for libx264. Nothing is autodetected: what export, proxies and probing use is named.
   "$SRC/ffmpeg/configure" --prefix="$PREFIX" --target-os=mingw32 --arch=x86_64 \
-    --pkg-config-flags=--static --extra-ldflags="$LDFLAGS -static" \
+    --pkg-config-flags=--static --extra-ldflags="$LDFLAGS -static" --extra-libs=-lpthread \
     --enable-static --disable-shared --disable-ffplay --disable-ffprobe --disable-doc --disable-debug \
     --disable-autodetect --enable-gpl --enable-libx264 --enable-libass --enable-libfreetype \
     --enable-libharfbuzz --enable-libfribidi --enable-zlib --enable-w32threads \
     --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --enable-mediafoundation \
-    --enable-d3d11va --enable-dxva2 --disable-network
+    --enable-d3d11va --enable-dxva2 --disable-network || config_log_tail
   make -j "$JOBS"
 )
 

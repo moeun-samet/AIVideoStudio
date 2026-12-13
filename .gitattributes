@@ -1,0 +1,4 @@
+# Patches and build scripts are applied/run by MSYS2 and Unix tools: keep LF on every checkout
+*.patch -text
+*.diff  -text
+*.sh    text eol=lf

@@ -263,6 +263,8 @@ class GroqScriptGenerator:
         voice_gender: str = "neutral",
         video_path: Optional[str] = None,
         speech_speed: float = 1.0,
+        smart_prompt: bool = True,
+        plan_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         progress_cb: Optional[Callable[[str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None
     ) -> Dict[str, Any]:
@@ -285,7 +287,24 @@ class GroqScriptGenerator:
                 cancel_check=cancel_check,
             )
 
-        notify("Groq AI កំពុងរៀបរៀង Script តាមគោលបំណង និងវីដេអូ...")
+        prompt_plan: Optional[Dict[str, Any]] = None
+        if smart_prompt and user_goal.strip():
+            notify("កំពុងវិភាគ កែអក្ខរាវិរុទ្ធ និងរៀបលំដាប់ Prompt ស្វ័យប្រវត្តិ...")
+            from src.utils.prompt_planner import plan_smart_prompt
+            prompt_plan = plan_smart_prompt(
+                raw_goal=user_goal,
+                video_duration_sec=video_duration_sec,
+                tone=tone,
+                visual_context=visual_context,
+                groq_api_key=self.api_key,
+            )
+            if plan_cb and prompt_plan:
+                plan_cb(prompt_plan)
+
+        if cancel_check and cancel_check():
+            raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
+
+        notify("Groq AI កំពុងរៀបរៀង Script តាមលំដាប់ និងគោលបំណងវីដេអូ...")
 
         system_instruction, prompt = build_khmer_script_prompts(
             user_goal=user_goal,
@@ -294,6 +313,7 @@ class GroqScriptGenerator:
             voice_gender=voice_gender,
             has_video=bool(visual_context),
             speech_speed=speech_speed,
+            prompt_plan=prompt_plan,
         )
         if visual_context:
             prompt += (
@@ -464,7 +484,10 @@ class GroqScriptGenerator:
                     if parsed and parsed.get("segments"):
                         parsed = _repair_foreign_scripts(parsed, current_model)
                         notify("Groq AI បានបង្កើត Script រួចរាល់ដោយជោគជ័យ!")
-                        return polish_script_data(parsed, video_duration_sec)
+                        out = polish_script_data(parsed, video_duration_sec)
+                        if prompt_plan:
+                            out["prompt_plan"] = prompt_plan
+                        return out
                     last_error = "Model បានឆ្លើយតបប៉ុន្តែគ្មាន segments JSON"
                     continue
 

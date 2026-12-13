@@ -181,6 +181,7 @@ def build_khmer_script_prompts(
     voice_gender: str = "neutral",
     has_video: bool = True,
     speech_speed: float = 1.0,
+    prompt_plan: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str]:
     """Build cohesive, goal-first, pure-Khmer voiceover system & user prompts."""
     dur = max(4.0, float(video_duration_sec or 30.0))
@@ -200,13 +201,15 @@ def build_khmer_script_prompts(
 
     if voice_gender == "male":
         speaker_rule = (
-            "SPEAKER PERSONA (ប្រុស / Piseth): Speak naturally as a male Cambodian narrator. "
-            "Use natural male perspective ('ខ្ញុំបាទ', 'យើង', 'អ្នកទាំងអស់គ្នា', 'បងប្អូន') and NEVER female pronouns ('នាងខ្ញុំ', 'ចាស')."
+            "SPEAKER PERSONA (ប្រុស): Speak naturally as a male Cambodian narrator. "
+            "Use natural male perspective ('ខ្ញុំបាទ', 'យើង', 'អ្នកទាំងអស់គ្នា', 'បងប្អូន') — NEVER female pronouns ('នាងខ្ញុំ', 'ចាស') "
+            "and NEVER introduce yourself by the English voice ID 'Piseth'."
         )
     elif voice_gender == "female":
         speaker_rule = (
-            "SPEAKER PERSONA (ស្រី / Sreymom): Speak naturally as a warm female Cambodian narrator. "
-            "Use natural female perspective ('នាងខ្ញុំ', 'ចាស', 'យើង', 'មិត្តៗ', 'អ្នកទាំងអស់គ្នា') and NEVER male pronouns ('ខ្ញុំបាទ', 'បាទ')."
+            "SPEAKER PERSONA (ស្រី): Speak naturally as a warm female Cambodian narrator. "
+            "Use natural female perspective ('នាងខ្ញុំ', 'ចាស', 'យើង', 'មិត្តៗ', 'អ្នកទាំងអស់គ្នា') — NEVER male pronouns ('ខ្ញុំបាទ', 'បាទ') "
+            "and NEVER introduce yourself by the English voice ID 'Sreymom'."
         )
     else:
         speaker_rule = (
@@ -274,8 +277,21 @@ def build_khmer_script_prompts(
         "5. Output strictly valid JSON only (no markdown code fences, no bullet symbols inside text)."
     )
 
+    goal_section = user_goal
+    if isinstance(prompt_plan, dict) and prompt_plan.get("sequence_steps"):
+        steps_txt = "\n".join(
+            f"  STEP {st.get('order', i + 1)} ({st.get('phase', '')}) [{st.get('start', '00:00')} -> {st.get('end', dur_fmt)}]: {st.get('instruction', '')}"
+            for i, st in enumerate(prompt_plan["sequence_steps"])
+        )
+        norm_g = str(prompt_plan.get("normalized_goal") or user_goal).strip()
+        goal_section = (
+            f"Cleaned User Intent: {norm_g}\n"
+            f"MANDATORY EXECUTION ORDER (MUST FOLLOW EXACT TIMESTAMPS STEP 1 -> STEP 2 -> STEP 3):\n"
+            f"{steps_txt}"
+        )
+
     prompt = f"""គោលបំណង និងការបញ្ជាផ្ទាល់របស់អ្នកប្រើប្រាស់ (USER GOAL — សំខាន់បំផុត ត្រូវធ្វើតាម ១០០%):
-{user_goal}
+{goal_section}
 
 ទម្រង់សំឡេងដែលត្រូវសរសេរតាម (Narration Tone):
 {tone}

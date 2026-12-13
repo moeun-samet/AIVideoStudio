@@ -848,3 +848,66 @@ def test_settings_opens_full_page_and_restores_editor_cleanly(qtbot, tmp_path):
     assert win.timeline.isVisible()
     assert win.left.currentWidget() is win.voice_panel
 
+
+def test_smart_prompt_dedup_typo_fix_ordering_and_ui_preview_card(qtbot, tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from src.utils.prompt_planner import (
+        deduplicate_and_clean_goal,
+        format_plan_for_generator,
+        heuristic_prompt_plan,
+    )
+    from src.utils.script_utils import build_khmer_script_prompts, find_foreign_script_chars
+
+    messy_double = (
+        "បង្រៀនរបៀបប្រើប្រាស់ជំហានម្តងៗឱ្យច្បាស់លាស់។ចែករំលែកពី neon បើវាដើម្បីអ្វី"
+        "ហើយវាមានគុណសម្បត្តិនិងគុណវិបត្តិអ្វីខ្លះចូលអ្នកនិយាយអោយបានក្បោះក្បាយលំអិតវាអោយល្អ។"
+        "និងតែនៅក្នុងប្រាបពីរបៀបចូលសិនចាំនិយាយបចែករំលែងក្រៅ"
+    )
+    double_pasted = messy_double + messy_double
+
+    cleaned, fixes = deduplicate_and_clean_goal(double_pasted)
+    assert len(cleaned) < len(double_pasted) * 0.6
+    assert "ដំបូង (ជំហានទី ១): សូមប្រាប់ពីរបៀបចូល" in cleaned
+    assert "លម្អិត" in cleaned
+    assert "សូមអ្នកនិយាយ" in cleaned
+    assert any("ស្ទួន" in f for f in fixes)
+
+    # Heuristic planner detects "ប្រាប់ពីរបៀបចូលសិន ... ចាំ ... ក្រោយ" -> puts login FIRST
+    plan = heuristic_prompt_plan(double_pasted, video_duration_sec=56.0)
+    steps = plan["sequence_steps"]
+    assert len(steps) == 3
+    assert steps[0]["start"] == "00:00"
+    assert "របៀបចូល" in steps[0]["instruction"]
+    assert "neon" in steps[1]["instruction"].lower()
+    assert "គុណសម្បត្តិ" in steps[1]["instruction"]
+    assert steps[2]["end"] == "00:56"
+    assert find_foreign_script_chars(plan["normalized_goal"]) == []
+
+    # Formatted outline feeds into build_khmer_script_prompts cleanly
+    _sys, usr = build_khmer_script_prompts(
+        user_goal=double_pasted,
+        video_duration_sec=56.0,
+        tone="បង្រៀន / អប់រំ (Educational & Step-by-Step)",
+        prompt_plan=plan,
+    )
+    assert "MANDATORY EXECUTION ORDER" in usr and "STEP 1" in usr
+    assert format_plan_for_generator(plan).startswith("Normalized Goal:")
+
+    # UI: AiPanel exposes Smart Prompt toggle, Preview button, and renders the 3-step Preview Card
+    win = _make_window(qtbot, tmp_path)
+    win.show()
+    win.rail.select("ai")
+    win.show_panel("ai")
+    QApplication.processEvents()
+
+    ai = win.ai_panel
+    assert ai.is_smart_prompt_enabled() is True
+    assert not ai.smart_card.isVisible()
+    ai.goal_edit.set_text(double_pasted)
+    ai.preview_plan_btn.click()
+    qtbot.waitUntil(lambda: ai.smart_card.isVisible(), timeout=4000)
+    assert len(ai.smart_step_labels) == 3
+    assert "របៀបចូល" in ai.smart_step_labels[0].text()
+    ai.clear_smart_plan()
+    assert not ai.smart_card.isVisible()
+

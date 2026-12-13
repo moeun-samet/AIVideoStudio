@@ -2,11 +2,14 @@
 with all presets (including Sharing & Tips), and AI Script Generation trigger."""
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -81,7 +84,8 @@ _CHIP_QSS = (
 class AiPanel(Panel):
     goalChanged = Signal(str)
     toneChanged = Signal(str)
-    generateRequested = Signal(str, str)  # (goal, tone)
+    previewPlanRequested = Signal(str, str)   # (goal, tone) -> Stage 1 Pre-Parser preview
+    generateRequested = Signal(str, str)      # (goal, tone)
     cancelRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -93,7 +97,8 @@ class AiPanel(Panel):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        scroll = QScrollArea()
+        self.scroll = QScrollArea()
+        scroll = self.scroll
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
@@ -125,10 +130,51 @@ class AiPanel(Panel):
 
         self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
         self.goal_edit.setPlaceholderText("សរសេរគោលបំណងវីដេអូ ឬប្រធានបទដែលចង់ឱ្យ AI អត្ថាធិប្បាយ...")
-        self.goal_edit.setMinimumHeight(76)
-        self.goal_edit.setMaximumHeight(124)
+        self.goal_edit.setMinimumHeight(68)
+        self.goal_edit.setMaximumHeight(98)
         self.goal_edit.edited.connect(self._on_goal_edited)
         lay.addWidget(self.goal_edit)
+
+        # Smart Prompt toggle + Preview Plan trigger (2-Stage Prompt Understanding)
+        smart_bar = QHBoxLayout()
+        smart_bar.setContentsMargins(0, 0, 0, 0)
+        smart_bar.setSpacing(6)
+        self.smart_prompt_chk = QCheckBox("Smart AI កែអក្ខរាវិរុទ្ធ && លំដាប់")
+        self.smart_prompt_chk.setChecked(True)
+        self.smart_prompt_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.smart_prompt_chk.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
+        self.smart_prompt_chk.setToolTip(
+            "កែពាក្យខុសអក្ខរាវិរុទ្ធខ្មែរ, លុបឃ្លាស្ទួន និងរៀបលំដាប់ (ដំបូង → បន្ទាប់ → ចប់) ស្វ័យប្រវត្តិមុនបង្កើតស្គ្រីប"
+        )
+        smart_bar.addWidget(self.smart_prompt_chk, 1)
+
+        self.preview_plan_btn = W.ghost_button("ពិនិត្យលំដាប់", height=24)
+        self.preview_plan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_plan_btn.setFont(fonts.ui_font(11, 600))
+        self.preview_plan_btn.setToolTip("សាកល្បងមើលថា AI យល់ និងរៀបលំដាប់ Prompt របស់បងយ៉ាងដូចម្តេចមុនពេល Generate")
+        self.preview_plan_btn.clicked.connect(self._on_preview_plan_clicked)
+        smart_bar.addWidget(self.preview_plan_btn)
+        lay.addLayout(smart_bar)
+
+        # Stage-2 Live Preview Card showing cleaned/ordered steps
+        self.smart_card = QFrame()
+        self.smart_card.setObjectName("SmartPromptCard")
+        sc_lay = QVBoxLayout(self.smart_card)
+        sc_lay.setContentsMargins(10, 8, 10, 8)
+        sc_lay.setSpacing(5)
+        self.smart_card_title = W.label("AI យល់លំដាប់ Prompt រួចរាល់", tokens.TYPE_SIZE["meta"], 700, "accent.link")
+        sc_lay.addWidget(self.smart_card_title)
+        self.smart_fixes_lbl = W.label("", 11, 500, "status.ready.fg")
+        self.smart_fixes_lbl.setWordWrap(True)
+        sc_lay.addWidget(self.smart_fixes_lbl)
+        self.smart_steps_lay = QVBoxLayout()
+        self.smart_steps_lay.setContentsMargins(0, 2, 0, 0)
+        self.smart_steps_lay.setSpacing(4)
+        sc_lay.addLayout(self.smart_steps_lay)
+        self.smart_step_labels: list[QLabel] = []
+        self.smart_card.hide()
+        self._style_smart_card()
+        lay.addWidget(self.smart_card)
 
         lay.addWidget(W.divider(False))
 
@@ -219,6 +265,47 @@ class AiPanel(Panel):
     def current_tone(self) -> str:
         return self.tone_combo.currentText() or NARRATION_STYLES[0]
 
+    def is_smart_prompt_enabled(self) -> bool:
+        return bool(self.smart_prompt_chk.isChecked())
+
+    def _style_smart_card(self) -> None:
+        self.smart_card.setStyleSheet(
+            f"#SmartPromptCard {{ background: {C('accent.soft.bg')};"
+            f" border: 1px solid {C('accent')}; border-radius: {tokens.RADIUS['card']}px; }}"
+        )
+
+    def set_smart_plan(self, plan: Optional[dict]) -> None:
+        """Display the Stage-1 cleaned & ordered Prompt steps inside the Preview Card."""
+        while self.smart_steps_lay.count():
+            item = self.smart_steps_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self.smart_step_labels.clear()
+
+        if not isinstance(plan, dict) or not plan.get("sequence_steps"):
+            self.smart_card.hide()
+            return
+
+        fixes = [str(f).strip() for f in (plan.get("detected_fixes") or []) if str(f).strip()]
+        self.smart_fixes_lbl.setText("កែសម្រួល៖ " + " · ".join(fixes) if fixes else "រៀបលំដាប់ ១-២-៣ រួចរាល់")
+        for st in plan["sequence_steps"][:4]:
+            order = st.get("order", "")
+            phase = str(st.get("phase") or "").strip()
+            s_tc = str(st.get("start") or "00:00").strip()
+            e_tc = str(st.get("end") or "").strip()
+            instr = str(st.get("instruction") or "").strip()
+            tc_span = f"{s_tc}–{e_tc}" if e_tc else s_tc
+            lbl = W.label(f"{order}. {phase} [{tc_span}]: {instr}", 11, 500, "text.primary")
+            lbl.setWordWrap(True)
+            self.smart_steps_lay.addWidget(lbl)
+            self.smart_step_labels.append(lbl)
+        self.smart_card.show()
+        QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(self.smart_card, 0, 12))
+
+    def clear_smart_plan(self) -> None:
+        self.set_smart_plan(None)
+
     # model -> UI ------------------------------------------------------
     def update_project(self, p: Project) -> None:
         self.header.set_meta(f"{len(p.segments)} ឃ្លា")
@@ -284,6 +371,11 @@ class AiPanel(Panel):
         pitch = preset.get("pitch", "+0Hz")
         self.tone_hint.setText(f"{hint} ({rate:.2f}× · {pitch})" if hint else "")
 
+    def _on_preview_plan_clicked(self) -> None:
+        if self._busy:
+            return
+        self.previewPlanRequested.emit(self.current_goal(), self.current_tone())
+
     def _on_generate_clicked(self) -> None:
         if self._busy:
             return
@@ -308,6 +400,7 @@ class AiPanel(Panel):
             f"QPushButton:hover {{ background: {C('bg.hover')}; color: {C('text.primary')};"
             f" border-color: {C('accent')}; }}"
         )
+        self._style_smart_card()
         self.tone_combo.setStyleSheet(combo_qss)
         for btn in self.chip_buttons:
             btn.setStyleSheet(chip_qss)

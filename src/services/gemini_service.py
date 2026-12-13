@@ -38,6 +38,8 @@ class GeminiVideoAnalyzer:
         tone: str = "បង្រៀន / អប់រំ (Educational & Step-by-Step)",
         voice_gender: str = "neutral",
         speech_speed: float = 1.0,
+        smart_prompt: bool = True,
+        plan_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         progress_cb: Optional[Callable[[str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None
     ) -> Dict[str, Any]:
@@ -125,7 +127,19 @@ class GeminiVideoAnalyzer:
             if cancel_check and cancel_check():
                 raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
 
-            notify("វីដេអូរួចរាល់! Gemini កំពុងយល់សកម្មភាព និងរៀបរៀង Script តាមទម្រង់សំឡេង...")
+            notify("វីដេអូរួចរាល់! កំពុងរៀបចំលំដាប់ Prompt និងសាច់រឿងតាមទម្រង់សំឡេង...")
+
+            prompt_plan: Optional[Dict[str, Any]] = None
+            if smart_prompt and user_goal.strip():
+                from src.utils.prompt_planner import plan_smart_prompt
+                prompt_plan = plan_smart_prompt(
+                    raw_goal=user_goal,
+                    video_duration_sec=v_dur,
+                    tone=tone,
+                    gemini_api_key=self.api_key,
+                )
+                if plan_cb and prompt_plan:
+                    plan_cb(prompt_plan)
 
             system_instruction, prompt = build_khmer_script_prompts(
                 user_goal=user_goal,
@@ -134,6 +148,7 @@ class GeminiVideoAnalyzer:
                 voice_gender=voice_gender,
                 has_video=True,
                 speech_speed=speech_speed,
+                prompt_plan=prompt_plan,
             )
 
             # Use proven low-latency Flash models first (skip high-503 candidates unless needed)
@@ -232,7 +247,10 @@ class GeminiVideoAnalyzer:
                         except Exception as rep_err:
                             app_logger.debug(f"Gemini Khmer-purity repair note: {rep_err}")
 
-                return polish_script_data(parsed, v_dur)
+                out = polish_script_data(parsed, v_dur)
+                if prompt_plan:
+                    out["prompt_plan"] = prompt_plan
+                return out
 
             for current_model in candidate_gemini_models:
                 if cancel_check and cancel_check():

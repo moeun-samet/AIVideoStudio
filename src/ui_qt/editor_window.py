@@ -193,6 +193,7 @@ def _sizes(value, count: int, default):
 
 class EditorWindow(QMainWindow):
     _processProgress = Signal(int, str)
+    _promptPlanReady = Signal(object)
     _voxProgress = Signal(float, str)
 
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
@@ -342,6 +343,7 @@ class EditorWindow(QMainWindow):
         self.script_panel.previewSegmentRequested.connect(self._preview_segment)
         self.ai_panel.goalChanged.connect(self._set_goal)
         self.ai_panel.toneChanged.connect(self._set_tone)
+        self.ai_panel.previewPlanRequested.connect(self._preview_smart_prompt)
         self.ai_panel.generateRequested.connect(self._generate_script)
         self.ai_panel.cancelRequested.connect(self._cancel_active_task)
         self.voice_panel.voiceChanged.connect(self._set_voice)
@@ -405,6 +407,7 @@ class EditorWindow(QMainWindow):
         self._avatar_demo_timer.setSingleShot(True)
         self._avatar_demo_timer.timeout.connect(lambda: self.preview.set_avatar_talking(False))
         self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
+        self._promptPlanReady.connect(self.ai_panel.set_smart_plan, Qt.ConnectionType.QueuedConnection)
         self._voxProgress.connect(self._on_vox_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.replaceVideoRequested.connect(self.browse_replace_video)
@@ -835,6 +838,43 @@ class EditorWindow(QMainWindow):
         if self.doc.project.segments:
             self._schedule_edge_tts_prefetch()
 
+    def _preview_smart_prompt(self, goal: str, tone: str) -> None:
+        p = self.doc.project
+        goal_clean = (goal or str((p.generation or {}).get("goal") or "")).strip()
+        if not goal_clean:
+            self._show_dialog(
+                QMessageBox.Icon.Information,
+                "ពិនិត្យលំដាប់ Prompt",
+                "សូមសរសេរគោលបំណងនៃវីដេអូជាមុនសិន រួចចុច «ពិនិត្យលំដាប់»។",
+            )
+            self.ai_panel.goal_edit.setFocus()
+            return
+        duration_sec = max(10.0, timeline.timeline_length(p) / 1_000_000.0) if p.media else 30.0
+        cfg = self.config if isinstance(self.config, dict) else {}
+        self.ai_panel.preview_plan_btn.setEnabled(False)
+        self.ai_panel.status_label.setText("កំពុងវិភាគ កែអក្ខរាវិរុទ្ធ និងរៀបលំដាប់ Prompt...")
+
+        def work():
+            from src.utils.prompt_planner import plan_smart_prompt
+            return plan_smart_prompt(
+                raw_goal=goal_clean,
+                video_duration_sec=duration_sec,
+                tone=tone,
+                groq_api_key=str(cfg.get("groq_api_key") or "").strip(),
+                gemini_api_key=str(cfg.get("gemini_api_key") or "").strip(),
+            )
+
+        def on_done(plan):
+            self.ai_panel.preview_plan_btn.setEnabled(True)
+            self.ai_panel.set_smart_plan(plan)
+            self.ai_panel.status_label.setText("រៀបលំដាប់ Prompt រួចរាល់ — សូមពិនិត្យជំហានខាងលើ រួចចុច Generate!")
+
+        def on_err(exc: Exception):
+            self.ai_panel.preview_plan_btn.setEnabled(True)
+            self.ai_panel.status_label.setText(f"វិភាគ Prompt មិនបាន៖ {exc}")
+
+        call_async(work, on_done, on_err)
+
     def _generate_script(self, goal: str, tone: str) -> None:
         p = self.doc.project
         goal_clean = (goal or str((p.generation or {}).get("goal") or "")).strip()
@@ -864,6 +904,10 @@ class EditorWindow(QMainWindow):
         self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai", percent=8, creep_cap=88)
         cfg = self.config if isinstance(self.config, dict) else {}
 
+        smart_enabled = self.ai_panel.is_smart_prompt_enabled()
+        if not smart_enabled:
+            self.ai_panel.clear_smart_plan()
+
         def work():
             gemini_key = str(cfg.get("gemini_api_key") or "").strip()
             groq_key = str(cfg.get("groq_api_key") or "").strip()
@@ -882,6 +926,9 @@ class EditorWindow(QMainWindow):
                 ai_step[0] = min(84, ai_step[0] + 14)
                 self._processProgress.emit(ai_step[0], str(m))
 
+            def emit_plan(plan_obj: Dict[str, Any]) -> None:
+                self._promptPlanReady.emit(plan_obj)
+
             if video_path and gemini_key and not cancel_ev.is_set():
                 try:
                     self._processProgress.emit(16, "Gemini AI កំពុងវិភាគសាច់រឿងវីដេអូ...")
@@ -893,6 +940,8 @@ class EditorWindow(QMainWindow):
                         tone=tone,
                         voice_gender=gender,
                         speech_speed=speech_speed,
+                        smart_prompt=smart_enabled,
+                        plan_cb=emit_plan,
                         progress_cb=emit_ai_msg,
                         cancel_check=cancel_ev.is_set,
                     )
@@ -916,6 +965,8 @@ class EditorWindow(QMainWindow):
                     voice_gender=gender,
                     video_path=video_path or None,
                     speech_speed=speech_speed,
+                    smart_prompt=smart_enabled,
+                    plan_cb=emit_plan,
                     progress_cb=emit_ai_msg,
                     cancel_check=cancel_ev.is_set,
                 )

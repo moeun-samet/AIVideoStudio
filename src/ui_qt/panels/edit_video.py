@@ -186,7 +186,8 @@ class EditVideoPanel(Panel):
 
         # Sub-tab bar
         tab_wrap = QWidget()
-        tab_wrap.setStyleSheet("background: transparent;")
+        tab_wrap.setObjectName("EditTabWrap")
+        tab_wrap.setStyleSheet("#EditTabWrap { background: transparent; }")
         tw_lay = QVBoxLayout(tab_wrap)
         tw_lay.setContentsMargins(10, 10, 10, 8)
         tw_lay.setSpacing(0)
@@ -201,7 +202,8 @@ class EditVideoPanel(Panel):
         outer.addWidget(W.divider(False))
 
         self.pages = QStackedWidget()
-        self.pages.setStyleSheet("background: transparent;")
+        self.pages.setObjectName("EditPages")
+        self.pages.setStyleSheet("#EditPages { background: transparent; }")
         self._page_keys = ("text", "avatar", "filter", "cut", "sub")
         self.pages.addWidget(self._build_text_page())
         self.pages.addWidget(self._build_avatar_page())
@@ -226,7 +228,8 @@ class EditVideoPanel(Panel):
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         content = QWidget()
-        content.setStyleSheet("background: transparent;")
+        content.setObjectName("ScrollBody")
+        content.setStyleSheet("#ScrollBody { background: transparent; }")
         lay = QVBoxLayout(content)
         lay.setContentsMargins(14, 12, 14, 14)
         lay.setSpacing(10)

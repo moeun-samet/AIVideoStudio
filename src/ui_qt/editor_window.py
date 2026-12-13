@@ -46,8 +46,8 @@ C = tokens.color
 L = tokens.LAYOUT
 
 EDITOR_LABEL = "Editor (Beta)"
-DEFAULT_H_SIZES = [L["left.w"], 1440 - L["rail.w"] - L["left.w"] - L["inspector.w"], L["inspector.w"]]
-DEFAULT_V_SIZES = [900 - L["topbar.h"] - L["timeline.h"], L["timeline.h"]]
+DEFAULT_H_SIZES = [336, 1440 - L["rail.w"] - 336, 0]
+DEFAULT_V_SIZES = [900 - L["topbar.h"] - (L["timeline.h"] + 28), L["timeline.h"] + 28]
 LATER_TEXT = "ផ្ទាំងនេះនឹងមានក្នុងកំណែ Editor បន្ទាប់។ សូមប្រើ Studio សម្រាប់ពេលនេះ។"
 EXPORT_LATER = "ការនាំចេញពី Editor ថ្មីនឹងមកដល់ក្នុងកំណែបន្ទាប់។ សូមប្រើ Studio ដើម្បីនាំចេញ។"
 VIDEO_FILTER = "វីដេអូ (" + " ".join(f"*{e}" for e in VIDEO_EXTENSIONS) + ")"
@@ -144,10 +144,11 @@ class EditorWindow(QMainWindow):
         self.inspector_stack = QStackedWidget()
         self.inspector_stack.setObjectName("Inspector")
         self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
-        self.inspector_stack.setMinimumWidth(L["min.inspector.w"])
+        self.inspector_stack.setMinimumWidth(0)
         self.project_inspector = ProjectInspector()
         self.inspector_stack.addWidget(self.project_inspector)
         self.h_split.addWidget(self.inspector_stack)
+        self.inspector_stack.hide()  # Wide preview 2-column layout (no redundant right inspector)
         for i, stretch in enumerate((0, 1, 0)):
             self.h_split.setStretchFactor(i, stretch)
         work_lay.addWidget(self.h_split, 1)
@@ -164,7 +165,10 @@ class EditorWindow(QMainWindow):
         self.setStyleSheet(f"QSplitter::handle {{ background: {C('border.default')}; }}"
                            f"QSplitter::handle:hover {{ background: {C('accent')}; }}")
 
-        self.h_split.setSizes(_sizes(self.prefs.get("h_split"), 3, DEFAULT_H_SIZES))
+        saved_h = _sizes(self.prefs.get("h_split"), 3, DEFAULT_H_SIZES)
+        if saved_h[0] < 300:
+            saved_h = [336, max(400, sum(saved_h) - 336), 0]
+        self.h_split.setSizes(saved_h)
         self.v_split.setSizes(_sizes(self.prefs.get("v_split"), 2, DEFAULT_V_SIZES))
         self._prefs_timer = QTimer(self)
         self._prefs_timer.setSingleShot(True)
@@ -476,12 +480,14 @@ class EditorWindow(QMainWindow):
         p = self.doc.project
         goal_clean = (goal or str((p.generation or {}).get("goal") or "")).strip()
         if not goal_clean:
-            QMessageBox.information(
-                self,
+            self._show_dialog(
+                QMessageBox.Icon.Information,
                 "គោលបំណងនៃវីដេអូ (Video Goal)",
                 "សូមបញ្ចូល «គោលបំណងនៃវីដេអូ» ជាមុនសិន ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានត្រឹមត្រូវ និងមិនងាយខុស!",
             )
-            self.project_inspector.goal_edit.setFocus()
+            self.rail.select("ai")
+            self.show_panel("ai")
+            self.ai_panel.goal_edit.setFocus()
             return
         primary = timeline.primary_media(p)
         video_path = primary.path if (primary and primary.path and os.path.isfile(primary.path)) else ""
@@ -1132,6 +1138,15 @@ class EditorWindow(QMainWindow):
             self._message("error", f"នាំចេញមិនបាន៖ {exc}")
 
         call_async(work, on_done, on_error)
+
+    def _show_dialog(self, icon: QMessageBox.Icon, title: str, text: str) -> int:
+        from src.ui_qt.theme import fonts as _fonts
+        box = QMessageBox(icon, title, text, QMessageBox.StandardButton.Ok, self)
+        km_f = _fonts.km_font(tokens.TYPE_SIZE["body"])
+        box.setFont(km_f)
+        for child in box.findChildren(QWidget):
+            child.setFont(km_f)
+        return box.exec()
 
     def _message(self, kind: str, text: str) -> None:
         if kind == "error":

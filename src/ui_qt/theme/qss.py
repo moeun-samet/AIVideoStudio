@@ -39,7 +39,8 @@ def _vars() -> dict:
 
 QSS_TEMPLATE = Template("""
 QWidget { color: $text_primary; font-size: ${body}px; }
-QMainWindow, QDialog { background: $bg_app; }
+QMainWindow, QDialog, QMessageBox { background: $bg_app; font-family: "Kantumruy Pro", "Khmer OS Battambang", "Hanuman", "Inter", "Leelawadee UI", sans-serif; }
+QMessageBox QLabel { color: $text_primary; font-family: "Kantumruy Pro", "Khmer OS Battambang", "Hanuman", "Leelawadee UI", sans-serif; font-size: 13px; }
 QToolTip { background: $bg_hover; color: $text_primary; border: 1px solid $toast_border;
            border-radius: ${r_control}px; padding: 4px 8px; }
 

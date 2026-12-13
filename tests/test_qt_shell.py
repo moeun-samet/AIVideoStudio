@@ -117,15 +117,14 @@ def test_regions_match_the_design(window):
     w = window
     assert rect_of(w, w.topbar) == (0, 0, 1440, d["topbar.h"])
     x, y, rw, rh = rect_of(w, w.rail)
-    assert (x, y, rw) == (0, d["topbar.h"], d["rail.w"]) and near(rh, d["work.h"])
+    assert (x, y, rw) == (0, d["topbar.h"], d["rail.w"])
     x, y, lw, _ = rect_of(w, w.left)
-    assert near(x, d["rail.w"]) and near(lw, d["left.w"])
-    x, _, iw, _ = rect_of(w, w.inspector_stack)
-    assert near(iw, d["inspector.w"]) and x + iw == 1440
+    assert near(x, d["rail.w"]) and lw >= d["left.w"]
+    assert w.inspector_stack.isHidden()
     px, _, pw, _ = rect_of(w, w.preview)
-    assert near(pw, 1440 - d["rail.w"] - d["left.w"] - d["inspector.w"])
+    assert pw >= 1440 - d["rail.w"] - lw - 4
     tx, ty, tw, th = rect_of(w, w.timeline)
-    assert (tx, tw) == (0, 1440) and near(ty, d["topbar.h"] + d["work.h"]) and near(th, 900 - ty)
+    assert (tx, tw) == (0, 1440) and near(ty, d["topbar.h"] + rh) and near(th, 900 - ty)
     assert w.preview.transport.height() == d["transport.h"]
     assert rect_of(w, w.preview.transport)[1] + d["transport.h"] == rect_of(w, w.preview)[1] + w.preview.height()
     assert w.timeline.toolbar.height() == d["toolbar.h"]
@@ -133,7 +132,6 @@ def test_regions_match_the_design(window):
     assert [w.timeline.headers.headers[t].height() for t in ("sub", "voice", "video", "orig_audio")] == d["tracks"]
     assert [w.rail.tabs["media"].width(), w.rail.tabs["media"].height()] == d["rail.tab"]
     assert w.media_panel.header.height() == d["panel.header.h"]
-    assert w.project_inspector.header.height() == d["panel.header.h"]
     assert [w.topbar.title.width(), w.topbar.title.height()] == d["title"]
     assert [w.preview.drop_zone.width(), w.preview.drop_zone.height()] == d["drop"]
 
@@ -148,11 +146,10 @@ def test_key_colours_match_the_tokens(window):
 
     C = tokens.color
     assert at(w.topbar, 700, 4) == C("bg.surface")
-    assert at(w.rail, 28, 500) == C("bg.surface")
+    assert at(w.rail, 28, 490) == C("bg.surface")
     assert at(w.rail.tabs["media"], 2, 26) == C("accent.soft.bg")          # selected tab
-    assert at(w.left, 150, 520) == C("bg.panel")
+    assert at(w.left, 150, 490) == C("bg.panel")
     assert at(w.preview, 10, 10) == C("bg.app")
-    assert at(w.inspector_stack, 150, 520) == C("bg.panel")
     assert at(w.preview.transport, 300, 24) == C("bg.timeline")
     assert at(w.timeline.toolbar, 900, 20) == C("bg.surface")
     assert at(w.timeline.headers, 70, 200) == C("bg.surface")

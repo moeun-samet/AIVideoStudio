@@ -64,11 +64,12 @@ config_log_tail() {
 
 want ffmpeg && echo "== build ffmpeg (program)" && rm -rf "$BUILD/ffmpeg" && mkdir -p "$BUILD/ffmpeg" && (
   cd "$BUILD/ffmpeg"
-  # libvpl is C++: its static libstdc++ needs winpthreads, which a C link does not add by
-  # itself (-lpthread resolves to the static copy, see common.sh).
+  # libvpl is C++, but its vpl.pc leaves the C++ runtime out (CXX_LIB is never set), and
+  # MSYS2's libstdc++ needs winpthreads; FFmpeg links as C, so both are named (static
+  # copies: -static, and common.sh for winpthreads).
   # GPL for libx264. Nothing is autodetected: what export, proxies and probing use is named.
   "$SRC/ffmpeg/configure" --prefix="$PREFIX" --target-os=mingw32 --arch=x86_64 \
-    --pkg-config-flags=--static --extra-ldflags="$LDFLAGS -static" --extra-libs=-lpthread \
+    --pkg-config-flags=--static --extra-ldflags="$LDFLAGS -static" --extra-libs="-lstdc++ -lpthread" \
     --enable-static --disable-shared --disable-ffplay --disable-ffprobe --disable-doc --disable-debug \
     --disable-autodetect --enable-gpl --enable-libx264 --enable-libass --enable-libfreetype \
     --enable-libharfbuzz --enable-libfribidi --enable-zlib --enable-w32threads \

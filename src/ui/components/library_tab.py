@@ -11,6 +11,8 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 from src.utils.platform_utils import open_path
+from src.utils.editor_launch import editor_beta_enabled, launch_editor
+from src.core.logger import app_logger
 from src.ui.theme import (
     BG_ROOT, BG_CARD, BG_CARD_ELEVATED, BG_INPUT, BORDER_DEFAULT, BORDER_SUBTLE, BORDER_ACTIVE,
     TEXT_TITLE, TEXT_BODY, TEXT_MUTED, TEXT_CAPTION, TEXT_DISABLED,
@@ -554,6 +556,21 @@ class LibraryTab(ctk.CTkFrame):
             command=lambda p=proj: self._on_edit_click(p)
         ).pack(side="right", fill="x", expand=True, padx=(8, 0))
 
+        if editor_beta_enabled(config_manager.config):
+            ctk.CTkButton(
+                card,
+                text="បើកក្នុង Editor ថ្មី (Beta)",
+                font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
+                fg_color=BTN_DARK,
+                hover_color=BTN_DARK_HOVER,
+                border_width=1,
+                border_color=BORDER_ACTIVE,
+                text_color=TEXT_TITLE,
+                height=28,
+                corner_radius=8,
+                command=lambda p_id=pid: self._on_open_in_editor(p_id)
+            ).pack(fill="x", padx=12, pady=(0, 10))
+
     def _on_card_category_changed(self, proj_id: str, new_cat: str):
         project_manager.set_category(proj_id, new_cat)
         if self.active_category not in ("វីដេអូទាំងអស់", "វីដេអូពេញចិត្ត", new_cat):
@@ -566,6 +583,13 @@ class LibraryTab(ctk.CTkFrame):
     def _on_edit_click(self, proj_dict: Dict[str, Any]):
         if self.on_edit_project:
             self.on_edit_project(proj_dict)
+
+    def _on_open_in_editor(self, proj_id: str):
+        try:
+            launch_editor(proj_id)
+        except Exception as exc:
+            app_logger.error(f"Could not start the editor (beta): {exc}")
+            messagebox.showerror("កំហុស", f"មិនអាចបើក Editor ថ្មីបានទេ៖\n{exc}")
 
     def _on_toggle_fav(self, proj_id: str):
         project_manager.toggle_favorite(proj_id)

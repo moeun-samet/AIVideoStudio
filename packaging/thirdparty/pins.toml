@@ -1,0 +1,60 @@
+# Native sources the editor's player is built from (plan 5.5, P1-1). Each is checked out at the
+# tag and must resolve to the commit; the build stops otherwise. The same FFmpeg pin builds
+# the LGPL libraries used by libmpv and the FFmpeg program (P1-1c), so libass and the codecs
+# match between preview and export (R4).
+#
+# Licences as built: for libmpv, FFmpeg without --enable-gpl/--enable-nonfree (LGPL-2.1+),
+# mpv with -Dgpl=false (LGPL-2.1+), libplacebo LGPL-2.1+, FriBidi LGPL-2.1+, libass ISC,
+# HarfBuzz MIT, FreeType FTL. The FFmpeg program adds x264 and is GPL-2.0+ as a whole; it is
+# a separate executable. zlib comes from the OS. make_source_bundle.py publishes all of these.
+
+[ffmpeg]
+url = "https://github.com/FFmpeg/FFmpeg.git"
+tag = "n9.1"
+commit = "74e4393595cf2b5857f0da925c4e0dd74ea306e5"
+license = "LGPL-2.1-or-later"
+
+[mpv]
+url = "https://github.com/mpv-player/mpv.git"
+tag = "v0.42.0"
+commit = "b0841e8c4d156b8403dc1876c4cbd9011eb583f3"
+license = "LGPL-2.1-or-later"
+
+[libplacebo]
+url = "https://code.videolan.org/videolan/libplacebo.git"
+tag = "v7.387.0"
+commit = "275f7dea27924cdd34ab2e6c20e448b6bc4fab65"
+license = "LGPL-2.1-or-later"
+submodules = true
+
+[libass]
+url = "https://github.com/libass/libass.git"
+tag = "0.17.5"
+commit = "4a05d8127f525943ebf45fdc6497c9e665947f0d"
+license = "ISC"
+
+[harfbuzz]
+url = "https://github.com/harfbuzz/harfbuzz.git"
+tag = "15.2.0"
+commit = "ed51d202cfd0c29372d3ee056eb0dc715688a410"
+license = "MIT"
+
+[fribidi]
+url = "https://github.com/fribidi/fribidi.git"
+tag = "v1.0.18"
+commit = "15393e4937aa95bcf865d92143735746aeb654fa"
+license = "LGPL-2.1-or-later"
+
+[freetype]
+url = "https://gitlab.freedesktop.org/freetype/freetype.git"
+tag = "VER-2-15-0"
+commit = "37515cf56ba3349656049edbed89ffc6f6466f2d"
+license = "FTL"
+
+# The FFmpeg CLI only (P1-1c, a separate GPL program). x264 publishes no release tags, so
+# the commit is fetched directly; `version` names it in the notices (X264_BUILD, stable branch).
+[x264]
+url = "https://code.videolan.org/videolan/x264.git"
+commit = "b35605ace3ddf7c1a5d67a2eb553f034aef41d55"
+version = "0.165 (stable, b35605ac)"
+license = "GPL-2.0-or-later"

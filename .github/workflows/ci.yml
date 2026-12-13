@@ -2,6 +2,9 @@ name: CI
 
 # On pull requests (and pushes to main): unit tests + headless smoke test from source
 # on Windows and macOS. Packaging is exercised by release.yml.
+# On macOS the job also builds our LGPL libmpv and our GPL FFmpeg program (packaging/thirdparty;
+# cached until the pins, scripts or patches change), runs their gates, and runs the tests and
+# the smoke test against them: the player code on our libmpv, export and test media on our FFmpeg.
 
 on:
   pull_request:
@@ -28,11 +31,38 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-build.txt
+            requirements-qt.txt
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pytest
+          python -m pip install -r requirements.txt -r requirements-qt.txt pytest pytest-qt==4.5.0
+
+      - name: Restore native builds (macOS)
+        if: runner.os == 'macOS'
+        id: libmpv-cache
+        uses: actions/cache@v4
+        with:
+          path: build/thirdparty-macos/out
+          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', 'packaging/thirdparty/requirements-build.txt') }}
+
+      - name: Build libmpv and the FFmpeg program (macOS)
+        if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install -r packaging/thirdparty/requirements-build.txt
+          PYTHON="$(command -v python)" bash packaging/thirdparty/macos/build_libmpv.sh build/thirdparty-macos
+          PYTHON="$(command -v python)" bash packaging/thirdparty/macos/build_ffmpeg_cli.sh build/thirdparty-macos
+
+      - name: Licence gates (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          python packaging/thirdparty/check_native.py build/thirdparty-macos/out/lib --json libmpv-check.json
+          cat build/thirdparty-macos/out/build-info.txt
+          python packaging/thirdparty/check_native.py --cli build/thirdparty-macos/out/tools/ffmpeg
+          cat build/thirdparty-macos/out/ffmpeg-build-info.txt
+          FF="$PWD/build/thirdparty-macos/out/tools/ffmpeg"
+          { echo "AIVS_LIBMPV_DIR=$PWD/build/thirdparty-macos/out/lib"
+            echo "AIVS_FFMPEG=$FF"; echo "AIVS_TEST_FFMPEG=$FF"; } >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: python -m pytest -q tests

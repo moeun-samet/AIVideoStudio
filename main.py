@@ -38,6 +38,16 @@ def main():
             out = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
         sys.exit(run_smoke_test(out))
 
+    if "--editor" in sys.argv:
+        # Qt editor (beta): its own process, never alongside Tk
+        try:
+            from src.ui_qt.app import run_editor
+        except ImportError as exc:
+            app_logger.critical(f"Editor (beta) unavailable: {exc}")
+            print(f"Editor (beta) unavailable: {exc}", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(run_editor(sys.argv[1:]))
+
     from src.ui.main_window import launch_app
     app_logger.info("Starting AI Video Studio (Khmer TTS & Gemini Pipeline)...")
     try:

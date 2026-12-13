@@ -22,6 +22,7 @@ class ProjectManager:
         self.data_file.parent.mkdir(parents=True, exist_ok=True)
         self.projects: List[Dict[str, Any]] = []
         self.version: int = 0
+        self._deleted: set = set()  # ids removed in this session (kept out of the merge)
         self._load()
 
     def _load(self):
@@ -37,32 +38,27 @@ class ProjectManager:
         self.version += 1
 
     def _save(self):
-        """Write projects.json atomically: a temp file next to it, then os.replace.
+        """Write projects.json atomically, merged with what is on disk now.
 
-        A crash or full disk while writing leaves the previous file untouched.
+        The Qt editor is another process that adds records and keys (such as "v2") to the same
+        file. Under the index lock the file is re-read, keys and records only it has are kept
+        (records deleted here stay deleted), and the result is written with temp file + fsync +
+        os.replace, so a crash leaves the previous file untouched.
         """
+        from src.core.project_store import ProjectStoreError, index_lock, merge_index, read_index
+        from src.core.atomic import atomic_write_json
         self.version += 1
-        tmp = self.data_file.with_name(self.data_file.name + ".tmp")
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.projects, f, ensure_ascii=False, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            for attempt in range(3):
+            with index_lock(self.data_file):
                 try:
-                    os.replace(tmp, self.data_file)
-                    break
-                except PermissionError:
-                    # Windows: another process (antivirus, indexer) may hold the file briefly
-                    if attempt == 2:
-                        raise
-                    time.sleep(0.05)
+                    disk = read_index(self.data_file)
+                except ProjectStoreError as exc:
+                    app_logger.warning(f"Projects history on disk is unreadable, overwriting it: {exc}")
+                    disk = []
+                self.projects = merge_index(self.projects, disk, self._deleted)
+                atomic_write_json(self.data_file, self.projects, indent=2)
         except Exception as e:
             app_logger.error(f"Failed to save projects history: {e}")
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
 
     def get_all(self) -> List[Dict[str, Any]]:
         return list(self.projects)
@@ -72,6 +68,29 @@ class ProjectManager:
             if p.get("id") == proj_id:
                 return dict(p)
         return None
+
+    def _new_id(self) -> str:
+        new_id = f"proj_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        taken = {p.get("id") for p in self.projects}
+        if new_id in taken:  # two projects in the same second
+            n = 2
+            while f"{new_id}_{n}" in taken:
+                n += 1
+            new_id = f"{new_id}_{n}"
+        return new_id
+
+    def _match(self, video_path: str, duration: float) -> Optional[Dict[str, Any]]:
+        """The record save_project updates when no id is given: same video, length within 2 s."""
+        for p in self.projects:
+            if p.get("video_path") == video_path and abs(p.get("duration", 0) - duration) < 2:
+                return p
+        return None
+
+    def id_for(self, video_path: str, duration: float) -> str:
+        """The id save_project will use for this video: the matching record's, or a new one.
+        Passing it back as `proj_id` keeps the v2 project folder and the record together."""
+        match = self._match(video_path, duration)
+        return match["id"] if match else self._new_id()
 
     def save_project(
         self,
@@ -127,27 +146,27 @@ class ProjectManager:
                     return p
 
         # Check by matching video_path to update recent
-        for p in self.projects:
-            if p.get("video_path") == video_path and abs(p.get("duration", 0) - duration) < 2:
-                p["title"] = title or p.get("title")
-                p["segments"] = segments
-                p["goal"] = goal or p.get("goal")
-                p["tone"] = tone or p.get("tone")
-                p["voice"] = voice
-                p["speed"] = speed
-                p.update(voice_fields)
-                if category:
-                    p["category"] = category
-                if final_video_path:
-                    p["final_video_path"] = final_video_path
-                if thumbnail_path:
-                    p["thumbnail_path"] = thumbnail_path
-                p["updated_at"] = now_str
-                self._save()
-                return p
+        p = None if proj_id else self._match(video_path, duration)
+        if p is not None:
+            p["title"] = title or p.get("title")
+            p["segments"] = segments
+            p["goal"] = goal or p.get("goal")
+            p["tone"] = tone or p.get("tone")
+            p["voice"] = voice
+            p["speed"] = speed
+            p.update(voice_fields)
+            if category:
+                p["category"] = category
+            if final_video_path:
+                p["final_video_path"] = final_video_path
+            if thumbnail_path:
+                p["thumbnail_path"] = thumbnail_path
+            p["updated_at"] = now_str
+            self._save()
+            return p
 
-        # Create new project record
-        new_id = f"proj_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        # Create new project record (under `proj_id` when the caller reserved one with id_for)
+        new_id = proj_id or self._new_id()
         record = {
             "id": new_id,
             "title": title or Path(video_path).stem if video_path else "Untitled Video",
@@ -174,6 +193,7 @@ class ProjectManager:
 
     def delete_project(self, proj_id: str) -> bool:
         initial_len = len(self.projects)
+        self._deleted.add(proj_id)
         self.projects = [p for p in self.projects if p.get("id") != proj_id]
         if len(self.projects) < initial_len:
             self._save()
@@ -181,6 +201,7 @@ class ProjectManager:
         return False
 
     def clear_all(self) -> bool:
+        self._deleted.update(p.get("id") for p in self.projects)
         self.projects = []
         self._save()
         return True

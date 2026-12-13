@@ -19,10 +19,18 @@ from typing import Any, Dict, List
 REQUIRED_MODULES = [
     "src.core.paths", "src.core.constants", "src.core.config", "src.core.logger",
     "src.core.voice_manager", "src.core.project_manager", "src.core.licences",
+    "src.core.timecode", "src.core.timeline", "src.core.commands", "src.core.atomic",
+    "src.core.project_store",
+    "src.core.takes",
+    "src.core.media_info",
+    "src.core.migrate_v1", "src.core.segment_status",
     "src.services.gemini_service", "src.services.groq_service",
     "src.services.vocpm_service", "src.services.voxcpm_engine_installer", "src.services.video_processor",
-    "src.services.narration_layout", "src.services.subtitle_cues",
+    "src.services.narration_layout", "src.services.subtitle_cues", "src.services.tts_engine",
+    "src.services.tts_jobs", "src.services.narration_mixer", "src.services.subtitle_renderer",
+    "src.services.ffmpeg_runner", "src.services.export_jobs", "src.services.studio_export",
     "src.utils.ffmpeg_utils", "src.utils.platform_utils", "src.utils.file_utils", "src.utils.script_utils",
+    "src.utils.editor_launch",
     "src.ui.theme", "src.ui.icons", "src.ui.ui_utils", "src.ui.khmer_ime", "src.ui.liquid_glass",
     "src.ui.main_window",
     "src.ui.components.sidebar", "src.ui.components.studio_tab", "src.ui.components.clone_tab",
@@ -76,7 +84,10 @@ def run_smoke_test(out_path: str = "") -> int:
         # Bundled resources
         fonts = {
             name: (paths.ASSETS_DIR / "fonts" / name).is_file()
-            for name in ("KhmerOSBattambang.ttf", "KantumruyPro-Regular.ttf")
+            for name in ("KhmerOSBattambang.ttf", "KantumruyPro-Regular.ttf", "KantumruyPro-Bold.ttf",
+                         "Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf",
+                         "Hanuman-Regular.ttf", "Hanuman-Bold.ttf",
+                         "JetBrainsMono-Regular.ttf", "JetBrainsMono-Medium.ttf")
         }
         report["fonts"] = fonts
         for name, ok in fonts.items():
@@ -89,6 +100,12 @@ def run_smoke_test(out_path: str = "") -> int:
         # Import every module
         failed: Dict[str, str] = {}
         modules = _all_src_modules()
+        # The Qt editor (beta) needs PySide6, which release builds do not bundle until P1-1a.
+        from src.utils.editor_launch import qt_available
+        qt = qt_available()
+        report["qt_editor"] = "available" if qt else "skipped (PySide6 not installed)"
+        if not qt:
+            modules = [m for m in modules if not m.startswith("src.ui_qt")]
         for name in modules:
             try:
                 importlib.import_module(name)
@@ -97,6 +114,33 @@ def run_smoke_test(out_path: str = "") -> int:
         report["modules"] = {"checked": len(modules), "failed": failed}
         if failed:
             errors.append(f"{len(failed)} module(s) failed to import")
+
+        # Qt editor fonts register with Qt (offscreen; no window)
+        if qt:
+            import os
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            from PySide6.QtGui import QGuiApplication
+            from src.ui_qt.theme.fonts import register_fonts
+            _qt_app = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])
+            font_report = register_fonts()
+            report["qt_fonts"] = {k: v[:1] for k, v in font_report.families.items()}
+            report["qt_platform"] = _qt_app.platformName()
+            errors.extend(f"qt font: {e}" for e in font_report.errors)
+
+        # libmpv for the editor's player (plan 5.5): a build that ships the Qt editor must ship
+        # libmpv, and it must be the LGPL build and play; from source it is optional.
+        from src.utils import libmpv
+        if libmpv.find_libmpv() is None:
+            report["libmpv"] = "skipped (libmpv not found)"
+            if paths.IS_FROZEN and qt:
+                errors.append("bundled libmpv missing")
+        else:
+            try:
+                info = libmpv.self_check()
+            except Exception as exc:
+                info = {"problems": [f"{type(exc).__name__}: {exc}"]}
+            report["libmpv"] = info
+            errors.extend(f"libmpv: {p}" for p in info["problems"])
 
         # Fonts actually chosen for the UI
         from src.ui import theme
@@ -113,6 +157,12 @@ def run_smoke_test(out_path: str = "") -> int:
         report["ffmpeg"] = {"path": ff, "version": first}
         if res.returncode != 0 or not first.startswith("ffmpeg version"):
             errors.append(f"ffmpeg -version failed (rc={res.returncode})")
+        # Subtitles burn in through libass: a Khmer line must render (plan 8.3)
+        from src.utils.ffmpeg_utils import bundled_ffmpeg_cli, khmer_subtitle_check
+        khmer = khmer_subtitle_check(ff, paths.ASSETS_DIR / "fonts")
+        report["ffmpeg"].update({"own_build": ff == bundled_ffmpeg_cli(), "khmer_pixels": khmer["lit"]})
+        if khmer["error"] or khmer["lit"] < 200:
+            errors.append(f"ffmpeg did not render a Khmer subtitle line: {khmer['error'] or khmer['lit']}")
         enc = detect_hardware_encoder()
         report["encoder"] = {"codec": enc.get("codec"), "label": enc.get("label")}
 

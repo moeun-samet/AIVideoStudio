@@ -34,6 +34,7 @@ import json
 import re
 import shutil
 import subprocess
+import os
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -43,7 +44,10 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "packaging" / "licenses" / "manifest.toml"
 SPEC = ROOT / "packaging" / "AIVideoStudio.spec"
-REQUIREMENTS = ROOT / "requirements.txt"
+# The Qt editor's packages are bundled when the build env has them (requirements-qt.txt);
+# packages that are not installed are skipped, so a build without Qt lists none of them.
+REQUIREMENTS = [ROOT / "requirements.txt", ROOT / "requirements-qt.txt"]
+PINS = ROOT / "packaging" / "thirdparty" / "pins.toml"
 DEFAULT_OUT = ROOT / "build" / "licenses"
 SCHEMA = 1
 
@@ -51,7 +55,7 @@ SCHEMA = 1
 PERMISSIVE = {
     "0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0", "HPND", "IJG",
     "ISC", "MIT", "MIT-0", "MIT-CMU", "OFL-1.1", "PSF-2.0", "Python-2.0", "TCL", "Unlicense",
-    "X11", "Zlib", "curl", "libpng-2.0",
+    "X11", "Zlib", "curl", "libpng-2.0", "FTL", "MIT-Modern-Variant",
 }
 WEAK = {"MPL-2.0"}  # file-level copyleft: fine when shipped unmodified with notice and source link
 LGPL = {"LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later"}
@@ -230,6 +234,7 @@ class Component:
     texts: List[Tuple[str, str]] = field(default_factory=list)  # (label, text)
     raw_license: str = ""
     top_level: List[str] = field(default_factory=list)
+    replaceable: str = ""      # how users can replace an LGPL binary component (reviewed)
 
     @property
     def slug(self) -> str:
@@ -323,6 +328,12 @@ def package_components(dists: Dict[str, object], overrides: Dict[str, dict]) -> 
         ov = overrides.get(key, {})
         if ov.get("license"):
             expr, raw = ov["license"], f"{raw} (overridden: {ov.get('reason', '')})".strip()
+        # The licence we chose (override) comes first, then what the package ships.
+        texts = []
+        for rel in ov.get("license_files", []):
+            path = ROOT / rel
+            texts.append((path.name, path.read_text(encoding="utf-8", errors="replace")))
+        texts += _dist_licence_texts(dist)
         out.append(Component(
             name=name,
             version=dist.version,
@@ -331,9 +342,10 @@ def package_components(dists: Dict[str, object], overrides: Dict[str, dict]) -> 
             homepage=_dist_homepage(meta),
             source_url=f"https://pypi.org/project/{name}/{dist.version}/#files",
             notes=ov.get("notes", ""),
-            texts=_dist_licence_texts(dist),
+            texts=texts,
             raw_license=raw,
             top_level=_dist_top_level(dist),
+            replaceable=ov.get("replaceable", ""),
         ))
     return out
 
@@ -382,13 +394,72 @@ def parse_ffmpeg_version(output: str) -> Dict[str, str]:
     return out
 
 
+def own_ffmpeg_cli() -> Optional[Path]:
+    """Our FFmpeg program, when this build bundles it (the spec's rule: AIVS_FFMPEG_CLI or the
+    default build output)."""
+    win = sys.platform == "win32"
+    exe = Path(os.environ.get("AIVS_FFMPEG_CLI") or
+               ROOT / "build" / ("thirdparty-windows/out/tools/ffmpeg.exe" if win
+                                 else "thirdparty-macos/out/tools/ffmpeg"))
+    return exe if exe.is_file() else None
+
+
 def probe_ffmpeg() -> Dict[str, str]:
-    import imageio_ffmpeg
-    exe = imageio_ffmpeg.get_ffmpeg_exe()
+    """The FFmpeg program the build bundles: ours, else the imageio-ffmpeg binary."""
+    own = own_ffmpeg_cli()
+    if own is not None:
+        exe = str(own)
+    else:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
     res = subprocess.run([exe, "-hide_banner", "-version"], capture_output=True, text=True,
                          timeout=30, encoding="utf-8", errors="replace")
     return parse_ffmpeg_version(res.stdout)
 
+
+def pin_version(tag: str) -> str:
+    """n9.1 -> 9.1, v0.42.0 -> 0.42.0, VER-2-15-0 -> 2.15.0, 0.17.5 -> 0.17.5"""
+    m = re.fullmatch(r"VER-(\d+(?:-\d+)*)", tag)
+    if m:
+        return m.group(1).replace("-", ".")
+    return re.sub(r"^[nv](?=\d)", "", tag)
+
+
+def pin_source_url(url: str, commit: str) -> str:
+    """Archive of exactly the pinned commit."""
+    base = url[:-4] if url.endswith(".git") else url
+    if "github.com/" in base:
+        return f"{base}/archive/{commit}.tar.gz"
+    return f"{base}/-/archive/{commit}/{base.rsplit('/', 1)[-1]}-{commit}.tar.gz"     # GitLab
+
+
+def probe_pin(name: str, pins_path: Path = PINS) -> Dict[str, str]:
+    pin = tomllib.loads(pins_path.read_text(encoding="utf-8"))[name]
+    version = pin.get("version") or pin_version(pin["tag"])
+    return {"version": version, "source_url": pin_source_url(pin["url"], pin["commit"])}
+
+
+def bundles_libmpv() -> bool:
+    """The build bundles our libmpv: the Qt editor is installed and a libmpv build exists."""
+    try:
+        md.distribution("PySide6-Essentials")
+    except md.PackageNotFoundError:
+        return False
+    sys.path.insert(0, str(ROOT))
+    try:
+        from src.utils.libmpv import find_libmpv
+        found = find_libmpv()
+    finally:
+        sys.path.remove(str(ROOT))
+    return found is not None and not found.startswith(("/usr/", "/lib"))
+
+
+# manifest `bundled_if` names -> whether this build bundles the component
+CONDITIONS: Dict[str, Callable[[], bool]] = {
+    "libmpv": lambda: bundles_libmpv(),
+    "ffmpeg_cli": lambda: own_ffmpeg_cli() is not None,
+    "imageio_ffmpeg": lambda: own_ffmpeg_cli() is None,
+}
 
 PROBES: Dict[str, Callable[[], Dict[str, str]]] = {
     "python": probe_python,
@@ -396,20 +467,28 @@ PROBES: Dict[str, Callable[[], Dict[str, str]]] = {
     "tcl": probe_tcl,
     "pyinstaller": probe_pyinstaller,
     "ffmpeg": probe_ffmpeg,
+    "ffmpeg_own": lambda: {**probe_ffmpeg(), "source_url": probe_pin("ffmpeg")["source_url"]},
 }
 
 
 # ------------------------------------------------------------------ manifest
 def manifest_components(manifest: dict, root: Path, probes: Dict[str, Callable],
-                        problems: List[str]) -> List[Component]:
+                        problems: List[str], conditions: Optional[Dict[str, Callable]] = None) -> List[Component]:
     out = []
+    conditions = {**CONDITIONS, **(conditions or {})}
     for entry in manifest.get("component", []):
         name = entry["name"]
+        when = entry.get("bundled_if")
+        if when and not any(conditions[w]() for w in ([when] if isinstance(when, str) else when)):
+            continue                     # bundled when any of the named parts is
         values = {k: entry.get(k, "") for k in ("version", "license", "source_url", "notes")}
         probe_name = entry.get("probe")
         if probe_name:
             try:
-                got = probes[probe_name]()
+                if probe_name.startswith("pin:"):
+                    got = probe_pin(probe_name[4:])
+                else:
+                    got = probes[probe_name]()
             except Exception as exc:  # noqa: BLE001 - any failure means an unknown version
                 got = {}
                 problems.append(f"{name}: probe '{probe_name}' failed ({type(exc).__name__}: {exc})")
@@ -441,6 +520,7 @@ def manifest_components(manifest: dict, root: Path, probes: Dict[str, Callable],
             allow_gpl=bool(entry.get("allow_gpl", False)),
             texts=texts,
             raw_license=values["license"],
+            replaceable=entry.get("replaceable", ""),
         ))
     return out
 
@@ -474,7 +554,9 @@ def check_policy(components: List[Component], py_modules: set) -> List[str]:
         elif cls == "strong" and not c.allow_gpl:
             problems.append(f"{label}: {c.license} is strong copyleft and not allowed in the app bundle")
         elif cls == "lgpl":
-            if c.kind != "python-package":
+            if c.replaceable:
+                pass                # reviewed: a shared library users can swap (see its notes)
+            elif c.kind != "python-package":
                 problems.append(f"{label}: {c.license} component needs a replaceable-library review")
             else:
                 missing = [m for m in c.top_level if m not in py_modules] or ([] if c.top_level else ["?"])
@@ -488,17 +570,27 @@ def check_policy(components: List[Component], py_modules: set) -> List[str]:
     return problems
 
 
-def collect(root: Path = ROOT, manifest_path: Path = MANIFEST, requirements: Path = REQUIREMENTS,
+def collect(root: Path = ROOT, manifest_path: Path = MANIFEST, requirements=REQUIREMENTS,
             spec: Path = SPEC, probes: Optional[Dict[str, Callable]] = None,
-            get_dist: Callable[[str], object] = md.distribution) -> Report:
+            get_dist: Callable[[str], object] = md.distribution,
+            conditions: Optional[Dict[str, Callable]] = None) -> Report:
     problems: List[str] = []
     manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     from packaging.utils import canonicalize_name
     overrides = {canonicalize_name(o["package"]): o for o in manifest.get("override", [])}
-    comps = manifest_components(manifest, root, PROBES if probes is None else probes, problems)
-    dists = walk_requirements(_req_roots(requirements), get_dist)
-    unused = sorted(set(overrides) - set(dists))
-    problems += [f"override for '{u}' matches no bundled package" for u in unused]
+    comps = manifest_components(manifest, root, PROBES if probes is None else probes, problems, conditions)
+    files = [requirements] if isinstance(requirements, Path) else list(requirements)
+    files = [f for f in files if f.is_file()]
+    per_file = [walk_requirements(_req_roots(f), get_dist) for f in files]
+    dists: Dict[str, object] = {}
+    for found in per_file:
+        dists.update(found)
+    # A requirements file with nothing installed is not part of this build (the Qt editor
+    # on a platform that does not ship it yet). Its overrides cannot match then, so a stale
+    # override is only reported when every file is installed.
+    if all(per_file):
+        unused = sorted(set(overrides) - set(dists))
+        problems += [f"override for '{u}' matches no bundled package" for u in unused]
     comps += package_components(dists, overrides)
     comps.sort(key=lambda c: (KIND_ORDER.get(c.kind, 9), c.name.lower()))
     problems += check_policy(comps, spec_py_modules(spec))

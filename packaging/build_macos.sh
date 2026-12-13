@@ -9,6 +9,15 @@
 #   BUILD_VENV=.venv-build       where the clean build venv is created
 #   SKIP_VENV=1                  reuse BUILD_VENV as-is (faster local rebuilds)
 #   SKIP_DMG=1                   stop after the signed .app
+#   NO_QT=1                      leave the Qt editor (PySide6 + libmpv) out
+#   AIVS_LIBMPV_DIR=...          use this libmpv build instead of build/thirdparty-macos
+#   AIVS_FFMPEG_CLI=...          use this FFmpeg program instead of build/thirdparty-macos
+#
+# On Apple Silicon the app bundles the Qt editor (beta) with our own LGPL libmpv, built from
+# packaging/thirdparty when build/thirdparty-macos/out has none yet (about 10 minutes, once).
+# Intel builds leave the editor out: the beta's libmpv is arm64 only (plan 5.5).
+# Apple Silicon builds also ship our own FFmpeg program (tools/ffmpeg, GPL, P1-1c), built the
+# same way; Intel builds keep the imageio-ffmpeg binary.
 #   MAC_CODESIGN_IDENTITY, APPLE_* see packaging/macos/sign_and_notarize.sh
 set -euo pipefail
 
@@ -49,20 +58,59 @@ case "$PY_REAL" in
     echo "         Release builds should use python.org 3.12 universal2 (CI does)." ;;
 esac
 
+QT=1
+if [[ "${NO_QT:-0}" == "1" || "$(uname -m)" != "arm64" ]]; then
+  QT=0
+  echo "==> Qt editor: left out ($([[ "${NO_QT:-0}" == "1" ]] && echo NO_QT=1 || echo "not arm64"))"
+fi
+REQS=(-r requirements.txt -r requirements-build.txt)
+# pytest-qt for the Qt tests; it only loads when a Qt binding is installed
+[[ "$QT" == "1" ]] && REQS+=(-r requirements-qt.txt pytest-qt==4.5.0)
+
 # ------------------------------------------------------------------ clean venv
 if [[ "${SKIP_VENV:-0}" != "1" ]]; then
   echo "==> Creating clean build venv: $BUILD_VENV"
   rm -rf "$BUILD_VENV"
   if command -v uv >/dev/null 2>&1; then
     uv venv --quiet --python "$PYTHON" "$BUILD_VENV"
-    uv pip install --quiet --python "$BUILD_VENV/bin/python" -r requirements.txt -r requirements-build.txt
+    uv pip install --quiet --python "$BUILD_VENV/bin/python" "${REQS[@]}"
   else
     "$PYTHON" -m venv "$BUILD_VENV"
     "$BUILD_VENV/bin/python" -m pip install --quiet --upgrade pip
-    "$BUILD_VENV/bin/python" -m pip install --quiet -r requirements.txt -r requirements-build.txt
+    "$BUILD_VENV/bin/python" -m pip install --quiet "${REQS[@]}"
   fi
 fi
 VPY="$BUILD_VENV/bin/python"
+
+# ------------------------------------------------------------------ native (packaging/thirdparty)
+native_build() {          # native_build <script>: build into build/thirdparty-macos
+  NATIVE_VENV="$ROOT/build/native-tools-venv"
+  if [[ ! -x "$NATIVE_VENV/bin/python" ]]; then
+    "$PYTHON" -m venv "$NATIVE_VENV"
+    "$NATIVE_VENV/bin/python" -m pip install --quiet -r packaging/thirdparty/requirements-build.txt
+  fi
+  PYTHON="$NATIVE_VENV/bin/python" bash "packaging/thirdparty/macos/$1" "$ROOT/build/thirdparty-macos"
+}
+if [[ "$QT" == "1" ]]; then
+  export AIVS_LIBMPV_DIR="${AIVS_LIBMPV_DIR:-$ROOT/build/thirdparty-macos/out/lib}"
+  if [[ ! -f "$AIVS_LIBMPV_DIR/libmpv.2.dylib" ]]; then
+    echo "==> Building libmpv (packaging/thirdparty)"
+    native_build build_libmpv.sh
+    AIVS_LIBMPV_DIR="$ROOT/build/thirdparty-macos/out/lib"
+  fi
+  echo "==> libmpv licence gate: $AIVS_LIBMPV_DIR"
+  "$VPY" packaging/thirdparty/check_native.py "$AIVS_LIBMPV_DIR"
+fi
+if [[ "$(uname -m)" == "arm64" ]]; then
+  export AIVS_FFMPEG_CLI="${AIVS_FFMPEG_CLI:-$ROOT/build/thirdparty-macos/out/tools/ffmpeg}"
+  if [[ ! -x "$AIVS_FFMPEG_CLI" ]]; then
+    echo "==> Building the FFmpeg program (packaging/thirdparty)"
+    native_build build_ffmpeg_cli.sh
+    AIVS_FFMPEG_CLI="$ROOT/build/thirdparty-macos/out/tools/ffmpeg"
+  fi
+  echo "==> FFmpeg program gate: $AIVS_FFMPEG_CLI"
+  "$VPY" packaging/thirdparty/check_native.py --cli "$AIVS_FFMPEG_CLI"
+fi
 
 echo "==> Unit tests"
 "$VPY" -m pytest -q tests
@@ -73,13 +121,13 @@ echo "==> Icons"
 echo "==> uv (Voice Clone engine installer)"
 "$VPY" packaging/fetch_uv.py
 
-rm -rf build dist
+rm -rf build/pyinstaller build/licenses dist          # keeps build/thirdparty-macos (libmpv)
 echo "==> Third-party notices + licence check"
 "$VPY" packaging/make_notices.py --check
 
 echo "==> PyInstaller"
 "$VPY" -m PyInstaller --noconfirm --clean --log-level WARN \
-  --distpath dist --workpath build packaging/AIVideoStudio.spec
+  --distpath dist --workpath build/pyinstaller packaging/AIVideoStudio.spec
 
 APP="dist/AI Video Studio.app"
 BIN="$APP/Contents/MacOS/AIVideoStudio"
@@ -100,7 +148,11 @@ import json
 r = json.load(open("build/smoke_test.json"))
 print(f"    ok={r['ok']} version={r['version']} frozen={r['frozen']} modules={r['modules']['checked']} "
       f"ui_font={r['ui_font']!r} encoder={r['encoder']['codec']}")
-print(f"    ffmpeg={r['ffmpeg']['path']}")
+print(f"    ffmpeg={r['ffmpeg']['path']} own_build={r['ffmpeg'].get('own_build')} "
+      f"khmer_pixels={r['ffmpeg'].get('khmer_pixels')}")
+lm = r.get("libmpv")
+print(f"    qt_editor={r.get('qt_editor')} libmpv=" + (lm if isinstance(lm, str) else
+      f"{lm.get('mpv_version')} ffmpeg {lm.get('ffmpeg_version')} {lm.get('ffmpeg_licence')}"))
 PY
 
 # Sign the app (ad-hoc unless MAC_CODESIGN_IDENTITY is set; notarizes when Apple creds exist),

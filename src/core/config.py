@@ -41,6 +41,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "studio_card3_open": True,
     "studio_card4_open": True,
     "last_export_dir": "",
+    "editor_qt_beta": False,    # show "open in the new editor (Beta)" (needs PySide6)
     "output_dir": str(OUTPUT_DIR)
 }
 

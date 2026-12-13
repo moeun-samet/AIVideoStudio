@@ -2,7 +2,7 @@
 """
 Cross-platform PyInstaller spec (onedir). Build from the project root:
 
-    pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/AIVideoStudio.spec
+    pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/AIVideoStudio.spec
 
 Windows -> dist/AIVideoStudio/AIVideoStudio.exe
 macOS   -> dist/AI Video Studio.app
@@ -79,15 +79,45 @@ for pkg in ("customtkinter", "edge_tts", "certifi"):
     binaries += b
     hiddenimports += h
 
-# imageio-ffmpeg ships ffmpeg as package data; move it to binaries so it is
-# placed/signed as an executable (required for macOS notarization).
+# FFmpeg program. Our own build (packaging/thirdparty, P1-1c) goes to tools/ when it exists
+# (AIVS_FFMPEG_CLI or the default build output); the app prefers it. Otherwise the
+# imageio-ffmpeg binary is bundled, as before. make_notices.py uses the same rule.
+FFMPEG_CLI = Path(os.environ.get("AIVS_FFMPEG_CLI") or
+                  ROOT / "build" / ("thirdparty-windows/out/tools/ffmpeg.exe" if IS_WIN
+                                    else "thirdparty-macos/out/tools/ffmpeg"))
 d, b, h = collect_all("imageio_ffmpeg")
 ffmpeg_files = [(src, dst) for (src, dst) in d if re.search(r"[/\\]binaries[/\\]ffmpeg", src)]
 datas += [x for x in d if x not in ffmpeg_files]
-binaries += b + ffmpeg_files
+binaries += b
 hiddenimports += h
-if not ffmpeg_files:
-    raise SystemExit("imageio-ffmpeg binary not found: pip install imageio-ffmpeg in the build env")
+if FFMPEG_CLI.is_file():
+    binaries.append((str(FFMPEG_CLI), "tools"))
+elif ffmpeg_files:
+    # placed/signed as an executable (required for macOS notarization)
+    binaries += ffmpeg_files
+else:
+    raise SystemExit("no FFmpeg program: build packaging/thirdparty or pip install imageio-ffmpeg")
+
+# ---------------------------------------------------------------- the Qt editor (beta)
+# Bundled when the build env has PySide6 (requirements-qt.txt): then our own LGPL libmpv must
+# be bundled too (packaging/thirdparty; AIVS_LIBMPV_DIR or the default build output). The
+# libraries stay separate files (onedir), so users can replace them (LGPL).
+try:
+    import PySide6  # noqa: F401
+    HAS_QT = True
+except ImportError:
+    HAS_QT = False
+if HAS_QT:
+    default = ROOT / "build" / ("thirdparty-windows/out/bin" if IS_WIN else "thirdparty-macos/out/lib")
+    LIBMPV_DIR = Path(os.environ.get("AIVS_LIBMPV_DIR") or default)
+    lib_glob = "*.dll" if IS_WIN else "*.dylib"
+    libmpv_name = "libmpv-2.dll" if IS_WIN else "libmpv.2.dylib"
+    if not (LIBMPV_DIR / libmpv_name).is_file():
+        raise SystemExit(f"PySide6 is installed but {LIBMPV_DIR / libmpv_name} is missing: build it with "
+                         f"packaging/thirdparty (see its README), or leave requirements-qt.txt out")
+    for lib in sorted(LIBMPV_DIR.glob(lib_glob)):
+        binaries.append((str(lib), "."))
+    hiddenimports += ["mpv"]
 
 datas += collect_data_files("google.genai")
 datas += copy_metadata("google.genai")
@@ -112,12 +142,18 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=EXCLUDES,
-    # LGPL: edge-tts ships as plain .py files (not inside the PYZ archive) so users can replace
-    # it with a modified version. packaging/make_notices.py --check enforces this.
-    module_collection_mode={"edge_tts": "py", "edge_playback": "py"},
+    # LGPL: edge-tts and python-mpv ship as plain .py files (not inside the PYZ archive) so
+    # users can replace them with a modified version. packaging/make_notices.py --check
+    # enforces this.
+    module_collection_mode={"edge_tts": "py", "edge_playback": "py", "mpv": "py"},
     noarchive=False,
     optimize=0,
 )
+if FFMPEG_CLI.is_file():
+    # PyInstaller's own imageio-ffmpeg hook collects its binary too; ours replaces it
+    imageio_bin = re.compile(r"imageio_ffmpeg[/\\]binaries[/\\]ffmpeg")
+    a.binaries = [x for x in a.binaries if not imageio_bin.search(x[0])]
+    a.datas = [x for x in a.datas if not imageio_bin.search(x[0])]
 pyz = PYZ(a.pure)
 
 # ---------------------------------------------------------------- Windows version resource

@@ -1,28 +1,19 @@
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.core import timecode
 from src.core.constants import NARRATION_STYLES, NARRATION_TONE_PRESETS
 
 
 def parse_timecode_sec(tc_val: Any) -> float:
-    """Convert MM:SS, HH:MM:SS, or numeric timecode into seconds."""
-    try:
-        tc = str(tc_val).strip()
-        parts = tc.split(":")
-        if len(parts) == 2:
-            return float(parts[0]) * 60.0 + float(parts[1])
-        if len(parts) == 3:
-            return float(parts[0]) * 3600.0 + float(parts[1]) * 60.0 + float(parts[2])
-        return max(0.0, float(tc))
-    except Exception:
-        return 0.0
+    """Seconds from a v1 timecode (MM:SS, MM:SS.cc, HH:MM:SS) or a number; 0.0 when unreadable."""
+    return timecode.us_to_s(timecode.parse_or(tc_val, 0))
 
 
 def format_sec_timecode(sec: float) -> str:
     """Format seconds as MM:SS, rounded to whole seconds. For prompts and display only:
     segment times use format_timecode_precise so they keep hundredths."""
-    total = max(0, int(round(sec)))
-    return f"{total // 60:02d}:{total % 60:02d}"
+    return timecode.format_whole(timecode.s_to_us(max(0.0, float(sec))))
 
 
 def format_timecode_precise(sec: float) -> str:
@@ -31,15 +22,7 @@ def format_timecode_precise(sec: float) -> str:
     Used for every segment start and end that the app writes, so subtitles and saved projects
     stay within 5 ms of the audio. Negative values become 00:00.
     """
-    total_cs = max(0, int(round(float(sec) * 100)))
-    minutes, rest_cs = divmod(total_cs, 6000)
-    seconds, cs = divmod(rest_cs, 100)
-    if cs:
-        return f"{minutes:02d}:{seconds:02d}.{cs:02d}"
-    return f"{minutes:02d}:{seconds:02d}"
-
-
-_TIMECODE_INPUT_RE = re.compile(r"^\s*(?:(\d+):)?(?:(\d+):)?(\d+(?:[.,]\d*)?)\s*$")
+    return timecode.format_cc(timecode.s_to_us(float(sec)))
 
 
 def parse_timecode_input(text: str) -> Optional[float]:
@@ -48,21 +31,8 @@ def parse_timecode_input(text: str) -> Optional[float]:
     Accepts SS, SS.cc, MM:SS, MM:SS.cc and HH:MM:SS(.cc). A comma works as the decimal mark.
     Seconds (and minutes, when hours are given) must be below 60.
     """
-    m = _TIMECODE_INPUT_RE.match(str(text or ""))
-    if not m:
-        return None
-    a, b, sec_txt = m.groups()
-    seconds = float(sec_txt.replace(",", "."))
-    if a is not None and b is not None:
-        hours, minutes = int(a), int(b)
-        if minutes >= 60 or seconds >= 60:
-            return None
-        return hours * 3600 + minutes * 60 + seconds
-    if a is not None:
-        if seconds >= 60:
-            return None
-        return int(a) * 60 + seconds
-    return seconds
+    us = timecode.parse_input(text)
+    return None if us is None else timecode.us_to_s(us)
 
 
 def effective_voice_params(tone: str, speech_speed: float) -> Tuple[float, str]:

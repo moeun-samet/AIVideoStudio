@@ -40,15 +40,15 @@ class ActiveEditsTrackBar(QFrame):
         root.setSpacing(0)
 
         # Left track header matching TrackHeaderColumn width (136px)
-        hdr = QFrame()
-        hdr.setFixedWidth(tokens.LAYOUT["timeline.header.w"])
-        hdr.setStyleSheet(
+        self.hdr = QFrame()
+        self.hdr.setFixedWidth(tokens.LAYOUT["timeline.header.w"])
+        self.hdr.setStyleSheet(
             f"background: {C('bg.surface')}; border-right: 1px solid {C('border.default')};"
         )
-        hl = QHBoxLayout(hdr)
+        hl = QHBoxLayout(self.hdr)
         hl.setContentsMargins(10, 0, 8, 0)
         hl.addWidget(W.label("FX / កាត់ត", tokens.TYPE_SIZE["meta"], 700, "accent.link"))
-        root.addWidget(hdr)
+        root.addWidget(self.hdr)
 
         # Right track lane containing colored edit clip pills
         lane = QWidget()
@@ -162,6 +162,15 @@ class ActiveEditsTrackBar(QFrame):
 
         self.setVisible(count > 0)
 
+    def retheme(self) -> None:
+        self.setStyleSheet(
+            f"#ActiveEditsTrackBar {{ background: {C('bg.timeline')}; border: none;"
+            f" border-bottom: 1px solid {C('border.subtle')}; }}"
+        )
+        self.hdr.setStyleSheet(
+            f"background: {C('bg.surface')}; border-right: 1px solid {C('border.default')};"
+        )
+
 
 class TimelinePanel(QFrame):
     def __init__(self, parent: Optional[QWidget] = None):
@@ -203,3 +212,12 @@ class TimelinePanel(QFrame):
         z.blockSignals(True)
         z.setValue(scale.slider_for_pps(pps))
         z.blockSignals(False)
+
+    def retheme(self) -> None:
+        from src.ui_qt.theme.qss import qcolor
+        self.setStyleSheet(f"#TimelinePanel {{ background: {C('bg.timeline')}; border: none; }}")
+        self.lanes.view.setBackgroundBrush(qcolor("bg.timeline"))
+        self.lanes.ruler.update()
+        self.lanes.view.viewport().update()
+        if self.lanes.view.scene() is not None:
+            self.lanes.view.scene().update()

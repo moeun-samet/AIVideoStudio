@@ -164,6 +164,10 @@ class SubtitlePanel(Panel):
         fl.addWidget(self.srt_btn)
         outer.addWidget(foot)
 
+    def retheme(self) -> None:
+        for chk in (self.enable_chk, self.box_chk, self.karaoke_chk):
+            chk.setStyleSheet(f"color: {C('text.primary')};")
+
     def update_project(self, p: Project) -> None:
         st = p.subtitle_styles or {}
         self._syncing = True

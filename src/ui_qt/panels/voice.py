@@ -580,3 +580,42 @@ class VoicePanel(Panel):
         if self._preview_busy:
             return
         self.previewRequested.emit(self.current_voice(), self.current_speed(), self.current_pitch())
+
+    def retheme(self) -> None:
+        combo_qss = (
+            f"QComboBox {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 6px 10px; min-height: 22px; }}"
+            f"QComboBox:hover {{ border-color: {C('border.strong')}; }}"
+            f"QComboBox:focus {{ border-color: {C('accent')}; }}"
+            f"QComboBox::drop-down {{ border: none; width: 22px; }}"
+            f"QComboBox QAbstractItemView {{ background: {C('bg.surface')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; selection-background-color: {C('accent.soft.bg')};"
+            f" selection-color: {C('text.primary')}; outline: none; }}"
+        )
+        chip_qss = (
+            f"QPushButton {{ background: {C('bg.input')}; color: {C('text.secondary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 5px 8px; text-align: center; }}"
+            f"QPushButton:hover {{ background: {C('bg.hover')}; color: {C('text.primary')};"
+            f" border-color: {C('accent')}; }}"
+        )
+        input_qss = (
+            f"QLineEdit {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 6px 10px; min-height: 20px; }}"
+            f"QLineEdit:focus {{ border-color: {C('accent')}; }}"
+        )
+        for cb in (self.std_combo, self.clone_combo, self.tone_combo):
+            cb.setStyleSheet(combo_qss)
+        for btn in self.goal_chip_buttons:
+            btn.setStyleSheet(chip_qss)
+        self.clone_name_input.setStyleSheet(input_qss)
+        self.clone_list.setStyleSheet(
+            f"#VoiceCloneList {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['card']}px;"
+            f" padding: 4px; outline: none; }}"
+            f"#VoiceCloneList::item {{ padding: 6px 8px; border-radius: {tokens.RADIUS['control']}px; }}"
+            f"#VoiceCloneList::item:hover {{ background: {C('bg.hover')}; }}"
+            f"#VoiceCloneList::item:selected {{ background: {C('accent.soft.bg')}; color: {C('text.primary')}; }}"
+        )

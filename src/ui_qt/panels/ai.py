@@ -254,3 +254,32 @@ class AiPanel(Panel):
         if self._busy:
             return
         self.generateRequested.emit(self.current_goal(), self.current_tone())
+
+    def retheme(self) -> None:
+        combo_qss = (
+            f"QComboBox {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 6px 10px; min-height: 22px; }}"
+            f"QComboBox:hover {{ border-color: {C('border.strong')}; }}"
+            f"QComboBox:focus {{ border-color: {C('accent')}; }}"
+            f"QComboBox::drop-down {{ border: none; width: 22px; }}"
+            f"QComboBox QAbstractItemView {{ background: {C('bg.surface')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; selection-background-color: {C('accent.soft.bg')};"
+            f" selection-color: {C('text.primary')}; outline: none; }}"
+        )
+        chip_qss = (
+            f"QPushButton {{ background: {C('bg.input')}; color: {C('text.secondary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 5px 8px; text-align: center; }}"
+            f"QPushButton:hover {{ background: {C('bg.hover')}; color: {C('text.primary')};"
+            f" border-color: {C('accent')}; }}"
+        )
+        self.tone_combo.setStyleSheet(combo_qss)
+        for btn in self.chip_buttons:
+            btn.setStyleSheet(chip_qss)
+        self.cancel_btn.setStyleSheet(
+            f"QPushButton {{ background: {C('toast.error.bg')}; color: {C('danger.fg')};"
+            f" border: 1px solid {C('danger.border')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 0 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {C('danger.hover.bg')}; border-color: {C('danger.hover.border')}; }}"
+        )

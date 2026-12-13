@@ -29,6 +29,10 @@ class PanelHeader(QFrame):
     def set_meta(self, text: str) -> None:
         self.meta.setText(text)
 
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#PanelHeader {{ background: transparent; border: none;"
+                           f" border-bottom: 1px solid {C('border.default')}; }}")
+
 
 class Panel(QFrame):
     """A left panel or inspector body with its header."""

@@ -66,9 +66,8 @@ def media_meta(m: Media) -> str:
 class StepCard(QFrame):
     def __init__(self, number: int, text: str, active: bool, parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self._active = active
         self.setObjectName("StepCard")
-        self.setStyleSheet(f"#StepCard {{ background: {C('bg.surface')}; border: 1px solid"
-                           f" {C('border.default')}; border-radius: {tokens.RADIUS['card']}px; }}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(10)
@@ -76,13 +75,18 @@ class StepCard(QFrame):
         badge.setFixedSize(22, 22)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 700))
-        bg, fg = (C("accent"), "#FFFFFF") if active else (C("bg.active"), C("text.primary"))
-        badge.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: {tokens.RADIUS['control']}px;")
         text_label = W.label(text, tokens.TYPE_SIZE["list"])
         text_label.setWordWrap(True)
         lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
         lay.addWidget(text_label, 1)
         self.badge, self.text_label = badge, text_label
+        self.retheme()
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#StepCard {{ background: {C('bg.surface')}; border: 1px solid"
+                           f" {C('border.default')}; border-radius: {tokens.RADIUS['card']}px; }}")
+        bg, fg = (C("accent"), tokens.accent_on_color()) if self._active else (C("bg.active"), C("text.primary"))
+        self.badge.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: {tokens.RADIUS['control']}px;")
 
 
 class ImportButton(QPushButton):
@@ -92,9 +96,12 @@ class ImportButton(QPushButton):
         super().__init__("នាំចូលវីដេអូ (Import)", parent)
         self.setFixedHeight(40)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setIcon(icons.icon("plus", C("text.primary"), 16))
         self.setIconSize(QSize(16, 16))
         self.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"], 600))
+        self.retheme()
+
+    def retheme(self) -> None:
+        self.setIcon(icons.icon("plus", C("text.primary"), 16))
         self.setStyleSheet(
             f"QPushButton {{ border: 1px dashed {C('border.strong')}; border-radius: {tokens.RADIUS['card']}px;"
             f" background: {C('bg.surface')}; color: {C('text.primary')}; min-height: 40px;"
@@ -130,6 +137,11 @@ class MediaRow(QFrame):
         lay.addLayout(text, 1)
         lay.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignVCenter)
         self.set_state(media, sprite, state)
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#MediaRow {{ border: none; border-bottom: 1px solid {C('border.subtle')}; }}")
+        self.thumb.setStyleSheet(f"background: {C('bg.timeline')}; border: 1px solid {C('border.default')};"
+                                 f" border-radius: {tokens.RADIUS['clip']}px;")
 
     def set_state(self, media: Media, sprite=None, state=None) -> None:
         text, kind, tip = pill_for(media, state)

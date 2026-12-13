@@ -38,8 +38,9 @@ from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
 from src.ui_qt.dialogs.about import AboutDialog
 from src.ui_qt.dialogs.shortcuts_overlay import ABOUT_LINK, ShortcutsOverlay
+from src.ui_qt import widgets as W
 from src.ui_qt.preview_panel import PreviewPanel
-from src.ui_qt.theme import tokens
+from src.ui_qt.theme import qss, tokens
 from src.ui_qt.timeline.panel import TimelinePanel
 from src.ui_qt.topbar import TopBar
 
@@ -59,8 +60,16 @@ def window_title(project_title: str) -> str:
     return f"{name} - {APP_NAME}" if name else APP_NAME
 
 
+def _hex_to_colorref(hex_color: str) -> int:
+    s = str(hex_color or "#1B1B1F").strip().lstrip("#")
+    if len(s) != 6:
+        s = "1B1B1F"
+    r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
 def _apply_window_branding(win: QMainWindow) -> None:
-    """Set custom AI Video Studio logo icon + Windows 11 dark titlebar matching bg.surface."""
+    """Set custom AI Video Studio logo icon + Windows 11 titlebar colour matching bg.surface."""
     from src.core.constants import ASSETS_DIR
     icon = QIcon()
     for fname in ("app.ico", "app_logo.png"):
@@ -82,11 +91,12 @@ def _apply_window_branding(win: QMainWindow) -> None:
             hwnd = int(win.winId())
             if hwnd:
                 dwm = ctypes.windll.dwmapi
-                val_dark = ctypes.c_int(1)
+                val_dark = ctypes.c_int(0 if tokens.is_light_theme() else 1)
                 dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val_dark), ctypes.sizeof(val_dark))
-                # Caption color COLORREF is 0x00BBGGRR for #17171B -> 0x001B1717
-                val_cap = ctypes.c_int(0x001B1717)
+                val_cap = ctypes.c_int(_hex_to_colorref(C("bg.surface")))
                 dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(val_cap), ctypes.sizeof(val_cap))
+                val_txt = ctypes.c_int(_hex_to_colorref(C("text.primary")))
+                dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(val_txt), ctypes.sizeof(val_txt))
         except Exception:
             pass
 
@@ -111,6 +121,10 @@ class EditorWindow(QMainWindow):
             config = config_manager.config
         self.config = config
         self.prefs = prefs if prefs is not None else EditorPrefs()
+        saved_theme = self.prefs.get("ui_theme")
+        if isinstance(saved_theme, dict) and saved_theme:
+            tokens.apply_custom_theme(saved_theme)
+            qss.refresh_app_theme()
         self.doc = document or EditorDocument(session, config, parent=self)
         self.assets = MediaAssets(self.project_dir)
         self.indexer = indexer or IndexController(self.doc, enabled=indexing.AUTO_INDEX, parent=self)
@@ -118,6 +132,7 @@ class EditorWindow(QMainWindow):
         self.setMinimumSize(1100, 700)
 
         central = QWidget()
+        self.central = central
         central.setObjectName("EditorRoot")
         central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
         root = QVBoxLayout(central)
@@ -264,6 +279,9 @@ class EditorWindow(QMainWindow):
         self.settings_panel.installVoxcpmRequested.connect(self._install_voxcpm)
         self.settings_panel.cancelVoxcpmRequested.connect(self._cancel_voxcpm_install)
         self.settings_panel.uninstallVoxcpmRequested.connect(self._uninstall_voxcpm)
+        self.settings_panel.themeChanged.connect(lambda cfg: self._apply_ui_theme(cfg, persist=True))
+        self.settings_panel.themePreviewed.connect(lambda cfg: self._apply_ui_theme(cfg, persist=False))
+        self.settings_panel.themeResetRequested.connect(self._reset_ui_theme)
         self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
         self.timeline.headers.flagToggled.connect(self._on_track_flag_toggled)
         self.timeline.lanes.clipMoved.connect(self._on_timeline_clip_moved)
@@ -1494,6 +1512,40 @@ class EditorWindow(QMainWindow):
     def _message(self, kind: str, text: str) -> None:
         if kind == "error":
             QMessageBox.warning(self, APP_NAME, text)
+
+    # theme customisation -----------------------------------------------------
+    def _apply_ui_theme(self, cfg: Optional[Dict[str, Any]], persist: bool = True) -> None:
+        norm = tokens.apply_custom_theme(cfg)
+        qss.refresh_app_theme()
+        self.central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
+        self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
+        self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
+        self.setStyleSheet(
+            f"QSplitter::handle {{ background: {C('border.default')}; }}"
+            f"QSplitter::handle:hover {{ background: {C('accent')}; }}"
+        )
+        W.retheme_tree(self)
+        self.settings_panel.sync_theme_ui(norm)
+        _apply_window_branding(self)
+        if persist:
+            self.prefs.set("ui_theme", norm)
+            self.prefs.save()
+
+    def _reset_ui_theme(self) -> None:
+        norm = tokens.reset_custom_theme()
+        qss.refresh_app_theme()
+        self.central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
+        self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
+        self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
+        self.setStyleSheet(
+            f"QSplitter::handle {{ background: {C('border.default')}; }}"
+            f"QSplitter::handle:hover {{ background: {C('accent')}; }}"
+        )
+        W.retheme_tree(self)
+        self.settings_panel.sync_theme_ui(norm)
+        _apply_window_branding(self)
+        self.prefs.set("ui_theme", None)
+        self.prefs.save()
 
     # prefs and closing -------------------------------------------------------
     def save_prefs(self) -> None:

@@ -26,11 +26,12 @@ def qcolor(name_or_value: str) -> QColor:
 
 
 def _vars() -> dict:
-    v = {k.replace(".", "_"): val for k, val in tokens.COLORS.items()}
-    v.update({k.replace(".", "_"): val for k, val in tokens.COMPONENT.items()})
+    v = {k.replace(".", "_"): tokens.color(k) for k in tokens.COLORS}
+    v.update({k.replace(".", "_"): tokens.color(k) for k in tokens.COMPONENT})
     for kind, parts in tokens.STATUS.items():
-        for part, val in parts.items():
-            v[f"status_{kind}_{part.replace('.', '_')}"] = val
+        for part in parts:
+            v[f"status_{kind}_{part.replace('.', '_')}"] = tokens.color(f"status.{kind}.{part}")
+    v["accent_on"] = tokens.accent_on_color()
     v.update(r_control=tokens.RADIUS["control"], r_card=tokens.RADIUS["card"],
              r_clip=tokens.RADIUS["clip"], body=tokens.TYPE_SIZE["body"],
              list=tokens.TYPE_SIZE["list"], meta=tokens.TYPE_SIZE["meta"])
@@ -46,7 +47,7 @@ QToolTip { background: $bg_hover; color: $text_primary; border: 1px solid $toast
 
 QPushButton { min-height: 30px; max-height: 32px; padding: 0 12px; border-radius: ${r_control}px;
               font-size: ${body}px; }
-QPushButton[variant="primary"] { background: $accent; color: #FFFFFF; border: 1px solid $accent;
+QPushButton[variant="primary"] { background: $accent; color: $accent_on; border: 1px solid $accent;
                                  font-weight: 600; }
 QPushButton[variant="primary"]:hover { background: $accent_hover; border-color: $accent_hover; }
 QPushButton[variant="primary"]:focus { border: 2px solid $accent_focus; }
@@ -73,17 +74,19 @@ QToolButton:disabled { color: $tool_disabled; }
 QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
     background: $bg_input; color: $text_primary; border: 1px solid $border_default;
     border-radius: ${r_control}px; selection-background-color: $accent;
-    selection-color: #FFFFFF; }
+    selection-color: $accent_on; }
 QLineEdit { min-height: 32px; padding: 0 10px; font-size: ${list}px; }
 QComboBox { min-height: 32px; padding: 0 10px; font-size: ${body}px; }
 QPlainTextEdit, QTextEdit { padding: 8px 10px; }
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus { border-color: $accent; }
 QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled {
     background: $bg_panel; border-color: $border_subtle; color: $text_disabled; }
-QComboBox QAbstractItemView { background: $bg_surface; border: 1px solid $border_default;
-                              selection-background-color: $bg_active; outline: none; }
+QComboBox QAbstractItemView { background: $bg_surface; color: $text_primary;
+                              border: 1px solid $border_default;
+                              selection-background-color: $bg_active;
+                              selection-color: $text_primary; outline: none; }
 
-QCheckBox { spacing: 8px; }
+QCheckBox { spacing: 8px; color: $text_primary; }
 QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px;
                        border: 1px solid $border_strong; background: $bg_input; }
 QCheckBox::indicator:checked { background: $accent; border-color: $accent; }
@@ -109,7 +112,7 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 
 QSplitter::handle { background: $border_default; }
 QSplitter::handle:hover { background: $accent; }
-QMenu { background: $bg_surface; border: 1px solid $border_default; padding: 4px; }
+QMenu { background: $bg_surface; color: $text_primary; border: 1px solid $border_default; padding: 4px; }
 QMenu::item { padding: 6px 12px; border-radius: 4px; }
 QMenu::item:selected { background: $bg_hover; }
 """)
@@ -156,3 +159,11 @@ def apply_theme(app: QApplication) -> fonts.FontReport:
     app.setPalette(palette())
     app.setStyleSheet(stylesheet())
     return report
+
+
+def refresh_app_theme(app: QApplication | None = None) -> None:
+    """Re-apply palette and stylesheet to the running QApplication after token customisation."""
+    inst = app if app is not None else QApplication.instance()
+    if isinstance(inst, QApplication):
+        inst.setPalette(palette())
+        inst.setStyleSheet(stylesheet())

@@ -99,6 +99,16 @@ class ScriptPanel(Panel):
 
         lay.addWidget(editor_box)
 
+    def retheme(self) -> None:
+        self.list_widget.setStyleSheet(
+            f"#ScriptList {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['card']}px;"
+            f" padding: 4px; outline: none; }}"
+            f"#ScriptList::item {{ padding: 7px 8px; border-radius: {tokens.RADIUS['control']}px; }}"
+            f"#ScriptList::item:hover {{ background: {C('bg.hover')}; }}"
+            f"#ScriptList::item:selected {{ background: {C('accent.soft.bg')}; color: {C('text.primary')}; }}"
+        )
+
     def update_project(self, p: Project) -> None:
         self.header.set_meta(f"{len(p.segments)} ឃ្លា")
         vc_by_seg = {vc.segment: vc for vc in p.timeline.voice.clips}

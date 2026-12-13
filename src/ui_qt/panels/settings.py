@@ -1,15 +1,25 @@
-"""Settings panel (left rail 'settings' tab): Gemini & Groq API Keys management plus
-1-click VoxCPM Voice Cloning Engine installer/uninstaller with live progress & Cancel."""
+"""Settings panel (left rail 'settings' tab) with 2-tab Navbar:
+  1. ពណ៌កម្មវិធី (Theme): Full-app live Color Customizer (8 curated Theme Presets +
+     5 custom QColorDialog pickers for Accent, Background, Left Panel, Topbar/Timeline
+     Surface, and Text & Icons + 1-click Reset Default) with automatic persistence.
+  2. API & VoxCPM: Gemini & Groq API Keys management plus 1-click VoxCPM Voice Cloning
+     Engine installer/uninstaller with live progress & Cancel.
+"""
 from typing import Any, Dict, Optional
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
+    QColorDialog,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -24,26 +34,154 @@ C = tokens.color
 GEMINI_KEY_URL = "https://aistudio.google.com/app/apikey"
 GROQ_KEY_URL = "https://console.groq.com/keys"
 
-_LINK_BTN_QSS = (
-    f"QPushButton {{ background: transparent; color: {C('accent.link')}; border: none;"
-    f" padding: 0 4px; font-weight: 600; text-decoration: underline; }}"
-    f"QPushButton:hover {{ color: {C('text.primary')}; }}"
+COLOR_ROLES = (
+    ("accent", "ពណ៌ចម្បង (Accent / ប៊ូតុង)", "ប៊ូតុងសំខាន់, Slider, ផ្ទាំងកំពុងជ្រើស"),
+    ("bg", "ពណ៌ផ្ទៃក្រោយ (Background)", "ផ្ទៃក្រោយកម្មវិធី និងតំបន់ Preview"),
+    ("panel", "ពណ៌ផ្ទាំងខាងឆ្វេង (Panel)", "ផ្ទាំងមុខងារខាងឆ្វេង និង Ruler"),
+    ("surface", "ពណ៌របារលើ & Timeline", "TopBar, របារម៉ឺនុយ, Timeline និងក្បាលកម្មវិធី"),
+    ("text", "ពណ៌អក្សរ & រូបតំណាង (Text)", "ពណ៌អក្សរ និង Icon ទូទាំងកម្មវិធី"),
 )
 
-_INPUT_QSS = (
-    f"QLineEdit {{ background: {C('bg.input')}; color: {C('text.primary')};"
-    f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
-    f" padding: 6px 10px; min-height: 20px; }}"
-    f"QLineEdit:focus {{ border-color: {C('accent')}; }}"
-)
 
-_DANGER_BTN_QSS = (
-    f"QPushButton {{ background: {C('toast.error.bg')}; color: {C('danger.fg')};"
-    f" border: 1px solid {C('danger.border')}; border-radius: {tokens.RADIUS['control']}px;"
-    f" padding: 0 12px; font-weight: 600; }}"
-    f"QPushButton:hover {{ background: {C('danger.hover.bg')}; border-color: {C('danger.hover.border')};"
-    f" color: {C('danger.hover.fg')}; }}"
-)
+def _link_btn_qss() -> str:
+    return (
+        f"QPushButton {{ background: transparent; color: {C('accent.link')}; border: none;"
+        f" padding: 0 4px; font-weight: 600; text-decoration: underline; }}"
+        f"QPushButton:hover {{ color: {C('text.primary')}; }}"
+    )
+
+
+def _input_qss() -> str:
+    return (
+        f"QLineEdit {{ background: {C('bg.input')}; color: {C('text.primary')};"
+        f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+        f" padding: 6px 10px; min-height: 20px; }}"
+        f"QLineEdit:focus {{ border-color: {C('accent')}; }}"
+    )
+
+
+def _danger_btn_qss() -> str:
+    return (
+        f"QPushButton {{ background: {C('toast.error.bg')}; color: {C('danger.fg')};"
+        f" border: 1px solid {C('danger.border')}; border-radius: {tokens.RADIUS['control']}px;"
+        f" padding: 0 12px; font-weight: 600; }}"
+        f"QPushButton:hover {{ background: {C('danger.hover.bg')}; border-color: {C('danger.hover.border')};"
+        f" color: {C('danger.hover.fg')}; }}"
+    )
+
+
+class ThemePresetCard(QPushButton):
+    """Clickable theme preset tile showing a mini 3-dot colour preview + Khmer label."""
+
+    def __init__(self, preset: Dict[str, str], parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.preset = dict(preset)
+        self.preset_id = preset["id"]
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(48)
+        self.setToolTip(f"{preset['label']} ({preset['accent']})")
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.setSpacing(6)
+
+        # Mini colour preview strip (bg, surface, accent) — always displays preset's true colours
+        dots = QFrame()
+        dots.setProperty("_theme_fixed", True)
+        dots.setFixedSize(36, 26)
+        dots.setStyleSheet(
+            f"QFrame {{ background: {preset['bg']}; border: 1px solid {preset['surface']};"
+            f" border-radius: 5px; }}"
+        )
+        dl = QHBoxLayout(dots)
+        dl.setContentsMargins(3, 3, 3, 3)
+        dl.setSpacing(2)
+        for col in (preset["panel"], preset["accent"]):
+            sw = QFrame()
+            sw.setProperty("_theme_fixed", True)
+            sw.setStyleSheet(f"background: {col}; border: none; border-radius: 3px;")
+            dl.addWidget(sw)
+        dots.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        lay.addWidget(dots)
+
+        self.name_lbl = QLabel(preset["label"])
+        self.name_lbl.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
+        self.name_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        lay.addWidget(self.name_lbl, 1)
+
+        self.retheme()
+
+    def retheme(self) -> None:
+        self.setStyleSheet(
+            f"QPushButton {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1.5px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 0; text-align: left; }}"
+            f"QPushButton:hover {{ background: {C('bg.hover')}; border-color: {C('border.hover')}; }}"
+            f"QPushButton:checked {{ background: {C('accent.soft.bg')}; border: 2px solid {C('accent')}; }}"
+        )
+        self.name_lbl.setStyleSheet(f"color: {C('text.primary')}; background: transparent;")
+
+
+class ColorPickerRow(QFrame):
+    """One customisable colour row: title + hint on left, live swatch + hex + pick trigger on right."""
+    pickRequested = Signal(str)  # role key
+
+    def __init__(self, role: str, title: str, hint: str, initial_hex: str, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.role = role
+        self._hex = initial_hex.upper()
+        self.setObjectName("ColorPickerRow")
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 7, 10, 7)
+        lay.setSpacing(8)
+
+        txt_col = QVBoxLayout()
+        txt_col.setContentsMargins(0, 0, 0, 0)
+        txt_col.setSpacing(1)
+        self.title_lbl = W.label(title, tokens.TYPE_SIZE["meta"], 600, "text.primary")
+        self.hint_lbl = W.label(hint, 11, 400, "text.tertiary")
+        self.hint_lbl.setWordWrap(True)
+        txt_col.addWidget(self.title_lbl)
+        txt_col.addWidget(self.hint_lbl)
+        lay.addLayout(txt_col, 1)
+
+        self.hex_lbl = W.label(self._hex, 11, 600, "text.secondary", mono=True)
+        lay.addWidget(self.hex_lbl)
+
+        self.swatch_btn = QPushButton("")
+        self.swatch_btn.setProperty("_theme_fixed", True)
+        self.swatch_btn.setFixedSize(34, 26)
+        self.swatch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.swatch_btn.setToolTip(f"ចុចដើម្បីរើសពណ៌៖ {title}")
+        self.swatch_btn.clicked.connect(lambda: self.pickRequested.emit(self.role))
+        lay.addWidget(self.swatch_btn)
+
+        self.set_color(self._hex)
+        self.retheme()
+
+    def set_color(self, hex_color: str) -> None:
+        self._hex = str(hex_color or "#6D5DFC").upper()
+        self.hex_lbl.setText(self._hex)
+        self._apply_swatch_style()
+
+    def color_hex(self) -> str:
+        return self._hex
+
+    def _apply_swatch_style(self) -> None:
+        self.swatch_btn.setStyleSheet(
+            f"QPushButton {{ background: {self._hex}; border: 2px solid {C('border.strong')};"
+            f" border-radius: 6px; min-height: 24px; max-height: 26px; padding: 0; }}"
+            f"QPushButton:hover {{ border-color: {C('accent')}; }}"
+        )
+
+    def retheme(self) -> None:
+        self.setStyleSheet(
+            f"#ColorPickerRow {{ background: {C('bg.input')}; border: 1px solid {C('border.default')};"
+            f" border-radius: {tokens.RADIUS['control']}px; }}"
+        )
+        self._apply_swatch_style()
 
 
 class SettingsPanel(Panel):
@@ -51,15 +189,49 @@ class SettingsPanel(Panel):
     installVoxcpmRequested = Signal()
     cancelVoxcpmRequested = Signal()
     uninstallVoxcpmRequested = Signal()
+    themeChanged = Signal(dict)        # {"preset": ..., "accent": ..., "bg": ..., "panel": ..., "surface": ..., "text": ...}
+    themePreviewed = Signal(dict)      # live drag preview (no disk write until accepted)
+    themeResetRequested = Signal()
 
     def __init__(self, config: Optional[Dict[str, Any]] = None, parent: Optional[QWidget] = None):
-        super().__init__("ការកំណត់ (Settings)", "API & AI", parent)
+        super().__init__("ការកំណត់ (Settings)", "Theme & API", parent)
         self._installing = False
+        self._theme_cfg: Dict[str, str] = tokens.current_theme_config()
 
         outer = QVBoxLayout(self.body)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
+        # Top 2-tab sub-navbar: ពណ៌កម្មវិធី (Theme) | API & VoxCPM
+        nav_wrap = QWidget()
+        nav_wrap.setObjectName("SettingsNavWrap")
+        nav_wrap.setStyleSheet("#SettingsNavWrap { background: transparent; }")
+        nav_lay = QVBoxLayout(nav_wrap)
+        nav_lay.setContentsMargins(12, 10, 12, 6)
+        nav_lay.setSpacing(0)
+        self.nav_seg = W.Segmented(
+            [("theme", "ពណ៌កម្មវិធី (Theme)"), ("api", "API & VoxCPM")],
+            value="theme",
+            height=30,
+        )
+        self.nav_seg.changed.connect(self._on_nav_changed)
+        nav_lay.addWidget(self.nav_seg)
+        outer.addWidget(nav_wrap)
+
+        self.nav_stack = QStackedWidget()
+        self.nav_stack.setObjectName("SettingsStack")
+        self.nav_stack.setStyleSheet("#SettingsStack { background: transparent; }")
+        self.nav_stack.addWidget(self._build_theme_page())
+        self.nav_stack.addWidget(self._build_api_page())
+        outer.addWidget(self.nav_stack, 1)
+
+        if config is not None:
+            self.load_config(config)
+        self.sync_theme_ui(self._theme_cfg)
+        self.refresh_engine_status()
+
+    # ------------------------------------------------------------------ Page 1: Theme & Color Customizer
+    def _build_theme_page(self) -> QScrollArea:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -68,13 +240,76 @@ class SettingsPanel(Panel):
         content.setObjectName("ScrollBody")
         content.setStyleSheet("#ScrollBody { background: transparent; }")
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(14, 14, 14, 16)
+        lay.setContentsMargins(12, 6, 12, 16)
+        lay.setSpacing(10)
+
+        lay.addWidget(W.label("ពណ៌គំរូស្រាប់ (Theme Presets)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(6)
+        self.preset_cards: Dict[str, ThemePresetCard] = {}
+        for i, preset in enumerate(tokens.THEME_PRESETS):
+            card = ThemePresetCard(preset)
+            card.clicked.connect(lambda _=False, pid=preset["id"]: self.select_preset(pid))
+            grid.addWidget(card, i // 2, i % 2)
+            self.preset_cards[preset["id"]] = card
+        lay.addLayout(grid)
+
+        lay.addWidget(W.divider(False))
+
+        lay.addWidget(W.label("កែពណ៌ផ្ទាល់ខ្លួនទូទាំងកម្មវិធី (Custom Colors)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        custom_hint = W.label(
+            "ចុចលើប្រអប់ពណ៌នីមួយៗ ដើម្បីកែពណ៌ផ្ទាល់ភ្លាមៗ — មើលឃើញលទ្ធផល Live!",
+            11,
+            400,
+            "text.tertiary",
+        )
+        custom_hint.setWordWrap(True)
+        lay.addWidget(custom_hint)
+
+        self.color_rows: Dict[str, ColorPickerRow] = {}
+        for role, title, hint in COLOR_ROLES:
+            row = ColorPickerRow(role, title, hint, self._theme_cfg.get(role, "#6D5DFC"))
+            row.pickRequested.connect(self._open_color_picker)
+            lay.addWidget(row)
+            self.color_rows[role] = row
+
+        self.reset_theme_btn = W.secondary_button("កំណត់ពណ៌ដើមវិញ (Reset Default)", height=34)
+        self.reset_theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.reset_theme_btn.clicked.connect(self._on_reset_theme)
+        lay.addWidget(self.reset_theme_btn)
+
+        self.theme_status = W.label(
+            "ពណ៌ដែលអ្នកកែនឹងរក្សាទុកស្វ័យប្រវត្តិ រាល់ពេលបើកកម្មវិធីលើកក្រោយ។",
+            11,
+            400,
+            "text.secondary",
+        )
+        self.theme_status.setWordWrap(True)
+        lay.addWidget(self.theme_status)
+
+        lay.addStretch(1)
+        scroll.setWidget(content)
+        return scroll
+
+    # ------------------------------------------------------------------ Page 2: API Keys & VoxCPM
+    def _build_api_page(self) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        content = QWidget()
+        content.setObjectName("ScrollBody")
+        content.setStyleSheet("#ScrollBody { background: transparent; }")
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(14, 8, 14, 16)
         lay.setSpacing(10)
 
         # 1. AI API Keys (Gemini & Groq)
         lay.addWidget(W.label("កូនសោ AI (API Keys)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
 
-        # Gemini Key + direct "Get Key" link button
         g_hdr = QHBoxLayout()
         g_hdr.setContentsMargins(0, 0, 0, 0)
         g_hdr.addWidget(W.label("Gemini API Key (វិភាគវីដេអូ)", tokens.TYPE_SIZE["meta"], 500, "text.primary"))
@@ -82,7 +317,7 @@ class SettingsPanel(Panel):
         self.gemini_link_btn = QPushButton("យក Key ឥតគិតថ្លៃ ↗")
         self.gemini_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.gemini_link_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
-        self.gemini_link_btn.setStyleSheet(_LINK_BTN_QSS)
+        self.gemini_link_btn.setStyleSheet(_link_btn_qss())
         self.gemini_link_btn.setToolTip(GEMINI_KEY_URL)
         self.gemini_link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GEMINI_KEY_URL)))
         g_hdr.addWidget(self.gemini_link_btn)
@@ -95,7 +330,7 @@ class SettingsPanel(Panel):
         self.gemini_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.gemini_input.setPlaceholderText("AIzaSy...")
         self.gemini_input.setFont(fonts.mono_font(tokens.TYPE_SIZE["meta"]))
-        self.gemini_input.setStyleSheet(_INPUT_QSS)
+        self.gemini_input.setStyleSheet(_input_qss())
         g_row.addWidget(self.gemini_input, 1)
         self.gemini_eye = W.ghost_button("បង្ហាញ", height=32)
         self.gemini_eye.setCheckable(True)
@@ -104,7 +339,6 @@ class SettingsPanel(Panel):
         g_row.addWidget(self.gemini_eye)
         lay.addLayout(g_row)
 
-        # Groq Key + direct "Get Key" link button
         q_hdr = QHBoxLayout()
         q_hdr.setContentsMargins(0, 0, 0, 0)
         q_hdr.addWidget(W.label("Groq API Key (ស្គ្រីប AI លឿន)", tokens.TYPE_SIZE["meta"], 500, "text.primary"))
@@ -112,7 +346,7 @@ class SettingsPanel(Panel):
         self.groq_link_btn = QPushButton("យក Key ឥតគិតថ្លៃ ↗")
         self.groq_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.groq_link_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
-        self.groq_link_btn.setStyleSheet(_LINK_BTN_QSS)
+        self.groq_link_btn.setStyleSheet(_link_btn_qss())
         self.groq_link_btn.setToolTip(GROQ_KEY_URL)
         self.groq_link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GROQ_KEY_URL)))
         q_hdr.addWidget(self.groq_link_btn)
@@ -125,7 +359,7 @@ class SettingsPanel(Panel):
         self.groq_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.groq_input.setPlaceholderText("gsk_...")
         self.groq_input.setFont(fonts.mono_font(tokens.TYPE_SIZE["meta"]))
-        self.groq_input.setStyleSheet(_INPUT_QSS)
+        self.groq_input.setStyleSheet(_input_qss())
         q_row.addWidget(self.groq_input, 1)
         self.groq_eye = W.ghost_button("បង្ហាញ", height=32)
         self.groq_eye.setCheckable(True)
@@ -164,10 +398,7 @@ class SettingsPanel(Panel):
         self.vox_progress.setValue(0)
         self.vox_progress.setFixedHeight(8)
         self.vox_progress.setTextVisible(False)
-        self.vox_progress.setStyleSheet(
-            f"QProgressBar {{ background: {C('bg.input')}; border: none; border-radius: 4px; }}"
-            f"QProgressBar::chunk {{ background: {C('accent')}; border-radius: 4px; }}"
-        )
+        self._style_vox_progress()
         self.vox_progress.hide()
         lay.addWidget(self.vox_progress)
 
@@ -185,7 +416,7 @@ class SettingsPanel(Panel):
         self.cancel_install_btn = QPushButton("បោះបង់ (Cancel)")
         self.cancel_install_btn.setFixedHeight(34)
         self.cancel_install_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.cancel_install_btn.setStyleSheet(_DANGER_BTN_QSS)
+        self.cancel_install_btn.setStyleSheet(_danger_btn_qss())
         self.cancel_install_btn.clicked.connect(self.cancelVoxcpmRequested)
         self.cancel_install_btn.hide()
         btn_row.addWidget(self.cancel_install_btn)
@@ -199,12 +430,99 @@ class SettingsPanel(Panel):
 
         lay.addStretch(1)
         scroll.setWidget(content)
-        outer.addWidget(scroll, 1)
+        return scroll
 
-        if config is not None:
-            self.load_config(config)
+    # ------------------------------------------------------------------ Theme actions & live sync
+    def _on_nav_changed(self, key: str) -> None:
+        self.nav_stack.setCurrentIndex(0 if key == "theme" else 1)
+
+    def select_preset(self, preset_id: str) -> None:
+        preset = tokens.get_theme_preset(preset_id)
+        if not preset:
+            return
+        cfg = {
+            "preset": preset["id"],
+            "accent": preset["accent"],
+            "bg": preset["bg"],
+            "panel": preset["panel"],
+            "surface": preset["surface"],
+            "text": preset["text"],
+        }
+        self._theme_cfg = dict(cfg)
+        self.sync_theme_ui(cfg)
+        self.themeChanged.emit(dict(cfg))
+
+    def set_color_role(self, role: str, hex_color: str) -> None:
+        if role not in self.color_rows:
+            return
+        norm = str(hex_color or "").strip().upper()
+        if not (norm.startswith("#") and len(norm) == 7):
+            return
+        cfg = dict(self._theme_cfg)
+        cfg[role] = norm
+        cfg["preset"] = "custom"
+        self._theme_cfg = cfg
+        self.sync_theme_ui(cfg)
+        self.themeChanged.emit(dict(cfg))
+
+    def _preview_color_role(self, role: str, col: QColor) -> None:
+        if not col.isValid() or role not in self.color_rows:
+            return
+        cfg = dict(self._theme_cfg)
+        cfg[role] = col.name().upper()
+        cfg["preset"] = "custom"
+        self._theme_cfg = cfg
+        self.sync_theme_ui(cfg)
+        self.themePreviewed.emit(dict(cfg))
+
+    def _open_color_picker(self, role: str) -> None:
+        cur_hex = self._theme_cfg.get(role, tokens.DEFAULT_THEME_BASE.get(role, "#6D5DFC"))
+        title = next((t for r, t, _h in COLOR_ROLES if r == role), role)
+        prev_cfg = dict(self._theme_cfg)
+        dlg = QColorDialog(QColor(cur_hex), self)
+        dlg.setWindowTitle(f"រើសពណ៌៖ {title}")
+        dlg.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
+        dlg.currentColorChanged.connect(lambda c: self._preview_color_role(role, c))
+        if dlg.exec() == QColorDialog.DialogCode.Accepted and dlg.selectedColor().isValid():
+            self.set_color_role(role, dlg.selectedColor().name().upper())
+        else:
+            self._theme_cfg = prev_cfg
+            self.sync_theme_ui(prev_cfg)
+            self.themeChanged.emit(dict(prev_cfg))
+
+    def _on_reset_theme(self) -> None:
+        self._theme_cfg = dict(tokens.DEFAULT_THEME_BASE)
+        self.sync_theme_ui(self._theme_cfg)
+        self.themeResetRequested.emit()
+
+    def sync_theme_ui(self, cfg: Optional[Dict[str, str]] = None) -> None:
+        data = dict(cfg or tokens.current_theme_config())
+        self._theme_cfg = data
+        active_preset = str(data.get("preset") or "custom")
+        for pid, card in self.preset_cards.items():
+            card.blockSignals(True)
+            card.setChecked(pid == active_preset)
+            card.blockSignals(False)
+        for role, row in self.color_rows.items():
+            if role in data:
+                row.set_color(data[role])
+
+    def _style_vox_progress(self) -> None:
+        self.vox_progress.setStyleSheet(
+            f"QProgressBar {{ background: {C('bg.input')}; border: none; border-radius: 4px; }}"
+            f"QProgressBar::chunk {{ background: {C('accent')}; border-radius: 4px; }}"
+        )
+
+    def retheme(self) -> None:
+        self.gemini_link_btn.setStyleSheet(_link_btn_qss())
+        self.groq_link_btn.setStyleSheet(_link_btn_qss())
+        self.gemini_input.setStyleSheet(_input_qss())
+        self.groq_input.setStyleSheet(_input_qss())
+        self.cancel_install_btn.setStyleSheet(_danger_btn_qss())
+        self._style_vox_progress()
         self.refresh_engine_status()
 
+    # ------------------------------------------------------------------ Config & VoxCPM
     def load_config(self, cfg: Dict[str, Any]) -> None:
         self.gemini_input.setText(str(cfg.get("gemini_api_key") or ""))
         self.groq_input.setText(str(cfg.get("groq_api_key") or ""))

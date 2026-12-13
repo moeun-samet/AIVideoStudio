@@ -90,6 +90,13 @@ class RailBar(QFrame):
         self.current = ""
         self.select("media", emit=False)
 
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#RailBar {{ background: {C('bg.surface')}; border: none;"
+                           f" border-right: 1px solid {C('border.default')}; }}")
+        for t in self.tabs.values():
+            t._pix.clear()
+            t.update()
+
     def select(self, key: str, emit: bool = True) -> None:
         tab = self.tabs[key]
         tab.setChecked(True)

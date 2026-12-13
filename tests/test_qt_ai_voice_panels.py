@@ -262,3 +262,65 @@ def test_user_settings_persist_across_editor_restarts(qtbot, tmp_path):
     assert p2.ui["avatar"]["enabled"] is True
     assert p2.ui["avatar"]["character"] == "cat_cute"
     assert p2.ui["avatar"]["size"] == 130
+
+
+def test_settings_full_ui_color_customizer_live_and_persists(qtbot, tmp_path):
+    from src.ui_qt.theme import qss, tokens
+
+    prefs_file = tmp_path / "theme_prefs.json"
+    store = ProjectStore(root=tmp_path / "projects", index_file=tmp_path / "projects.json")
+    try:
+        win1 = EditorWindow(EditorSession(store), config={}, prefs=EditorPrefs(prefs_file))
+        qtbot.addWidget(win1)
+        sp = win1.settings_panel
+
+        # 8 curated presets + 5 custom colour pickers are exposed in Settings -> Theme
+        assert len(sp.preset_cards) == len(tokens.THEME_PRESETS) == 8
+        assert set(sp.color_rows) == {"accent", "bg", "panel", "surface", "text"}
+
+        # 1. Click Emerald preset -> recolours entire tool live without mutating tokens.COLORS
+        sp.preset_cards["emerald"].click()
+        assert tokens.color("accent") == "#10B981"
+        assert tokens.COLORS["accent"] == "#6D5DFC"
+        assert "#10B981" in qss.stylesheet()
+        assert "#091410" in win1.central.styleSheet()
+
+        # 2. Customize an individual colour role (e.g. bright amber accent + custom dark blue bg)
+        sp.set_color_role("accent", "#FF6B00")
+        sp.set_color_role("bg", "#08121E")
+        sp.set_color_role("panel", "#101E30")
+        sp.set_color_role("surface", "#162840")
+        sp.set_color_role("text", "#F8FAFC")
+        assert tokens.color("accent") == "#FF6B00"
+        assert tokens.color("bg.app") == "#08121E"
+        assert tokens.color("bg.panel") == "#101E30"
+        assert tokens.color("bg.surface") == "#162840"
+        assert tokens.color("text.primary") == "#F8FAFC"
+        assert "#162840" in win1.topbar.styleSheet()
+        assert "#162840" in win1.rail.styleSheet()
+        assert "#101E30" in win1.left.styleSheet()
+        win1.close()
+
+        # 3. Reset in-memory overrides, then reopen EditorWindow -> persisted theme restores automatically!
+        tokens.reset_custom_theme()
+        assert tokens.color("accent") == "#6D5DFC"
+        win2 = EditorWindow(EditorSession(store), config={}, prefs=EditorPrefs(prefs_file))
+        qtbot.addWidget(win2)
+        assert tokens.color("accent") == "#FF6B00"
+        assert tokens.color("bg.app") == "#08121E"
+        assert win2.settings_panel.color_rows["accent"].color_hex() == "#FF6B00"
+
+        # 4. Switch to Light theme -> is_light_theme() becomes True
+        win2.settings_panel.preset_cards["light"].click()
+        assert tokens.is_light_theme() is True
+        assert tokens.color("bg.panel") == "#FFFFFF"
+
+        # 5. Click Reset Default -> restores exact studio defaults & clears saved ui_theme
+        win2.settings_panel.reset_theme_btn.click()
+        assert tokens.color("accent") == "#6D5DFC"
+        assert tokens.color("bg.app") == "#0F0F11"
+        assert tokens.CUSTOM_COLORS == {}
+        win2.close()
+    finally:
+        tokens.reset_custom_theme()
+        qss.refresh_app_theme()

@@ -28,6 +28,9 @@ class Keycap(QLabel):
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumWidth(24)
         self.setFixedHeight(24)
+        self.retheme()
+
+    def retheme(self) -> None:
         self.setStyleSheet(f"QLabel {{ background: {C('bg.hover')}; color: {C('text.primary')};"
                            f" border: 1px solid {C('toast.border')}; border-bottom-width: 2px;"
                            f" border-radius: 4px; padding: 0 6px; }}")
@@ -68,11 +71,11 @@ class ShortcutsCard(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        header = QFrame()
-        header.setObjectName("ShortcutsHeader")
-        header.setFixedHeight(52)
-        header.setStyleSheet(f"#ShortcutsHeader {{ border: none; border-bottom: 1px solid {C('border.default')}; }}")
-        h = QHBoxLayout(header)
+        self.header = QFrame()
+        self.header.setObjectName("ShortcutsHeader")
+        self.header.setFixedHeight(52)
+        self.header.setStyleSheet(f"#ShortcutsHeader {{ border: none; border-bottom: 1px solid {C('border.default')}; }}")
+        h = QHBoxLayout(self.header)
         h.setContentsMargins(20, 0, 20, 0)
         h.setSpacing(12)
         self.title = W.label(TITLE, tokens.TYPE_SIZE["dialog_title"], 700)
@@ -88,7 +91,7 @@ class ShortcutsCard(QFrame):
                                         f"QPushButton:hover {{ background: {C('bg.hover')}; }}")
         self.close_button.clicked.connect(self.closeRequested)
         h.addWidget(self.close_button)
-        lay.addWidget(header)
+        lay.addWidget(self.header)
 
         body = QWidget()
         grid = QGridLayout(body)
@@ -118,17 +121,27 @@ class ShortcutsCard(QFrame):
 
         # Not in editor-08: the one place About & Licences is reachable on every platform
         # (macOS also has it in the Help menu).
-        footer = QFrame()
-        footer.setObjectName("ShortcutsFooter")
-        footer.setFixedHeight(44)
-        footer.setStyleSheet(f"#ShortcutsFooter {{ border: none; border-top: 1px solid {C('border.default')}; }}")
-        f = QHBoxLayout(footer)
+        self.footer = QFrame()
+        self.footer.setObjectName("ShortcutsFooter")
+        self.footer.setFixedHeight(44)
+        self.footer.setStyleSheet(f"#ShortcutsFooter {{ border: none; border-top: 1px solid {C('border.default')}; }}")
+        f = QHBoxLayout(self.footer)
         f.setContentsMargins(12, 0, 12, 0)
         self.about_link = W.ghost_button(ABOUT_LINK.replace("&", "&&"), height=30)   # not a mnemonic
         self.about_link.clicked.connect(self.aboutRequested)
         f.addWidget(self.about_link)
         f.addStretch(1)
-        lay.addWidget(footer)
+        lay.addWidget(self.footer)
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#ShortcutsCard {{ background: {C('bg.surface')}; border: 1px solid"
+                           f" {C('border.default')}; border-radius: {tokens.RADIUS['card']}px; }}")
+        self.header.setStyleSheet(f"#ShortcutsHeader {{ border: none; border-bottom: 1px solid {C('border.default')}; }}")
+        self.close_button.setStyleSheet(f"QPushButton {{ border: none; border-radius: {tokens.RADIUS['control']}px;"
+                                        f" background: transparent; color: {C('text.secondary')};"
+                                        f" font-size: 18px; padding: 0; min-height: 30px; max-height: 30px; }}"
+                                        f"QPushButton:hover {{ background: {C('bg.hover')}; }}")
+        self.footer.setStyleSheet(f"#ShortcutsFooter {{ border: none; border-top: 1px solid {C('border.default')}; }}")
 
 
 class ShortcutsOverlay(QWidget):

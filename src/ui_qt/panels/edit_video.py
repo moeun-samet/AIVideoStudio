@@ -109,6 +109,7 @@ class DraggablePresetCard(QPushButton):
                  checkable: bool = False, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.payload = dict(payload)
+        self._accent = accent
         self._drag_start: Optional[QPoint] = None
         self._dragged = False
         self.setCheckable(checkable)
@@ -117,6 +118,10 @@ class DraggablePresetCard(QPushButton):
         self.setText(f"{title}\n{subtitle}")
         self.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
         self.setToolTip(f"{title} — ចុច ឬអូសទម្លាក់លើវីដេអូផ្ទាល់")
+        self.retheme()
+
+    def retheme(self) -> None:
+        accent = self._accent
         self.setStyleSheet(
             f"QPushButton {{ background: {C('bg.input')}; color: {C('text.primary')};"
             f" border: 1.5px solid {C('border.default')}; border-left: 4px solid {accent};"
@@ -609,3 +614,27 @@ class EditVideoPanel(Panel):
     def _emit_avatar(self, updates: Dict[str, Any]) -> None:
         if not self._syncing:
             self.avatarChanged.emit(updates)
+
+    def retheme(self) -> None:
+        self.custom_input.setStyleSheet(
+            f"QLineEdit {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 6px 10px; min-height: 22px; }}"
+            f"QLineEdit:focus {{ border-color: {C('accent')}; }}"
+        )
+        self.overlay_list.setStyleSheet(
+            f"#OverlayList {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 3px; outline: none; }}"
+            f"#OverlayList::item {{ padding: 4px 6px; border-radius: 4px; }}"
+            f"#OverlayList::item:selected {{ background: {C('accent.soft.bg')}; }}"
+        )
+        for chk in (self.avatar_enable_chk, self.fade_in_chk, self.fade_out_chk):
+            chk.setStyleSheet(f"color: {C('text.primary')};")
+        for b in self._speed_btns.values():
+            b.setStyleSheet(
+                f"QPushButton {{ background: {C('bg.input')}; color: {C('text.secondary')};"
+                f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px; }}"
+                f"QPushButton:checked {{ background: {C('accent')}; color: {tokens.accent_on_color()};"
+                f" border-color: {C('accent')}; font-weight: 700; }}"
+            )

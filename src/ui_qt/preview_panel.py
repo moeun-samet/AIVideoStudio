@@ -46,12 +46,12 @@ class DropZone(W.DashedFrame):
         lay = QVBoxLayout(self)
         lay.setSpacing(12)
         lay.addStretch(1)
-        badge = QLabel()
-        badge.setFixedSize(56, 56)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setPixmap(icons.pixmap("upload", C("accent.link"), 26))
-        badge.setStyleSheet(f"background: {C('accent.soft.bg')}; border-radius: {tokens.RADIUS['card']}px;")
-        lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.badge = QLabel()
+        self.badge.setFixedSize(56, 56)
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.badge.setPixmap(icons.pixmap("upload", C("accent.link"), 26))
+        self.badge.setStyleSheet(f"background: {C('accent.soft.bg')}; border-radius: {tokens.RADIUS['card']}px;")
+        lay.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignHCenter)
         self.title = W.label(DROP_TITLE, tokens.TYPE_SIZE["drop_title"], 700)
         lay.addWidget(self.title, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addWidget(W.label(DROP_HINT, tokens.TYPE_SIZE["body"], 400, "text.secondary"), 0,
@@ -66,6 +66,11 @@ class DropZone(W.DashedFrame):
         if event.button() == Qt.MouseButton.LeftButton:
             self.browseRequested.emit()
         super().mousePressEvent(event)
+
+    def retheme(self) -> None:
+        self.badge.setPixmap(icons.pixmap("upload", C("accent.link"), 26))
+        self.badge.setStyleSheet(f"background: {C('accent.soft.bg')}; border-radius: {tokens.RADIUS['card']}px;")
+        self.update()
 
     def dragEnterEvent(self, event) -> None:
         if local_video_paths(event.mimeData()):
@@ -784,10 +789,31 @@ class TransportBar(QFrame):
         self.zoom_in.setStyleSheet(_zbtn_qss)
         self.zoom_in.clicked.connect(lambda: self.zoomStepRequested.emit(0.15))
         lay.addWidget(self.zoom_in)
+        self._pos_us = 0
+        self._total_us = 0
+        self._playing = False
         self.set_time(0, 0)
         self.set_enabled(False)
 
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#TransportBar {{ background: {C('bg.timeline')}; border: none;"
+                           f" border-top: 1px solid {C('border.default')}; }}")
+        self.play.setStyleSheet(f"QToolButton {{ background: {C('text.primary')}; border: none;"
+                                f" border-radius: 18px; }}"
+                                f"QToolButton:disabled {{ background: {C('bg.disabled')}; }}")
+        _zbtn_qss = (
+            f"QPushButton {{ border: 1px solid {C('border.default')};"
+            f" border-radius: {tokens.RADIUS['control']}px; background: transparent;"
+            f" color: {C('text.icon')}; padding: 0 8px; min-height: 30px; max-height: 30px; }}"
+            f"QPushButton:hover {{ background: {C('bg.hover')}; }}"
+        )
+        for b in (self.zoom_out, self.fit, self.zoom_in):
+            b.setStyleSheet(_zbtn_qss)
+        self.set_playing(self._playing)
+        self.set_time(self._pos_us, self._total_us)
+
     def set_time(self, pos_us: int, total_us: int) -> None:
+        self._pos_us, self._total_us = pos_us, total_us
         cur = timecode.format_cc(pos_us, always_cc=True)
         tot = timecode.format_cc(total_us, always_cc=True)
         self.timecode.setText(f'<span style="color:{C("text.primary")}">{cur} </span>'
@@ -803,6 +829,7 @@ class TransportBar(QFrame):
             b.setEnabled(on)
 
     def set_playing(self, playing: bool) -> None:
+        self._playing = bool(playing)
         name, text = ("pause", "Pause") if playing else ("play", "Play")
         self.play.setIcon(icons.icon(name, C("bg.app"), 14))
         self.play.setToolTip(f"{text} · Space")
@@ -822,6 +849,9 @@ class VideoSeekSlider(QSlider):
         self.setFixedHeight(16)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("អូស ឬចុចដើម្បីសារវីដេអូ (Seek Video)")
+        self.retheme()
+
+    def retheme(self) -> None:
         self.setStyleSheet(
             f"QSlider {{ background: {C('bg.timeline')}; padding: 0 12px; }}"
             f"QSlider::groove:horizontal {{ height: 4px; background: {C('bg.active')}; border-radius: 2px; }}"
@@ -965,6 +995,15 @@ class PreviewPanel(QFrame):
     def set_time(self, pos_us: int, total_us: int) -> None:
         self.seek_bar.set_time(pos_us, total_us)
         self.transport.set_time(pos_us, total_us)
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#PreviewPanel {{ background: {C('bg.app')}; border: none; }}")
+        self.banner.setStyleSheet(
+            f"#PreviewBanner {{ background: {C('toast.error.bg')};"
+            f" border: none; border-bottom: 1px solid {C('toast.error.border')};"
+            f" color: {C('danger.fg')}; padding: 8px 12px;"
+            f" font-size: {tokens.TYPE_SIZE['body']}px; }}"
+        )
 
     def set_overlays(self, overlays: List[Dict[str, Any]]) -> None:
         self.frame.canvas_overlay.set_overlays(overlays)

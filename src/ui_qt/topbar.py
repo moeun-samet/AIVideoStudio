@@ -26,6 +26,9 @@ class TitleEdit(QLineEdit):
         self.setFixedSize(240, 32)
         self.setFont(fonts.ui_font(tokens.TYPE_SIZE["list"], 600))
         self.setAccessibleName("Project title")
+        self.retheme()
+
+    def retheme(self) -> None:
         self.setStyleSheet(
             f"QLineEdit {{ background: transparent; border: 1px solid transparent;"
             f" border-radius: {tokens.RADIUS['control']}px; padding: 0 8px; color: {C('text.primary')};"
@@ -114,8 +117,21 @@ class TopBar(QFrame):
         self.export.clicked.connect(self.exportRequested)
         lay.addWidget(self.export)
 
+        self._save_state = "saved"
         self.set_save_state("saved")
         self.set_undo_state(False, False)
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#TopBar {{ background: {C('bg.surface')}; border: none;"
+                           f" border-bottom: 1px solid {C('border.default')}; }}")
+        self.projects.setIcon(icons.icon("back", C("text.icon"), 16))
+        self.projects.setStyleSheet(f"QPushButton {{ color: {C('text.icon')}; padding: 0 10px 0 6px; }}")
+        self.help.setStyleSheet(f"QPushButton {{ border: 1px solid {C('border.default')};"
+                                f" border-radius: {tokens.RADIUS['control']}px; background: transparent;"
+                                f" color: {C('text.icon')}; padding: 0; min-height: 32px; }}"
+                                f"QPushButton:hover {{ background: {C('bg.hover')}; }}")
+        self.export.setIcon(icons.icon("export", tokens.accent_on_color(), 15, disabled_color=C("text.tertiary")))
+        self.set_save_state(self._save_state)
 
     # updates from the document ------------------------------------------
     def set_title(self, text: str) -> None:
@@ -124,16 +140,17 @@ class TopBar(QFrame):
             self.title.setCursorPosition(0)
 
     def set_save_state(self, state: str) -> None:
+        self._save_state = state
         self.save_label.setText(SAVE_TEXT.get(state, SAVE_TEXT["saved"]))
         if state == "saved":
             self.save_icon.setPixmap(icons.pixmap("check", C("status.ready.dot"), 14))
-            self.save_label.setStyleSheet(f"color: {C('text.secondary')};")
+            self.save_label.setStyleSheet(f"color: {C('text.secondary')}; background: transparent;")
         elif state == "failed":
             self.save_icon.clear()
-            self.save_label.setStyleSheet(f"color: {C('status.error.fg')};")
+            self.save_label.setStyleSheet(f"color: {C('status.error.fg')}; background: transparent;")
         else:
             self.save_icon.clear()
-            self.save_label.setStyleSheet(f"color: {C('text.secondary')};")
+            self.save_label.setStyleSheet(f"color: {C('text.secondary')}; background: transparent;")
 
     def set_undo_state(self, can_undo: bool, can_redo: bool, undo_label: str = "",
                        redo_label: str = "") -> None:

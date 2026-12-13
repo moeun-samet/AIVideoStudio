@@ -32,6 +32,7 @@ class TrackHeaderWidget(QFrame):
                  parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.track_id = track_id
+        self._last = last
         self._syncing = False
         self.setObjectName("TrackHeader")
         self.setFixedHeight(height)
@@ -95,6 +96,19 @@ class TrackHeaderWidget(QFrame):
         finally:
             self._syncing = False
 
+    def retheme(self) -> None:
+        border = "none" if self._last else f"1px solid {C('border.subtle')}"
+        self.setStyleSheet(f"#TrackHeader {{ background: transparent; border: none; border-bottom: {border}; }}")
+        for key, b in self.buttons.items():
+            active_bg = C("toast.error.bg") if key == "mute" else C("accent.soft.bg")
+            active_bd = C("danger.hover.border") if key == "mute" else C("accent")
+            b.setStyleSheet(
+                f"QToolButton {{ padding: 0; min-height: 22px; border-radius: 4px; border: 1px solid transparent; }}"
+                f"QToolButton:hover {{ background: {C('bg.hover')}; }}"
+                f"QToolButton:checked {{ background: {active_bg}; border: 1px solid {active_bd}; }}"
+            )
+            self._refresh_icon(key, b.isChecked())
+
 
 class TrackHeaderColumn(QFrame):
     flagToggled = Signal(str, str, bool)   # (track_id, "lock"|"mute"|"eye", checked)
@@ -108,11 +122,11 @@ class TrackHeaderColumn(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        corner = QFrame()
-        corner.setObjectName("RulerCorner")
-        corner.setFixedHeight(tokens.LAYOUT["ruler.h"])
-        corner.setStyleSheet(f"#RulerCorner {{ border: none; border-bottom: 1px solid {C('border.default')}; }}")
-        lay.addWidget(corner)
+        self.corner = QFrame()
+        self.corner.setObjectName("RulerCorner")
+        self.corner.setFixedHeight(tokens.LAYOUT["ruler.h"])
+        self.corner.setStyleSheet(f"#RulerCorner {{ border: none; border-bottom: 1px solid {C('border.default')}; }}")
+        lay.addWidget(self.corner)
         self.headers: Dict[str, TrackHeaderWidget] = {}
         for i, (track_id, name, h) in enumerate(TRACK_ROWS):
             w = TrackHeaderWidget(track_id, name, tokens.LAYOUT[h], last=(i == len(TRACK_ROWS) - 1))
@@ -120,6 +134,11 @@ class TrackHeaderColumn(QFrame):
             lay.addWidget(w)
             self.headers[track_id] = w
         lay.addStretch(1)
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#TrackHeaderColumn {{ background: {C('bg.surface')}; border: none;"
+                           f" border-right: 1px solid {C('border.default')}; }}")
+        self.corner.setStyleSheet(f"#RulerCorner {{ border: none; border-bottom: 1px solid {C('border.default')}; }}")
 
     def update_project(self, p: Optional[Project]) -> None:
         if p is None:

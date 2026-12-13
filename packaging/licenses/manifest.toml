@@ -304,6 +304,18 @@ bundled_if = "ffmpeg_cli"
 license_files = ["packaging/licenses/texts/libvpl-LICENSE.txt"]
 notes = "Intel oneVPL dispatcher for Quick Sync (Windows FFmpeg program only), linked statically. The encoder itself is the Intel driver, loaded at run time when present."
 
+[[component]]
+name = "MinGW-w64 winpthreads"
+probe = "winpthreads"
+license = "MIT AND BSD-3-Clause"
+kind = "library"
+homepage = "https://www.mingw-w64.org/"
+source_url = "https://packages.msys2.org/base/mingw-w64-winpthreads"
+platforms = ["win32"]
+bundled_if = ["libmpv", "ffmpeg_cli"]
+license_files = ["packaging/licenses/texts/winpthreads-COPYING.txt"]
+notes = "POSIX threads for Windows, from the MSYS2 UCRT64 toolchain (version above), linked statically into each of our Windows libraries and the FFmpeg program. The GCC runtime libraries (libgcc, libstdc++) are linked statically as well, under the GCC Runtime Library Exception."
+
 # ---------------------------------------------------------------- Python package overrides
 # Used only when a package's own metadata is wrong or too vague to classify. Read the
 # package's licence file before adding one, and say why.

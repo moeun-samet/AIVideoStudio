@@ -38,6 +38,7 @@ FAKE_PROBES = {
         "configuration: --enable-gpl --enable-libx264\n"),
 }
 FAKE_PROBES["ffmpeg_own"] = lambda: {**FAKE_PROBES["ffmpeg"](), "source_url": mn.probe_pin("ffmpeg")["source_url"]}
+FAKE_PROBES["winpthreads"] = lambda: {"version": "13.0.0.r1.g0-1"}
 # which FFmpeg program the build bundles, fixed so results do not depend on a local build
 IMAGEIO = {"ffmpeg_cli": lambda: False, "imageio_ffmpeg": lambda: True}
 OWN_CLI = {"ffmpeg_cli": lambda: True, "imageio_ffmpeg": lambda: False}
@@ -386,7 +387,7 @@ def test_own_cli_is_found_where_the_spec_takes_it(monkeypatch, tmp_path):
     assert 'os.environ.get("AIVS_FFMPEG_CLI")' in spec and '"tools"' in spec
 
 
-WINDOWS_ONLY = {"zlib", "nv-codec-headers", "AMF headers", "libvpl"}
+WINDOWS_ONLY = {"zlib", "nv-codec-headers", "AMF headers", "libvpl", "MinGW-w64 winpthreads"}
 
 
 def test_windows_build_parts_are_listed_only_on_windows():
@@ -404,4 +405,17 @@ def test_windows_build_parts_are_listed_only_on_windows():
         assert by[name].texts and "Permission" in by[name].texts[0][1], name
     # the hardware encoder headers belong to the program; zlib also to libmpv
     player_only = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: True, **IMAGEIO}, platform="win32")
-    assert WINDOWS_ONLY & {c.name for c in player_only.components} == {"zlib"}
+    assert WINDOWS_ONLY & {c.name for c in player_only.components} == {"zlib", "MinGW-w64 winpthreads"}
+    assert by["MinGW-w64 winpthreads"].license == "MIT AND BSD-3-Clause"
+
+
+def test_winpthreads_version_comes_from_the_build_info(tmp_path):
+    lib, cli = tmp_path / "build-info.txt", tmp_path / "ffmpeg-build-info.txt"
+    lib.write_text("built today with gcc\nwinpthreads 13.0.0.r1.g0-1\nmpv v0.42.0 abc\n", encoding="utf-8")
+    cli.write_text("built today with gcc\nwinpthreads 13.0.0.r1.g0-1\n", encoding="utf-8")
+    assert mn.probe_winpthreads([lib, cli]) == {"version": "13.0.0.r1.g0-1"}
+    cli.write_text("winpthreads 13.0.0.r2.g0-1\n", encoding="utf-8")       # two toolchains: unclear
+    with pytest.raises(ValueError):
+        mn.probe_winpthreads([lib, cli])
+    with pytest.raises(ValueError):
+        mn.probe_winpthreads([])

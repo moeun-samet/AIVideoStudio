@@ -454,6 +454,30 @@ def bundles_libmpv() -> bool:
     return found is not None and not found.startswith(("/usr/", "/lib"))
 
 
+def windows_build_infos() -> List[Path]:
+    """build-info files of the Windows native builds this build bundles (spec paths)."""
+    out = []
+    libmpv = os.environ.get("AIVS_LIBMPV_DIR")
+    out.append(Path(libmpv).parent / "build-info.txt" if libmpv
+               else ROOT / "build" / "thirdparty-windows" / "out" / "build-info.txt")
+    cli = own_ffmpeg_cli()
+    if cli is not None:
+        out.append(cli.parent.parent / "ffmpeg-build-info.txt")
+    return [p for p in out if p.is_file()]
+
+
+def probe_winpthreads(paths: Optional[List[Path]] = None) -> Dict[str, str]:
+    """The MSYS2 winpthreads package the Windows natives were linked with (build-info.txt)."""
+    versions = set()
+    for p in windows_build_infos() if paths is None else paths:
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("winpthreads "):
+                versions.add(line.split()[1])
+    if len(versions) != 1:
+        raise ValueError(f"winpthreads version in build-info: {sorted(versions) or 'none'}")
+    return {"version": versions.pop()}
+
+
 # manifest `bundled_if` names -> whether this build bundles the component
 CONDITIONS: Dict[str, Callable[[], bool]] = {
     "libmpv": lambda: bundles_libmpv(),
@@ -468,6 +492,7 @@ PROBES: Dict[str, Callable[[], Dict[str, str]]] = {
     "pyinstaller": probe_pyinstaller,
     "ffmpeg": probe_ffmpeg,
     "ffmpeg_own": lambda: {**probe_ffmpeg(), "source_url": probe_pin("ffmpeg")["source_url"]},
+    "winpthreads": probe_winpthreads,
 }
 
 

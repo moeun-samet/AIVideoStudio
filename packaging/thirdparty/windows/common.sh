@@ -18,9 +18,23 @@ BUILD="$WORK/build"
 JOBS="$(nproc)"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 unset PKG_CONFIG_PATH
-# The C/C++ runtimes go into each DLL, so the build ships no MinGW runtime DLLs.
-export CFLAGS="-O2" CXXFLAGS="-O2" LDFLAGS="-static-libgcc -static-libstdc++"
 mkdir -p "$PREFIX" "$SRC" "$BUILD"
+# The C/C++ runtimes go into each DLL, so the build ships no MinGW runtime DLLs. MSYS2's gcc
+# uses the POSIX thread model, so that runtime calls winpthreads: a folder with only its
+# static archives comes first in the library search path, and no DLL needs
+# libwinpthread-1.dll. (A path gcc understands: meson and configure call it directly.)
+RUNTIME="$WORK/static-runtime"
+mkdir -p "$RUNTIME"
+for lib in libwinpthread.a libpthread.a; do
+  cp "$(cygpath -u "$MINGW_PREFIX")/lib/$lib" "$RUNTIME/$lib"
+done
+export CFLAGS="-O2" CXXFLAGS="-O2" LDFLAGS="-L$(cygpath -m "$RUNTIME") -static-libgcc -static-libstdc++"
+
+# toolchain lines for build-info: the runtime parts linked into every binary
+toolchain_info() {
+  echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -s) $(uname -m) with $(gcc --version | head -1)"
+  echo "winpthreads $(pacman -Q mingw-w64-ucrt-x86_64-winpthreads | cut -d' ' -f2)"
+}
 
 source "$THIRDPARTY/common.sh"
 

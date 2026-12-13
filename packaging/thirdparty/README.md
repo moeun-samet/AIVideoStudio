@@ -59,7 +59,7 @@ When run from source, the app finds the build in `build/thirdparty-macos/out/lib
 
 ## Windows
 
-Built natively in an MSYS2 UCRT64 shell. Only the compilers and build tools come from MSYS2: every library is built from `pins.toml`, and the C and C++ runtimes are linked into each DLL. The shell needs these packages:
+Built natively in an MSYS2 UCRT64 shell. Only the compilers and build tools come from MSYS2: every library is built from `pins.toml`. The C and C++ runtimes and the toolchain's winpthreads are linked statically into each DLL and into the FFmpeg program, so the build ships no MinGW runtime DLLs. The winpthreads version is recorded in the build-info files, and the notices take it from there. The shell needs these packages:
 
 ```bash
 pacman -S --needed git make diffutils mingw-w64-ucrt-x86_64-{gcc,meson,ninja,pkgconf,nasm,python,cmake}

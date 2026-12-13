@@ -77,7 +77,7 @@ while [ ${#todo[@]} -gt 0 ]; do
 done
 
 {
-  echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -s) $(uname -m) with $(gcc --version | head -1)"
+  toolchain_info
   for name in $NAMES; do
     echo "$name $(pin "$name" tag) $(pin "$name" commit)"
   done

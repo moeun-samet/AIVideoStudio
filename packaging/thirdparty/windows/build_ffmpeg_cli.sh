@@ -80,7 +80,7 @@ for dep in $(objdump -p "$OUT/tools/ffmpeg.exe" | sed -n 's/^\s*DLL Name: //p' |
   fi
 done
 {
-  echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -s) $(uname -m) with $(gcc --version | head -1)"
+  toolchain_info
   for name in $NAMES; do
     echo "$name $(pin "$name" tag) $(pin "$name" commit)"
   done

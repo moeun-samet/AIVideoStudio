@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QGridLayout,
     QHBoxLayout,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -180,6 +181,25 @@ class AiPanel(Panel):
         btn_row.addWidget(self.cancel_btn)
         foot_lay.addLayout(btn_row)
 
+        self.prog_wrap = QWidget()
+        self.prog_wrap.setObjectName("AiProgWrap")
+        self.prog_wrap.setStyleSheet("#AiProgWrap { background: transparent; }")
+        pw_lay = QHBoxLayout(self.prog_wrap)
+        pw_lay.setContentsMargins(0, 2, 0, 0)
+        pw_lay.setSpacing(8)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFixedHeight(6)
+        self.progress_bar.setTextVisible(False)
+        pw_lay.addWidget(self.progress_bar, 1)
+        self.progress_pct = W.label("0%", tokens.TYPE_SIZE["meta"], 700, "accent.link", mono=True)
+        self.progress_pct.setFixedWidth(38)
+        self.progress_pct.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        pw_lay.addWidget(self.progress_pct)
+        self.prog_wrap.hide()
+        foot_lay.addWidget(self.prog_wrap)
+
         self.status_label = W.label(
             "កំណត់គោលបំណង និងទម្រង់សំឡេង រួចចុចបង្កើតស្គ្រីប។",
             tokens.TYPE_SIZE["meta"],
@@ -220,9 +240,23 @@ class AiPanel(Panel):
         self._busy = busy
         self.generate_btn.setEnabled(not busy)
         self.cancel_btn.setVisible(busy)
+        self.prog_wrap.setVisible(busy)
+        if busy:
+            self.set_progress(5)
+        else:
+            self.progress_bar.setValue(0)
+            self.progress_pct.setText("0%")
         self.generate_btn.setText(
             "កំពុងបង្កើតស្គ្រីប AI..." if busy else "បង្កើតស្គ្រីប AI (Generate Script)"
         )
+        if message:
+            self.status_label.setText(message)
+
+    def set_progress(self, pct: int, message: str = "") -> None:
+        if pct >= 0:
+            v = max(0, min(100, int(pct)))
+            self.progress_bar.setValue(v)
+            self.progress_pct.setText(f"{v}%")
         if message:
             self.status_label.setText(message)
 

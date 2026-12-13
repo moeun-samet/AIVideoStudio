@@ -4,7 +4,7 @@ or Color/Speed edits are active), header column, then the ruler and the four lan
 from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from src.core.timeline import Project, default_video_edits
 from src.ui_qt import widgets as W
@@ -50,14 +50,23 @@ class ActiveEditsTrackBar(QFrame):
         hl.addWidget(W.label("FX / កាត់ត", tokens.TYPE_SIZE["meta"], 700, "accent.link"))
         root.addWidget(self.hdr)
 
-        # Right track lane containing colored edit clip pills
+        # Right track lane containing colored edit clip pills (horizontally scrollable!)
+        lane_scroll = QScrollArea()
+        lane_scroll.setObjectName("FxLaneScroll")
+        lane_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        lane_scroll.setWidgetResizable(True)
+        lane_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        lane_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        lane_scroll.setStyleSheet("#FxLaneScroll { background: transparent; border: none; }")
         lane = QWidget()
-        lane.setStyleSheet("background: transparent;")
+        lane.setObjectName("FxLaneBody")
+        lane.setStyleSheet("#FxLaneBody { background: transparent; }")
         self.lane_lay = QHBoxLayout(lane)
         self.lane_lay.setContentsMargins(8, 3, 4, 3)
         self.lane_lay.setSpacing(6)
         self.lane_lay.addStretch(1)
-        root.addWidget(lane, 1)
+        lane_scroll.setWidget(lane)
+        root.addWidget(lane_scroll, 1)
         self.hide()
 
     def _clear_pills(self) -> None:
@@ -194,7 +203,13 @@ class TimelinePanel(QFrame):
         lay.addLayout(row, 1)
         self.toolbar.zoom.valueChanged.connect(self._slider_zoom)
         self.lanes.zoomChanged.connect(self._sync_slider)
+        self.lanes.view.verticalScrollBar().valueChanged.connect(self.headers.set_scroll_y)
+        self.headers.wheelScrolled.connect(self._on_header_wheel)
         self._sync_slider(self.lanes.pps)
+
+    def _on_header_wheel(self, delta_y: int) -> None:
+        sb = self.lanes.view.verticalScrollBar()
+        sb.setValue(sb.value() - int(delta_y / 4))
 
     def set_project(self, p: Optional[Project]) -> None:
         self.lanes.set_project(p)

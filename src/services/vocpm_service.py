@@ -168,7 +168,7 @@ class _PersistentVoxCPMDaemon:
 
 
 _VOXCPM_DAEMON = _PersistentVoxCPMDaemon()
-_EDGE_WS_SEM = threading.Semaphore(2)
+_EDGE_WS_SEM = threading.Semaphore(4)
 _EDGE_PACE_LOCK = threading.Lock()
 _EDGE_LAST_CONNECT_TS = 0.0
 _HTTP_LOCAL = threading.local()
@@ -553,7 +553,7 @@ class VoCPMTTSService:
                 filters.append("volume=1.38,alimiter=limit=0.92")
         filters.append("afade=t=in:d=0.012")
 
-        cmd = [ffmpeg_bin, "-y", "-i", mp3_path, "-ac", "1", "-ar", "24000", "-filter:a", ",".join(filters), output_path]
+        cmd = [ffmpeg_bin, "-y", "-threads", "2", "-i", mp3_path, "-ac", "1", "-ar", "24000", "-filter:a", ",".join(filters), output_path]
 
         flags = no_window_flags()
         subprocess.run(
@@ -662,8 +662,8 @@ class VoCPMTTSService:
             }
             if hasattr(aiohttp, "ClientWSTimeout"):
                 ws_kwargs["timeout"] = aiohttp.ClientWSTimeout(
-                    ws_receive=14.0 if is_long else 9.0,
-                    ws_close=4.0,
+                    ws_receive=11.0 if is_long else 6.5,
+                    ws_close=3.0,
                 )
             try:
                 async with session.ws_connect(url, **ws_kwargs) as ws:
@@ -696,9 +696,9 @@ class VoCPMTTSService:
                 # Fresh IPv4 TCP connection per attempt avoids stale keep-alive reuse after WS 1006 drops
                 conn = aiohttp.TCPConnector(family=socket.AF_INET, force_close=True, limit=2)
                 timeout = aiohttp.ClientTimeout(
-                    total=20.0 if is_long else 14.0,
-                    sock_connect=6.0,
-                    sock_read=14.0 if is_long else 9.0,
+                    total=16.0 if is_long else 10.0,
+                    sock_connect=4.5,
+                    sock_read=11.0 if is_long else 6.5,
                 )
                 async with aiohttp.ClientSession(connector=conn, timeout=timeout, trust_env=True) as sess:
                     return await _single_attempt(sess, use_pitch)
@@ -708,13 +708,13 @@ class VoCPMTTSService:
                 if attempt > 0:
                     # Fast jittered retry on instant WS 1006 closes, gentle ramp on timeouts
                     is_empty = isinstance(last_err, RuntimeError) and "Empty Edge Neural" in str(last_err)
-                    delay = min(0.95, 0.22 + 0.10 * attempt) if is_empty else min(2.2, 0.45 + 0.25 * attempt)
+                    delay = min(0.65, 0.12 + 0.06 * attempt) if is_empty else min(1.5, 0.28 + 0.16 * attempt)
                     time.sleep(delay)
                 with _EDGE_WS_SEM:
-                    # Stagger handshakes by >=0.25s so Microsoft Edge WS doesn't rate-limit bursts with close 1006
+                    # Lightly stagger handshakes by >=0.08s so 4 parallel lanes run fast without burst 1006
                     with _EDGE_PACE_LOCK:
                         now_ts = time.monotonic()
-                        wait_s = 0.25 - (now_ts - _EDGE_LAST_CONNECT_TS)
+                        wait_s = 0.08 - (now_ts - _EDGE_LAST_CONNECT_TS)
                         if wait_s > 0:
                             time.sleep(wait_s)
                         _EDGE_LAST_CONNECT_TS = time.monotonic()
@@ -749,7 +749,7 @@ class VoCPMTTSService:
         voice_label = "ពិសិដ្ឋ (Piseth - ប្រុស)" if voice == "piseth" else "ស្រីមុំ (Sreymom - ស្រី)"
 
         cleaned_text = _clean_tts_text(text) or text.strip()
-        notify(f"កំពុងផលិតសំឡេងស្តង់ដារ {voice_label} (Fast Neural TTS - ០% GPU/VoxCPM)...")
+        notify(f"កំពុងផលិតសំឡេងស្តង់ដារ {voice_label}...")
 
         # Apply lively speaking rate natively in Edge Neural SSML (up to +32%),
         # leaving only any overflow to pitch-preserving FFmpeg atempo.

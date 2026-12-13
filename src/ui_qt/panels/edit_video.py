@@ -166,6 +166,7 @@ class DraggablePresetCard(QPushButton):
 
 class EditVideoPanel(Panel):
     overlayAdded = Signal(dict)            # payload dict for add_video_overlay
+    overlayEdited = Signal(str, dict)      # (overlay_id, {"text": ..., "color": ...})
     overlayDeleted = Signal(str)           # overlay_id
     videoEditsChanged = Signal(dict)       # partial dict for set_video_edits
     avatarChanged = Signal(dict)           # partial dict for set_avatar
@@ -180,6 +181,8 @@ class EditVideoPanel(Panel):
         super().__init__("កាត់តវីដេអូ (Edit Video)", "Drag / Click", parent)
         self._syncing = False
         self._custom_color = "#FFFFFF"
+        self._editing_overlay_id: Optional[str] = None
+        self._overlay_by_id: Dict[str, Dict[str, Any]] = {}
         self._filter_cards: Dict[str, DraggablePresetCard] = {}
         self._avatar_cards: Dict[str, DraggablePresetCard] = {}
         self._speed_btns: Dict[float, QPushButton] = {}
@@ -272,7 +275,7 @@ class EditVideoPanel(Panel):
         lay.addWidget(W.label("បន្ថែមអក្សរផ្ទាល់ខ្លួន (Custom Text)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
 
         self.custom_input = QLineEdit()
-        self.custom_input.setPlaceholderText("សរសេរអក្សរដាក់លើវីដេអូ...")
+        self.custom_input.setPlaceholderText("សរសេរអក្សរ រួចចុច Enter ឬ + ដាក់លើវីដេអូ...")
         self.custom_input.setFont(fonts.km_font(tokens.TYPE_SIZE["body"]))
         self.custom_input.setStyleSheet(
             f"QLineEdit {{ background: {C('bg.input')}; color: {C('text.primary')};"
@@ -280,6 +283,8 @@ class EditVideoPanel(Panel):
             f" padding: 6px 10px; }}"
             f"QLineEdit:focus {{ border-color: {C('accent')}; }}"
         )
+        self.custom_input.returnPressed.connect(self._add_custom_text)
+        self.custom_input.textEdited.connect(self._on_custom_text_edited)
         lay.addWidget(self.custom_input)
 
         # Color dots + font size
@@ -289,6 +294,7 @@ class EditVideoPanel(Panel):
         self._color_btns: Dict[str, QPushButton] = {}
         for hx in OVERLAY_COLORS:
             b = QPushButton("")
+            b.setProperty("_theme_fixed", True)
             b.setCheckable(True)
             b.setFixedSize(24, 24)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -301,7 +307,7 @@ class EditVideoPanel(Panel):
             self._color_btns[hx] = b
         self._color_btns["#FFFFFF"].setChecked(True)
         col_row.addStretch(1)
-        self.add_text_btn = W.primary_button("+ ដាក់លើវីដេអូ", height=28)
+        self.add_text_btn = W.primary_button("+ ដាក់លើវីដេអូ", height=30)
         self.add_text_btn.clicked.connect(self._add_custom_text)
         col_row.addWidget(self.add_text_btn)
         lay.addLayout(col_row)
@@ -309,7 +315,7 @@ class EditVideoPanel(Panel):
         lay.addWidget(W.divider(False))
         ov_hdr = QHBoxLayout()
         ov_hdr.setContentsMargins(0, 0, 0, 0)
-        ov_hdr.addWidget(W.label("អក្សរដែលបានដាក់លើវីដេអូ", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        ov_hdr.addWidget(W.label("អក្សរដែលបានដាក់លើវីដេអូ (ចុចដើម្បីកែ)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
         ov_hdr.addStretch(1)
         self.del_ov_btn = W.ghost_button("លុប", height=24)
         self.del_ov_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -319,15 +325,16 @@ class EditVideoPanel(Panel):
         lay.addLayout(ov_hdr)
 
         self.overlay_list = QListWidget()
+        self.overlay_list.setObjectName("OverlayList")
         self.overlay_list.setMaximumHeight(110)
-        self.overlay_list.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"]))
+        self.overlay_list.setFont(fonts.km_font(tokens.TYPE_SIZE["meta"]))
         self.overlay_list.setStyleSheet(
-            f"QListWidget {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f"#OverlayList {{ background: {C('bg.input')}; color: {C('text.primary')};"
             f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px; padding: 3px; }}"
-            f"QListWidget::item {{ padding: 4px 6px; border-radius: 4px; }}"
-            f"QListWidget::item:selected {{ background: {C('accent.soft.bg')}; }}"
+            f"#OverlayList::item {{ padding: 4px 6px; border-radius: 4px; }}"
+            f"#OverlayList::item:selected {{ background: {C('accent.soft.bg')}; }}"
         )
-        self.overlay_list.currentItemChanged.connect(lambda cur, _p: self.del_ov_btn.setEnabled(cur is not None))
+        self.overlay_list.currentItemChanged.connect(self._on_overlay_selected)
         lay.addWidget(self.overlay_list)
         lay.addStretch(1)
         return scroll
@@ -571,32 +578,116 @@ class EditVideoPanel(Panel):
             self.fade_in_chk.setChecked(bool(edits.get("fade_in", False)))
             self.fade_out_chk.setChecked(bool(edits.get("fade_out", False)))
 
+            prev_sel = self._editing_overlay_id
+            self._overlay_by_id = {str(ov.get("id") or ""): dict(ov) for ov in overlays}
             self.overlay_list.clear()
-            for ov in overlays:
+            restore_row = -1
+            for i, ov in enumerate(overlays):
+                oid = str(ov.get("id") or "")
                 item = QListWidgetItem(str(ov.get("text") or "អក្សរ"))
-                item.setData(Qt.ItemDataRole.UserRole, ov.get("id"))
+                item.setData(Qt.ItemDataRole.UserRole, oid)
                 self.overlay_list.addItem(item)
-            self.del_ov_btn.setEnabled(False)
+                if prev_sel and oid == prev_sel:
+                    restore_row = i
+            if restore_row >= 0:
+                self.overlay_list.setCurrentRow(restore_row)
+                self.del_ov_btn.setEnabled(True)
+            else:
+                self._editing_overlay_id = None
+                self.del_ov_btn.setEnabled(False)
         finally:
             self._syncing = False
 
+    def select_overlay_by_id(self, overlay_id: str) -> None:
+        """Highlight an overlay in the list & load its text into custom_input for live editing."""
+        for row in range(self.overlay_list.count()):
+            it = self.overlay_list.item(row)
+            if it and str(it.data(Qt.ItemDataRole.UserRole) or "") == str(overlay_id):
+                self.overlay_list.setCurrentRow(row)
+                return
+
     # handlers ---------------------------------------------------------
+    def _on_overlay_selected(self, cur, _prev) -> None:
+        self.del_ov_btn.setEnabled(cur is not None)
+        if self._syncing:
+            return
+        if cur is None:
+            self._editing_overlay_id = None
+            return
+        oid = str(cur.data(Qt.ItemDataRole.UserRole) or "")
+        self._editing_overlay_id = oid or None
+        ov = self._overlay_by_id.get(oid)
+        if ov and not self.custom_input.hasFocus():
+            self.custom_input.blockSignals(True)
+            self.custom_input.setText(str(ov.get("text") or ""))
+            self.custom_input.blockSignals(False)
+        if ov:
+            col = str(ov.get("color") or "#FFFFFF").upper()
+            if col in self._color_btns:
+                self._custom_color = col
+                for k, b in self._color_btns.items():
+                    b.setChecked(k == col)
+
+    def _on_custom_text_edited(self, text: str) -> None:
+        if self._syncing:
+            return
+        clean = text.strip()
+        if not clean:
+            return
+        if self._editing_overlay_id and self._editing_overlay_id in self._overlay_by_id:
+            self.overlayEdited.emit(self._editing_overlay_id, {"text": clean})
+        else:
+            # Typing directly in Custom Text immediately spawns a live overlay on the video!
+            n_existing = len(self._overlay_by_id)
+            y_pos = min(0.82, 0.24 + (n_existing % 4) * 0.16)
+            self.overlayAdded.emit({
+                "kind": "overlay",
+                "text": clean,
+                "style": "custom",
+                "color": self._custom_color,
+                "bg": "rgba(15,15,22,0.78)",
+                "font_size": 28,
+                "x": 0.5,
+                "y": y_pos,
+                "_live_typing": True,
+            })
+
     def _pick_color(self, hx: str) -> None:
         self._custom_color = hx
         for k, b in self._color_btns.items():
             b.setChecked(k == hx)
+        if not self._syncing and self._editing_overlay_id:
+            self.overlayEdited.emit(self._editing_overlay_id, {"color": hx})
 
     def _add_custom_text(self) -> None:
-        txt = self.custom_input.text().strip() or "អក្សរថ្មីលើវីដេអូ"
+        txt = self.custom_input.text().strip()
+        # If the user is already live-editing a newly spawned overlay with this exact text,
+        # clicking "+ ដាក់លើវីដេអូ" commits it and readies the input for another text overlay!
+        if (
+            self._editing_overlay_id
+            and self._editing_overlay_id in self._overlay_by_id
+            and txt
+            and str(self._overlay_by_id[self._editing_overlay_id].get("text") or "").strip() == txt
+        ):
+            self._editing_overlay_id = None
+            self.overlay_list.clearSelection()
+            self.custom_input.clear()
+            self.custom_input.setFocus()
+            return
+        txt = txt or "អក្សរថ្មីលើវីដេអូ"
+        n_existing = len(self._overlay_by_id)
+        y_pos = min(0.82, 0.24 + (n_existing % 4) * 0.16)
+        self._editing_overlay_id = None
+        self.overlay_list.clearSelection()
         self.overlayAdded.emit({
             "kind": "overlay",
             "text": txt,
             "style": "custom",
             "color": self._custom_color,
-            "bg": "rgba(15,15,22,0.72)",
+            "bg": "rgba(15,15,22,0.78)",
             "font_size": 28,
             "x": 0.5,
-            "y": 0.5,
+            "y": y_pos,
         })
         self.custom_input.clear()
 

@@ -71,10 +71,9 @@ class TimelineToolbar(QFrame):
         zoom.addWidget(self.in_icon)
         lay.addLayout(zoom)
         lay.addStretch(1)
-        self.status = QLabel("")
-        self.status.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
-        self.status.setStyleSheet(f"color: {C('status.stale.fg')};")
-        lay.addWidget(self.status)
+        self.status = W.elided_label("", tokens.TYPE_SIZE["body"], 400, "status.stale.fg")
+        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self.status, 1)
         lay.addSpacing(10)
         self.generate_all = W.primary_button("ផលិតទាំងអស់ (Generate all)", height=28)
         self.generate_all.setStyleSheet("QPushButton { min-height: 28px; max-height: 28px; padding: 0 10px; }")
@@ -88,7 +87,7 @@ class TimelineToolbar(QFrame):
             b.setEnabled(on)
 
     def set_status(self, text: str) -> None:
-        self.status.setText(text)
+        self.status.set_full_text(text)
 
     def retheme(self) -> None:
         self.setStyleSheet(f"#TimelineToolbar {{ background: {C('bg.surface')}; border: none;"

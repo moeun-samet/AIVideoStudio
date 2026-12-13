@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QHBoxLayout,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -140,6 +141,27 @@ class ExportPanel(Panel):
         self.cancel_btn.hide()
         btn_row.addWidget(self.cancel_btn)
         fl.addLayout(btn_row)
+
+        # Live export progress bar + % indicator (visible while exporting)
+        self.prog_wrap = QWidget()
+        self.prog_wrap.setObjectName("ExportProgWrap")
+        self.prog_wrap.setStyleSheet("#ExportProgWrap { background: transparent; }")
+        pw_lay = QHBoxLayout(self.prog_wrap)
+        pw_lay.setContentsMargins(0, 2, 0, 0)
+        pw_lay.setSpacing(8)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFixedHeight(8)
+        self.progress_bar.setTextVisible(False)
+        pw_lay.addWidget(self.progress_bar, 1)
+        self.progress_pct = W.label("0%", tokens.TYPE_SIZE["meta"], 700, "accent.link", mono=True)
+        self.progress_pct.setFixedWidth(38)
+        self.progress_pct.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        pw_lay.addWidget(self.progress_pct)
+        self.prog_wrap.hide()
+        fl.addWidget(self.prog_wrap)
+
         self.status_label = W.label(
             "ប្រើ NVIDIA NVENC GPU / FFmpeg + អក្សរខ្មែរ Kantumruy Pro",
             tokens.TYPE_SIZE["meta"],
@@ -161,6 +183,20 @@ class ExportPanel(Panel):
     def set_exporting(self, active: bool) -> None:
         self.export_btn.setEnabled(not active)
         self.cancel_btn.setVisible(active)
+        self.prog_wrap.setVisible(active)
+        if active:
+            self.set_progress(2)
+        else:
+            self.progress_bar.setValue(0)
+            self.progress_pct.setText("0%")
+
+    def set_progress(self, pct: int, message: str = "") -> None:
+        if pct >= 0:
+            v = max(0, min(100, int(pct)))
+            self.progress_bar.setValue(v)
+            self.progress_pct.setText(f"{v}%")
+        if message:
+            self.status_label.setText(message)
 
     def update_project(self, p: Project) -> None:
         self._syncing = True

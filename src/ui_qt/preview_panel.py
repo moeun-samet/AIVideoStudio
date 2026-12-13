@@ -107,6 +107,9 @@ class ScanOverlay(QWidget):
         self._phase = 0.0
         self._message = ""
         self._theme = "ai"
+        self._percent = 0.0
+        self._target_percent = 0.0
+        self._creep_cap = 0.0
         self._timer = QTimer(self)
         self._timer.setInterval(16)  # ~60fps smooth sweep
         self._timer.timeout.connect(self._tick)
@@ -128,9 +131,12 @@ class ScanOverlay(QWidget):
         bw = self.cancel_btn.sizeHint().width()
         self.cancel_btn.setGeometry(max(12, self.width() - bw - 18), 16, bw, 28)
 
-    def start(self, message: str, theme: str = "ai") -> None:
+    def start(self, message: str, theme: str = "ai", percent: int = 3, creep_cap: int = 88) -> None:
         self._message = message
         self._theme = theme if theme in self.THEMES else "ai"
+        self._percent = float(max(0, min(100, percent)))
+        self._target_percent = self._percent
+        self._creep_cap = float(max(0, min(98, creep_cap)))
         if not self._timer.isActive():
             self._phase = 0.0
             self._timer.start()
@@ -142,10 +148,26 @@ class ScanOverlay(QWidget):
         self.show()
         self.update()
 
-    def set_message(self, message: str) -> None:
-        self._message = message
+    def set_progress(self, percent: Optional[int] = None, message: Optional[str] = None,
+                     creep_cap: Optional[int] = None) -> None:
+        if message is not None:
+            self._message = message
+        if percent is not None and percent >= 0:
+            val = float(max(0, min(100, percent)))
+            if val >= self._target_percent or val == 0:
+                self._target_percent = val
+            if self._percent < val:
+                self._percent = max(self._percent, val - 2.0)
+        if creep_cap is not None:
+            self._creep_cap = float(max(0, min(98, creep_cap)))
         if self.isVisible():
             self.update()
+
+    def set_message(self, message: str) -> None:
+        self.set_progress(None, message)
+
+    def current_percent(self) -> int:
+        return int(round(max(0.0, min(100.0, self._percent))))
 
     def stop(self) -> None:
         self._timer.stop()
@@ -153,6 +175,14 @@ class ScanOverlay(QWidget):
 
     def _tick(self) -> None:
         self._phase = (self._phase + 0.022) % (2.0 * math.pi)
+        # Smoothly ease displayed percent toward target, and gently creep up to creep_cap while busy
+        if self._percent < self._target_percent:
+            step = max(0.35, (self._target_percent - self._percent) * 0.16)
+            self._percent = min(self._target_percent, self._percent + step)
+        elif self._percent < self._creep_cap:
+            # Slower creep as it gets closer to cap so progress always feels alive
+            rem = self._creep_cap - self._percent
+            self._percent = min(self._creep_cap, self._percent + max(0.02, rem * 0.0045))
         self.update()
 
     def paintEvent(self, _e) -> None:
@@ -222,34 +252,73 @@ class ScanOverlay(QWidget):
         p.drawLine(w - pad, h - pad, w - pad - arm, h - pad)
         p.drawLine(w - pad, h - pad, w - pad, h - pad - arm)
 
-        # 6. Floating frosted status pill at bottom-center
-        if self._message:
-            f = fonts.ui_font(tokens.TYPE_SIZE["body"], 600)
-            p.setFont(f)
-            fm = p.fontMetrics()
-            max_tw = max(120, w - 84)
-            elided = fm.elidedText(self._message, Qt.TextElideMode.ElideRight, max_tw)
-            tw = fm.horizontalAdvance(elided)
-            pill_w = min(w - 32, tw + 44)
-            pill_h = 34
-            px = (w - pill_w) // 2
-            py = h - pill_h - 18
-            pill_rect = QRectF(px, py, pill_w, pill_h)
-            p.setPen(QPen(QColor(c2.red(), c2.green(), c2.blue(), 170), 1.2))
-            p.setBrush(QColor(15, 15, 22, 220))
-            p.drawRoundedRect(pill_rect, 17, 17)
+        # 6. Floating frosted status + live % progress HUD card at bottom-center
+        if self._message or self._percent > 0:
+            pct = self.current_percent()
+            pct_text = f"{pct}%"
 
-            # Pulsing status dot inside pill
+            # Clean Khmer+Latin font (weight 400 avoids Windows faux-bold distortion on Hanuman)
+            msg_font = fonts._font(("Kantumruy Pro", "Hanuman", "Inter"), tokens.TYPE_SIZE["body"], 400)
+            pct_font = fonts.mono_font(tokens.TYPE_SIZE["body"], 700)
+
+            p.setFont(pct_font)
+            pct_w = p.fontMetrics().horizontalAdvance("100%") + 14
+
+            p.setFont(msg_font)
+            fm = p.fontMetrics()
+            max_pill_w = min(max(280, w - 36), 580)
+            max_tw = max(120, max_pill_w - pct_w - 48)
+            elided = fm.elidedText(self._message or "កំពុងដំណើរការ...", Qt.TextElideMode.ElideRight, max_tw)
+            tw = fm.horizontalAdvance(elided)
+            pill_w = max(240, min(max_pill_w, tw + pct_w + 50))
+            pill_h = 52
+            px = (w - pill_w) // 2
+            py = h - pill_h - 16
+            pill_rect = QRectF(px, py, pill_w, pill_h)
+            p.setPen(QPen(QColor(c2.red(), c2.green(), c2.blue(), 185), 1.3))
+            p.setBrush(QColor(14, 15, 22, 232))
+            p.drawRoundedRect(pill_rect, 14, 14)
+
+            # Pulsing status dot
             pulse = 0.55 + 0.45 * math.sin(self._phase * 2.5)
             dot_c = QColor(c2)
             dot_c.setAlpha(int(255 * pulse))
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(dot_c)
-            p.drawEllipse(QRectF(px + 14, py + (pill_h - 8) / 2, 8, 8))
+            p.drawEllipse(QRectF(px + 14, py + 12, 8, 8))
 
+            # Clean status message
+            p.setFont(msg_font)
             p.setPen(QColor("#F4F4F8"))
-            p.drawText(QRectF(px + 28, py, pill_w - 38, pill_h),
+            p.drawText(QRectF(px + 28, py + 4, pill_w - pct_w - 40, 24),
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
+
+            # Crisp glowing percentage badge on the right
+            badge_rect = QRectF(px + pill_w - pct_w - 10, py + 6, pct_w, 20)
+            badge_bg = QColor(c1)
+            badge_bg.setAlpha(60)
+            p.setPen(QPen(QColor(c2.red(), c2.green(), c2.blue(), 190), 1.0))
+            p.setBrush(badge_bg)
+            p.drawRoundedRect(badge_rect, 10, 10)
+            p.setFont(pct_font)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, pct_text)
+
+            # Smooth glowing progress bar inside the bottom of the HUD card
+            bar_x = px + 14
+            bar_y = py + pill_h - 14
+            bar_w = pill_w - 28
+            bar_h = 6
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 36))
+            p.drawRoundedRect(QRectF(bar_x, bar_y, bar_w, bar_h), 3, 3)
+
+            fill_w = max(6.0, bar_w * (max(0.0, min(100.0, self._percent)) / 100.0))
+            bar_grad = QLinearGradient(bar_x, bar_y, bar_x + bar_w, bar_y)
+            bar_grad.setColorAt(0.0, c1)
+            bar_grad.setColorAt(1.0, c2)
+            p.setBrush(bar_grad)
+            p.drawRoundedRect(QRectF(bar_x, bar_y, fill_w, bar_h), 3, 3)
         p.end()
 
 
@@ -274,6 +343,7 @@ class VideoCanvasOverlay(QWidget):
     Edit Video, renders & animates the Cute Studio Talking Avatar with Mic, and lets the user
     click, drag-to-move, drag-corner-to-resize, scroll-to-resize, or delete items on the video."""
     itemDropped = Signal(dict, float, float)      # (payload, norm_x, norm_y)
+    overlaySelected = Signal(str)                 # overlay_id clicked on canvas
     overlayMoved = Signal(str, float, float)      # (overlay_id, norm_x, norm_y)
     overlayResized = Signal(str, int)             # (overlay_id, new_font_size)
     overlayDeleted = Signal(str)                  # overlay_id
@@ -423,6 +493,7 @@ class VideoCanvasOverlay(QWidget):
                 self._dragging_id = oid
                 self._drag_offset = pt - r.center()
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                self.overlaySelected.emit(str(oid))
                 self.update()
                 return
         self._selected_id = None
@@ -553,7 +624,7 @@ class VideoCanvasOverlay(QWidget):
             if not txt:
                 continue
             px = max(12, int(round(int(ov.get("font_size", 26)) * scale)))
-            f = fonts.km_font(px, 700)
+            f = fonts._font(("Kantumruy Pro", "Hanuman", "Inter"), px, 700)
             p.setFont(f)
             fm = p.fontMetrics()
             tw = fm.horizontalAdvance(txt)
@@ -912,6 +983,7 @@ class PreviewPanel(QFrame):
     filesDropped = Signal(list)
     seekRequested = Signal(int)                   # µs from video seek bar
     videoItemDropped = Signal(dict, float, float)
+    overlaySelected = Signal(str)
     overlayMoved = Signal(str, float, float)
     overlayResized = Signal(str, int)
     overlayDeleted = Signal(str)
@@ -950,6 +1022,7 @@ class PreviewPanel(QFrame):
         self.stack.addWidget(empty)
         self.frame = FramePlaceholder()
         self.frame.canvas_overlay.itemDropped.connect(self.videoItemDropped)
+        self.frame.canvas_overlay.overlaySelected.connect(self.overlaySelected)
         self.frame.canvas_overlay.overlayMoved.connect(self.overlayMoved)
         self.frame.canvas_overlay.overlayResized.connect(self.overlayResized)
         self.frame.canvas_overlay.overlayDeleted.connect(self.overlayDeleted)
@@ -1014,11 +1087,11 @@ class PreviewPanel(QFrame):
     def set_avatar_talking(self, talking: bool) -> None:
         self.frame.canvas_overlay.set_avatar_talking(talking)
 
-    def start_processing(self, message: str, theme: str = "ai") -> None:
-        self.frame.scan_overlay.start(message, theme=theme)
+    def start_processing(self, message: str, theme: str = "ai", percent: int = 3, creep_cap: int = 88) -> None:
+        self.frame.scan_overlay.start(message, theme=theme, percent=percent, creep_cap=creep_cap)
 
-    def update_processing(self, message: str) -> None:
-        self.frame.scan_overlay.set_message(message)
+    def update_processing(self, message: str, percent: Optional[int] = None, creep_cap: Optional[int] = None) -> None:
+        self.frame.scan_overlay.set_progress(percent=percent, message=message, creep_cap=creep_cap)
 
     def stop_processing(self) -> None:
         self.frame.scan_overlay.stop()

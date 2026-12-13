@@ -39,7 +39,8 @@ class Panel(QFrame):
 
     def __init__(self, title: str, meta: str = "", parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setStyleSheet("background: transparent;")
+        self.setObjectName("PanelRoot")
+        self.setStyleSheet("#PanelRoot { background: transparent; }")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)

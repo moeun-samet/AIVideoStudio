@@ -101,6 +101,41 @@ def _apply_window_branding(win: QMainWindow) -> None:
             pass
 
 
+def _prepare_export_fonts_dir() -> str:
+    """Build a cached fonts directory for FFmpeg/libass containing only static crisp fonts
+    (excluding KantumruyPro-Regular.ttf whose Variable Font default master is Thin-100,
+    which caused libass to render un-bolded Khmer words ultra-thin/distorted)."""
+    import shutil
+    from src.core.constants import APP_CACHE_DIR, ASSETS_DIR
+    src_dir = ASSETS_DIR / "fonts"
+    out_dir = APP_CACHE_DIR / "export_fonts"
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        static_files = (
+            "KantumruyPro-Bold.ttf",
+            "Hanuman-Regular.ttf",
+            "Hanuman-Bold.ttf",
+            "Inter-Regular.ttf",
+            "Inter-Bold.ttf",
+            "KhmerOSBattambang.ttf",
+        )
+        for name in static_files:
+            s = src_dir / name
+            d = out_dir / name
+            if s.is_file() and (not d.is_file() or d.stat().st_size != s.stat().st_size):
+                shutil.copy2(s, d)
+        # Ensure variable font is never left inside export_fonts
+        var_f = out_dir / "KantumruyPro-Regular.ttf"
+        if var_f.exists():
+            try:
+                var_f.unlink()
+            except OSError:
+                pass
+        return str(out_dir)
+    except Exception:
+        return str(src_dir)
+
+
 def _sizes(value, count: int, default):
     if isinstance(value, list) and len(value) == count and all(isinstance(v, int) and v >= 0 for v in value):
         return value
@@ -108,7 +143,7 @@ def _sizes(value, count: int, default):
 
 
 class EditorWindow(QMainWindow):
-    _processProgress = Signal(str)
+    _processProgress = Signal(int, str)
     _voxProgress = Signal(float, str)
 
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
@@ -262,6 +297,7 @@ class EditorWindow(QMainWindow):
         )
         self.project_inspector.goalChanged.connect(self._set_goal)
         self.edit_video_panel.overlayAdded.connect(self._add_video_overlay)
+        self.edit_video_panel.overlayEdited.connect(self._edit_video_overlay)
         self.edit_video_panel.overlayDeleted.connect(self._delete_video_overlay)
         self.edit_video_panel.videoEditsChanged.connect(self._set_video_edits)
         self.edit_video_panel.avatarChanged.connect(self._set_avatar)
@@ -302,6 +338,7 @@ class EditorWindow(QMainWindow):
         self.preview.filesDropped.connect(self.doc.import_paths)
         self.preview.seekRequested.connect(self.seek)
         self.preview.videoItemDropped.connect(self._on_video_item_dropped)
+        self.preview.overlaySelected.connect(self.edit_video_panel.select_overlay_by_id)
         self.preview.overlayMoved.connect(self._move_video_overlay)
         self.preview.overlayResized.connect(self._resize_video_overlay)
         self.preview.overlayDeleted.connect(self._delete_video_overlay)
@@ -633,7 +670,7 @@ class EditorWindow(QMainWindow):
         cancel_ev = self._cancel_event
         self.ai_panel.set_busy(True, "AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...")
         self.voice_panel.generate_btn.setEnabled(False)
-        self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai")
+        self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai", percent=8, creep_cap=88)
         cfg = self.config if isinstance(self.config, dict) else {}
 
         def work():
@@ -647,9 +684,15 @@ class EditorWindow(QMainWindow):
             else:
                 gender = "male" if vid == "piseth" else ("female" if vid == "sreymom" else "neutral")
             last_err: Optional[Exception] = None
+            ai_step = [15]
+
+            def emit_ai_msg(m: str) -> None:
+                ai_step[0] = min(84, ai_step[0] + 14)
+                self._processProgress.emit(ai_step[0], str(m))
 
             if video_path and gemini_key and not cancel_ev.is_set():
                 try:
+                    self._processProgress.emit(16, "Gemini AI កំពុងវិភាគសាច់រឿងវីដេអូ...")
                     from src.services.gemini_service import GeminiVideoAnalyzer
                     analyzer = GeminiVideoAnalyzer(api_key=gemini_key)
                     data = analyzer.analyze_and_generate(
@@ -657,11 +700,12 @@ class EditorWindow(QMainWindow):
                         user_goal=topic,
                         tone=tone,
                         voice_gender=gender,
-                        progress_cb=self._processProgress.emit,
+                        progress_cb=emit_ai_msg,
                         cancel_check=cancel_ev.is_set,
                     )
                     items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                     if items:
+                        self._processProgress.emit(96, "កំពុងរៀបចំស្គ្រីបចូល Timeline...")
                         return items
                 except InterruptedError:
                     raise
@@ -669,6 +713,7 @@ class EditorWindow(QMainWindow):
                     last_err = exc
 
             if groq_key and not cancel_ev.is_set():
+                self._processProgress.emit(24, "Groq AI កំពុងរៀបចំ Script តាមទម្រង់សំឡេង...")
                 from src.services.groq_service import GroqScriptGenerator
                 gen = GroqScriptGenerator(api_key=groq_key)
                 data = gen.generate_script(
@@ -676,11 +721,12 @@ class EditorWindow(QMainWindow):
                     video_duration_sec=duration_sec,
                     tone=tone,
                     voice_gender=gender,
-                    progress_cb=self._processProgress.emit,
+                    progress_cb=emit_ai_msg,
                     cancel_check=cancel_ev.is_set,
                 )
                 items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                 if items:
+                    self._processProgress.emit(96, "កំពុងរៀបចំស្គ្រីបចូល Timeline...")
                     return items
 
             if cancel_ev.is_set():
@@ -726,11 +772,11 @@ class EditorWindow(QMainWindow):
             self.ai_panel.status_label.setText("កំពុងបោះបង់ដំណើរការ...")
             self.export_panel.status_label.setText("កំពុងបោះបង់ដំណើរការ...")
 
-    def _on_process_progress(self, msg: str) -> None:
-        if msg:
-            self.preview.update_processing(msg)
-            self.ai_panel.status_label.setText(msg)
-            self.export_panel.status_label.setText(msg)
+    def _on_process_progress(self, pct: int, msg: str) -> None:
+        p_val = pct if pct >= 0 else None
+        self.preview.update_processing(msg, percent=p_val)
+        self.ai_panel.set_progress(pct, msg)
+        self.export_panel.set_progress(pct, msg)
 
     # timeline editing tools (Select / Split / Delete / Ripple / Track flags / Drag / Trim / Context)
     def _on_track_flag_toggled(self, track_id: str, flag: str, checked: bool) -> None:
@@ -993,12 +1039,10 @@ class EditorWindow(QMainWindow):
             self.settings_panel.vox_log.setText("កំពុងបោះបង់ការដំឡើង VoxCPM...")
 
     def _uninstall_voxcpm(self) -> None:
-        reply = QMessageBox.question(
-            self,
+        if not self._ask_yes_no(
             "លុប VoxCPM Engine",
             "តើបងពិតជាចង់លុប VoxCPM Engine Add-on ចេញមែនទេ?",
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        ):
             return
         from src.services.voxcpm_engine_installer import uninstall_engine
         uninstall_engine()
@@ -1006,6 +1050,7 @@ class EditorWindow(QMainWindow):
         self.settings_panel.vox_log.setText("បានលុប VoxCPM Engine ចេញរួចរាល់។")
 
     def _add_video_overlay(self, payload: Dict[str, Any]) -> None:
+        prev_ids = {str(ov.get("id") or "") for ov in (self.doc.project.ui.get("video_overlays") or [])}
         self.doc.do(
             timeline.add_video_overlay,
             text=str(payload.get("text") or "អក្សរថ្មី"),
@@ -1016,6 +1061,24 @@ class EditorWindow(QMainWindow):
             x=float(payload.get("x", 0.5)),
             y=float(payload.get("y", 0.22)),
             label="ដាក់អក្សរលើវីដេអូ (Add Overlay)",
+        )
+        # Select newly created overlay so continuous typing / colour edits update it live!
+        if payload.get("_live_typing"):
+            for ov in (self.doc.project.ui.get("video_overlays") or []):
+                oid = str(ov.get("id") or "")
+                if oid and oid not in prev_ids:
+                    self.edit_video_panel.select_overlay_by_id(oid)
+                    break
+
+    def _edit_video_overlay(self, overlay_id: str, updates: Dict[str, Any]) -> None:
+        if not overlay_id or not updates:
+            return
+        self.doc.do(
+            timeline.update_video_overlay,
+            overlay_id,
+            label="កែអក្សរលើវីដេអូ (Edit Overlay)",
+            coalesce_key=f"overlay.edit.{overlay_id}",
+            **updates,
         )
 
     def _move_video_overlay(self, overlay_id: str, nx: float, ny: float) -> None:
@@ -1133,7 +1196,7 @@ class EditorWindow(QMainWindow):
             e_us = sc.end_us if sc else (s_us + 3_000_000)
             segs.append({"start": s_us / 1_000_000.0, "end": max(s_us + 500_000, e_us) / 1_000_000.0, "text": seg.text})
         legacy_srt(segs, out_srt)
-        QMessageBox.information(self, "នាំចេញ .SRT", f"បានរក្សាទុកឯកសារ .SRT រួចរាល់!\n{out_srt}")
+        self._show_dialog(QMessageBox.Icon.Information, "នាំចេញ .SRT", f"បានរក្សាទុកឯកសារ .SRT រួចរាល់!\n{out_srt}")
 
     # Clone voice inline builder / reference playback / delete ----------------
     def _create_clone_voice(self, voice_name: str, src_path: str, gender: str, prompt_txt: str) -> None:
@@ -1191,7 +1254,13 @@ class EditorWindow(QMainWindow):
             self._sound_audio.setVolume(1.0)
             self._sound_player = QMediaPlayer(self)
             self._sound_player.setAudioOutput(self._sound_audio)
+            self._sound_player.playbackStateChanged.connect(self._on_sound_state_changed)
         return self._sound_player
+
+    def _on_sound_state_changed(self, state) -> None:
+        from PySide6.QtMultimedia import QMediaPlayer
+        if state == QMediaPlayer.PlaybackState.StoppedState:
+            self.voice_panel.set_playing_audio(False)
 
     def _stop_audio_preview(self) -> None:
         if self._sound_player is not None:
@@ -1199,10 +1268,11 @@ class EditorWindow(QMainWindow):
                 self._sound_player.stop()
             except Exception:
                 pass
+        self.voice_panel.set_playing_audio(False)
         self.voice_panel.status_label.setText("បានឈប់ចាក់សំឡេង។")
         self.voice_panel.builder_status.setText("បានឈប់ចាក់សំឡេង។")
 
-    def _play_audio_path(self, path: str) -> None:
+    def _play_audio_path(self, path: str, display_name: str = "", voice_id: str = "") -> None:
         if not path or not os.path.isfile(str(path)):
             self._message("error", "រកមិនឃើញឯកសារសំឡេងទេ។")
             return
@@ -1212,7 +1282,9 @@ class EditorWindow(QMainWindow):
             player.stop()
             player.setSource(QUrl.fromLocalFile(os.path.abspath(str(path))))
             player.play()
-            msg = f"▶ កំពុងចាក់សំឡេង៖ {os.path.basename(path)}"
+            disp = display_name or os.path.basename(str(path))
+            self.voice_panel.set_playing_audio(True, disp, voice_id)
+            msg = f"កំពុងចាក់សំឡេង៖ {disp}"
             self.voice_panel.status_label.setText(msg)
             self.voice_panel.builder_status.setText(msg)
         except Exception as exc:
@@ -1225,18 +1297,20 @@ class EditorWindow(QMainWindow):
         if not path or not os.path.isfile(str(path)):
             self._message("error", "រកមិនឃើញឯកសារសំឡេងគំរូដើមទេ។")
             return
-        self._play_audio_path(str(path))
+        self._play_audio_path(str(path), display_name=str((prof or {}).get("name") or ""), voice_id=voice_id)
 
     def _delete_clone_voice(self, voice_id: str) -> None:
         from src.core.voice_manager import voice_manager
         prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == voice_id), None)
         if not prof:
             return
-        ans = QMessageBox.question(
-            self, "លុបសំឡេង Clone", f"តើបងពិតជាចង់លុបសំឡេង Clone «{prof.get('name')}» មែនទេ?"
-        )
-        if ans != QMessageBox.StandardButton.Yes:
+        if not self._ask_yes_no(
+            "លុបសំឡេង Clone",
+            f"តើបងពិតជាចង់លុបសំឡេង Clone «{prof.get('name')}» មែនទេ?",
+        ):
             return
+        if self.voice_panel._playing_voice_id == voice_id:
+            self._stop_audio_preview()
         voice_manager.delete_voice(voice_id)
         self.voice_panel.refresh_clones()
         self.voice_panel.status_label.setText("បានលុបសំឡេង Clone រួចរាល់។")
@@ -1253,7 +1327,7 @@ class EditorWindow(QMainWindow):
         self._cancel_event = threading.Event()
         cancel_ev = self._cancel_event
         self.voice_panel.set_preview_busy(True, f"កំពុងបង្កើតសំឡេងគំរូ {label}...")
-        self.preview.start_processing(f"កំពុងផលិតសំឡេងគំរូ Neural ({label})...", theme="voice")
+        self.preview.start_processing(f"កំពុងផលិតសំឡេងគំរូ Neural ({label})...", theme="voice", percent=15, creep_cap=88)
 
         def work():
             if cancel_ev.is_set():
@@ -1300,8 +1374,8 @@ class EditorWindow(QMainWindow):
             if (self.doc.project.ui.get("avatar") or {}).get("enabled"):
                 self.preview.set_avatar_talking(True)
                 self._avatar_demo_timer.start(4200)
-            self._play_audio_path(out_path)
-            self.voice_panel.set_preview_busy(False, f"▶ កំពុងចាក់សំឡេងគំរូ {label} ({tag})...")
+            self._play_audio_path(out_path, display_name=f"{label} ({tag})")
+            self.voice_panel.set_preview_busy(False, f"កំពុងចាក់សំឡេងគំរូ {label} ({tag})...")
 
         def on_error(exc: Exception):
             self._cancel_event = None
@@ -1324,11 +1398,11 @@ class EditorWindow(QMainWindow):
         p = self.doc.project
         primary = timeline.primary_media(p)
         if primary is None or not primary.path or not os.path.isfile(primary.path):
-            QMessageBox.warning(self, "នាំចេញ (Export)", "សូមនាំចូលវីដេអូជាមុនសិន។")
+            self._show_dialog(QMessageBox.Icon.Warning, "នាំចេញ (Export)", "សូមនាំចូលវីដេអូជាមុនសិន។")
             return
         if not p.segments:
-            QMessageBox.information(
-                self,
+            self._show_dialog(
+                QMessageBox.Icon.Information,
                 "នាំចេញ (Export)",
                 "មិនទាន់មានស្គ្រីបអត្ថាធិប្បាយទេ។ សូមចូលផ្ទាំង AI ដើម្បីបង្កើតស្គ្រីបជាមុនសិន។",
             )
@@ -1383,30 +1457,72 @@ class EditorWindow(QMainWindow):
         cfg["studio_video_quality"] = str(quality or self.export_panel.current_quality() or "original")
 
         avatar_cfg = dict(p.ui.get("avatar") or {})
+        video_edits_cfg = dict(p.ui.get("video_edits") or {})
+        overlays_cfg = [dict(ov) for ov in (p.ui.get("video_overlays") or [])]
         self._cancel_event = threading.Event()
         cancel_ev = self._cancel_event
 
         self.topbar.export.setEnabled(False)
         self.export_panel.set_exporting(True)
         self.ai_panel.status_label.setText("កំពុងផលិតសំឡេង និងនាំចេញវីដេអូ MP4...")
-        self.preview.start_processing("កំពុងផលិតសំឡេង Neural និងនាំចេញវីដេអូ MP4...", theme="export")
+        self.preview.start_processing("កំពុងផលិតសំឡេង Neural និងនាំចេញវីដេអូ MP4...", theme="export", percent=3, creep_cap=94)
+
+        # Render custom text/badge overlays to a crisp full-res RGBA PNG on the GUI thread (QPainter/QFont safe)
+        aspect_val = str((p.settings.get("canvas") or {}).get("aspect", "original")).lower()
+        qual_val = str(cfg.get("studio_video_quality") or "original").lower()
+        if "9:16" in aspect_val:
+            out_w, out_h = 1080, 1920
+        elif "16:9" in aspect_val or qual_val == "1080p":
+            out_w, out_h = 1920, 1080
+        elif qual_val == "720p":
+            out_w, out_h = 1280, 720
+        elif primary.video and primary.video.w and primary.video.h:
+            out_w, out_h = int(primary.video.w), int(primary.video.h)
+        else:
+            out_w, out_h = 1920, 1080
+
+        overlay_png_tmp: Optional[str] = None
+        if overlays_cfg:
+            from src.ui_qt.avatar_renderer import render_overlays_png
+            cand_png = os.path.join(tempfile.gettempdir(), f"aivs_qt_overlays_{p.id}.png")
+            overlay_png_tmp = render_overlays_png(overlays_cfg, out_w, out_h, cand_png)
 
         def work():
             import subprocess
             from src.core.voice_manager import voice_manager
             from src.services.studio_export import StudioCallbacks, StudioExport, StudioExportRequest
             from src.services.tts_engine import TtsEngine
+            from src.ui_qt.avatar_renderer import build_video_edits_vf
             from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video
             from src.utils.platform_utils import no_window_flags
 
             ffmpeg_bin = get_ffmpeg_binary()
             narration_tmp = os.path.join(tempfile.gettempdir(), f"aivs_qt_master_{p.id}.wav")
+            has_avatar = bool(avatar_cfg.get("enabled"))
             render_target = (
                 os.path.join(tempfile.gettempdir(), f"aivs_qt_base_{p.id}.mp4")
-                if avatar_cfg.get("enabled")
+                if has_avatar
                 else out_path
             )
             is_clone = v_info.get("engine") == "clone"
+            vdur_est = max(1.0, (primary.duration_us or total_us) / 1_000_000.0)
+            extra_vf = build_video_edits_vf(video_edits_cfg, duration_s=vdur_est) or None
+            export_fonts_dir = _prepare_export_fonts_dir()
+
+            stage_scale = 0.78 if has_avatar else 0.99
+            last_pct = [3]
+
+            def on_notify(msg: str) -> None:
+                self._processProgress.emit(last_pct[0], str(msg))
+
+            def on_frac(frac: float, msg: str) -> None:
+                f = float(frac)
+                if f > 1.0:
+                    f = f / 100.0
+                pct_int = max(last_pct[0], min(99, int(round(f * 100.0 * stage_scale))))
+                last_pct[0] = pct_int
+                self._processProgress.emit(pct_int, str(msg) if msg else f"កំពុងដំណើរការ {pct_int}%...")
+
             req = StudioExportRequest(
                 project_id=p.id,
                 title=p.title or safe_title,
@@ -1423,19 +1539,32 @@ class EditorWindow(QMainWindow):
                 pitch=pitch,
                 config=cfg,
                 profiles=voice_manager.get_all(),
-                fonts_dir=str(ASSETS_DIR / "fonts"),
+                fonts_dir=export_fonts_dir,
                 ffmpeg=ffmpeg_bin,
+                extra_vf=extra_vf,
+                overlay_png=overlay_png_tmp,
             )
             cbs = StudioCallbacks(
-                notify=self._processProgress.emit,
-                progress=lambda pct, msg: self._processProgress.emit(f"[{int(pct)}%] {msg}" if msg else f"កំពុងដំណើរការ {int(pct)}%..."),
+                notify=on_notify,
+                progress=on_frac,
                 cancelled=cancel_ev.is_set,
             )
-            res = StudioExport(store=self.session.store, engine=TtsEngine()).run(req, cbs)
+            try:
+                res = StudioExport(
+                    store=self.session.store,
+                    engine=TtsEngine(),
+                    lanes={"edge": 4, "voxcpm": 1},
+                ).run(req, cbs)
+            finally:
+                if overlay_png_tmp and os.path.isfile(overlay_png_tmp):
+                    try:
+                        os.remove(overlay_png_tmp)
+                    except OSError:
+                        pass
 
-            if avatar_cfg.get("enabled") and not cancel_ev.is_set():
+            if has_avatar and not cancel_ev.is_set():
                 from src.ui_qt.avatar_renderer import composite_avatar_on_mp4
-                self._processProgress.emit("កំពុងភ្ជាប់តុក្កតា Studio Cute ហើបមាត់តាមសំឡេង...")
+                self._processProgress.emit(80, "កំពុងភ្ជាប់តុក្កតា Studio Cute ហើបមាត់តាមសំឡេង...")
                 env_wav = os.path.join(tempfile.gettempdir(), f"aivs_qt_env_{p.id}.wav")
                 try:
                     subprocess.run(
@@ -1446,9 +1575,14 @@ class EditorWindow(QMainWindow):
                         timeout=60,
                     )
                     meta = probe_video(res.output)
-                    vw = int(meta.get("width") or meta.get("w") or 1920)
-                    vh = int(meta.get("height") or meta.get("h") or 1080)
+                    vw = int(meta.get("width") or meta.get("w") or out_w)
+                    vh = int(meta.get("height") or meta.get("h") or out_h)
                     vdur = float(meta.get("duration") or res.duration_s or 10.0)
+
+                    def on_avatar_prog(f: float) -> None:
+                        pct_int = min(99, 80 + int(round(max(0.0, min(1.0, f)) * 19.0)))
+                        self._processProgress.emit(pct_int, f"កំពុងភ្ជាប់តុក្កតា Studio Cute ({pct_int}%)...")
+
                     composite_avatar_on_mp4(
                         ffmpeg_bin=ffmpeg_bin,
                         input_mp4=res.output,
@@ -1459,6 +1593,7 @@ class EditorWindow(QMainWindow):
                         video_h=vh,
                         duration_s=vdur,
                         cancel_check=cancel_ev.is_set,
+                        progress_cb=on_avatar_prog,
                     )
                     res.output = out_path
                 finally:
@@ -1468,6 +1603,7 @@ class EditorWindow(QMainWindow):
                                 os.remove(tmpf)
                         except OSError:
                             pass
+            self._processProgress.emit(100, "នាំចេញវីដេអូសម្រេច 100%!")
             return res
 
         def on_done(res):
@@ -1478,8 +1614,8 @@ class EditorWindow(QMainWindow):
             self.export_panel.export_btn.setEnabled(self.doc.has_media)
             self.ai_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
             self.export_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
-            QMessageBox.information(
-                self,
+            self._show_dialog(
+                QMessageBox.Icon.Information,
                 "នាំចេញជោគជ័យ (Export Complete)",
                 f"បាននាំចេញវីដេអូរួចរាល់!\n{res.output}",
             )
@@ -1503,11 +1639,26 @@ class EditorWindow(QMainWindow):
     def _show_dialog(self, icon: QMessageBox.Icon, title: str, text: str) -> int:
         from src.ui_qt.theme import fonts as _fonts
         box = QMessageBox(icon, title, text, QMessageBox.StandardButton.Ok, self)
-        km_f = _fonts.km_font(tokens.TYPE_SIZE["body"])
+        km_f = _fonts._font(("Kantumruy Pro", "Hanuman", "Inter"), tokens.TYPE_SIZE["body"], 400)
         box.setFont(km_f)
         for child in box.findChildren(QWidget):
             child.setFont(km_f)
         return box.exec()
+
+    def _ask_yes_no(self, title: str, text: str) -> bool:
+        from src.ui_qt.theme import fonts as _fonts
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
+            title,
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            self,
+        )
+        km_f = _fonts._font(("Kantumruy Pro", "Hanuman", "Inter"), tokens.TYPE_SIZE["body"], 400)
+        box.setFont(km_f)
+        for child in box.findChildren(QWidget):
+            child.setFont(km_f)
+        return box.exec() == QMessageBox.StandardButton.Yes
 
     def _message(self, kind: str, text: str) -> None:
         if kind == "error":

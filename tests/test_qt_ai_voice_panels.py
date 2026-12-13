@@ -324,3 +324,64 @@ def test_settings_full_ui_color_customizer_live_and_persists(qtbot, tmp_path):
     finally:
         tokens.reset_custom_theme()
         qss.refresh_app_theme()
+
+
+def test_live_custom_text_overlay_progress_hud_voice_player_timeline_scroll_and_export_fonts(qtbot, tmp_path):
+    from pathlib import Path
+    from src.ui_qt.avatar_renderer import build_video_edits_vf, render_overlays_png
+    from src.ui_qt.editor_window import _prepare_export_fonts_dir
+
+    win = _make_window(qtbot, tmp_path)
+    ev = win.edit_video_panel
+
+    # 1. Typing directly in Custom Text spawns live overlay on video & updates live as user types!
+    ev.custom_input.setText("រៀបបង្កើត")
+    ev.custom_input.textEdited.emit("រៀបបង្កើត")
+    ovs = win.doc.project.ui.get("video_overlays") or []
+    assert len(ovs) == 1 and ovs[0]["text"] == "រៀបបង្កើត"
+    oid = ovs[0]["id"]
+    ev.custom_input.setText("រៀបបង្កើត Brevo ថ្មី")
+    ev.custom_input.textEdited.emit("រៀបបង្កើត Brevo ថ្មី")
+    assert win.doc.project.ui["video_overlays"][0]["text"] == "រៀបបង្កើត Brevo ថ្មី"
+
+    # Clicking colour dot updates selected overlay colour live & renders crisp PNG for FFmpeg export
+    ev._color_btns["#FFD60A"].click()
+    assert win.doc.project.ui["video_overlays"][0]["color"] == "#FFD60A"
+    out_png = str(tmp_path / "ov.png")
+    assert render_overlays_png(win.doc.project.ui["video_overlays"], 1280, 720, out_png) == out_png
+    assert Path(out_png).stat().st_size > 200
+
+    # Video edits FFmpeg filter chain builds cleanly
+    vf = build_video_edits_vf({"filter": "cinematic", "brightness": 10, "zoom": 120, "flip_h": True, "fade_in": True}, 20.0)
+    assert "eq=" in vf and "hflip" in vf and "crop=" in vf and "fade=t=in" in vf
+
+    # 2. Voice Clone audio player sleek Now-Playing bar shows & hides cleanly
+    win.voice_panel.set_playing_audio(True, "SAMET", "v_samet")
+    assert not win.voice_panel.now_playing_bar.isHidden()
+    assert "SAMET" in win.voice_panel.np_label.full_text
+    win.voice_panel.set_playing_audio(False)
+    assert win.voice_panel.now_playing_bar.isHidden()
+
+    # 3. Live % Progress HUD on ScanOverlay, AI panel & Export panel
+    win.preview.set_has_media(True)
+    win.export_panel.set_exporting(True)
+    win.ai_panel.set_busy(True)
+    win.preview.start_processing("កំពុងនាំចេញ...", theme="export", percent=10, creep_cap=90)
+    assert win.preview.frame.scan_overlay.current_percent() == 10
+    win._on_process_progress(68, "FFmpeg កំពុងផ្គុំវីដេអូ 68%...")
+    assert win.preview.frame.scan_overlay.current_percent() >= 66
+    assert win.export_panel.progress_bar.value() == 68
+    assert win.export_panel.progress_pct.text() == "68%"
+    assert win.ai_panel.progress_bar.value() == 68
+    win.preview.stop_processing()
+    win.export_panel.set_exporting(False)
+    win.ai_panel.set_busy(False)
+
+    # 4. Responsive scrollable Timeline TrackHeaderColumn exists & never squashes headers
+    assert win.timeline.headers.tracks_scroll is not None
+    assert [win.timeline.headers.headers[t].height() for t in ("sub", "voice", "video", "orig_audio")] == [44, 64, 68, 44]
+
+    # 5. Export fonts dir uses crisp static KantumruyPro-Bold (no Thin-100 variable font)
+    ef_dir = Path(_prepare_export_fonts_dir())
+    assert (ef_dir / "KantumruyPro-Bold.ttf").is_file()
+    assert not (ef_dir / "KantumruyPro-Regular.ttf").exists()

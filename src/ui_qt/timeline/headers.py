@@ -5,7 +5,7 @@ from typing import Dict, Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QToolButton, QVBoxLayout, QWidget
 
 from src.core.timeline import Project
 from src.ui_qt.theme import icons, tokens
@@ -112,6 +112,7 @@ class TrackHeaderWidget(QFrame):
 
 class TrackHeaderColumn(QFrame):
     flagToggled = Signal(str, str, bool)   # (track_id, "lock"|"mute"|"eye", checked)
+    wheelScrolled = Signal(int)            # vertical delta forwarded to TimelineView
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -127,13 +128,51 @@ class TrackHeaderColumn(QFrame):
         self.corner.setFixedHeight(tokens.LAYOUT["ruler.h"])
         self.corner.setStyleSheet(f"#RulerCorner {{ border: none; border-bottom: 1px solid {C('border.default')}; }}")
         lay.addWidget(self.corner)
+
+        # Scrollable header viewport synced 1:1 with TimelineView's verticalScrollBar so headers
+        # NEVER squish/overlap and ALWAYS stay pixel-aligned with SUB/VOICE/VIDEO/ORIG tracks!
+        self.tracks_scroll = QScrollArea()
+        self.tracks_scroll.setObjectName("TrackHeaderScroll")
+        self.tracks_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.tracks_scroll.setWidgetResizable(True)
+        self.tracks_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tracks_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tracks_scroll.setStyleSheet("#TrackHeaderScroll { background: transparent; border: none; }")
+
+        container = QWidget()
+        container.setObjectName("TrackHeaderContainer")
+        container.setStyleSheet("#TrackHeaderContainer { background: transparent; }")
+        c_lay = QVBoxLayout(container)
+        c_lay.setContentsMargins(0, 0, 0, 0)
+        c_lay.setSpacing(0)
+
         self.headers: Dict[str, TrackHeaderWidget] = {}
+        total_h = 0
         for i, (track_id, name, h) in enumerate(TRACK_ROWS):
-            w = TrackHeaderWidget(track_id, name, tokens.LAYOUT[h], last=(i == len(TRACK_ROWS) - 1))
+            rh = tokens.LAYOUT[h]
+            total_h += rh
+            w = TrackHeaderWidget(track_id, name, rh, last=(i == len(TRACK_ROWS) - 1))
             w.flagToggled.connect(self.flagToggled)
-            lay.addWidget(w)
+            c_lay.addWidget(w)
             self.headers[track_id] = w
-        lay.addStretch(1)
+        c_lay.addSpacing(14)
+        c_lay.addStretch(1)
+        container.setMinimumHeight(total_h + 14)
+        self.tracks_scroll.setWidget(container)
+        lay.addWidget(self.tracks_scroll, 1)
+
+    def set_scroll_y(self, y: int) -> None:
+        sb = self.tracks_scroll.verticalScrollBar()
+        if sb.value() != y:
+            sb.setValue(y)
+
+    def wheelEvent(self, event) -> None:
+        dy = event.angleDelta().y()
+        if dy:
+            self.wheelScrolled.emit(dy)
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def retheme(self) -> None:
         self.setStyleSheet(f"#TrackHeaderColumn {{ background: {C('bg.surface')}; border: none;"

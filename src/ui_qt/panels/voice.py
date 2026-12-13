@@ -7,12 +7,14 @@
 import os
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -20,6 +22,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -31,7 +34,7 @@ from src.ui_qt import widgets as W
 from src.ui_qt.khmer_text import KhmerTextEdit
 from src.ui_qt.panels.ai import GOAL_CHIPS, _CHIP_QSS
 from src.ui_qt.panels.base import Panel
-from src.ui_qt.theme import fonts, tokens
+from src.ui_qt.theme import fonts, icons, tokens
 from src.utils.script_utils import get_tone_preset
 
 C = tokens.color
@@ -61,6 +64,85 @@ _INPUT_QSS = (
 )
 
 
+class CloneAudioCard(QFrame):
+    """Sleek audio-player card for a saved Clone voice (Play/Stop vector icon, Gender pill,
+    Duration badge, and Delete icon — zero emojis)."""
+    playToggled = Signal(str)    # voice_id
+    deleteClicked = Signal(str)  # voice_id
+
+    def __init__(self, voice_id: str, name: str, gender_short: str, duration: str,
+                 parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.voice_id = voice_id
+        self._playing = False
+        self.setObjectName("CloneAudioCard")
+        self.setFixedHeight(44)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 5, 6, 5)
+        lay.setSpacing(8)
+
+        self.play_btn = QToolButton()
+        self.play_btn.setFixedSize(28, 28)
+        self.play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_btn.setIconSize(QSize(13, 13))
+        self.play_btn.setToolTip("ចាក់ / ឈប់ស្តាប់សំឡេងដើម")
+        self.play_btn.clicked.connect(lambda: self.playToggled.emit(self.voice_id))
+        lay.addWidget(self.play_btn)
+
+        info_col = QVBoxLayout()
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(1)
+        self.name_lbl = W.elided_label(name, tokens.TYPE_SIZE["body"], 600, "text.primary")
+        meta_txt = f"{gender_short} · {duration}" if duration else gender_short
+        self.meta_lbl = W.label(meta_txt, 11, 400, "text.secondary")
+        info_col.addWidget(self.name_lbl)
+        info_col.addWidget(self.meta_lbl)
+        lay.addLayout(info_col, 1)
+
+        self.del_btn = QToolButton()
+        self.del_btn.setFixedSize(24, 24)
+        self.del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.del_btn.setIconSize(QSize(13, 13))
+        self.del_btn.setToolTip("លុបសំឡេង Clone នេះ")
+        self.del_btn.clicked.connect(lambda: self.deleteClicked.emit(self.voice_id))
+        lay.addWidget(self.del_btn)
+
+        self.retheme()
+
+    def set_playing(self, playing: bool) -> None:
+        self._playing = bool(playing)
+        self.retheme()
+
+    def retheme(self) -> None:
+        if self._playing:
+            self.setStyleSheet(
+                f"#CloneAudioCard {{ background: {C('accent.soft.bg')};"
+                f" border: 1px solid {C('accent')}; border-radius: {tokens.RADIUS['control']}px; }}"
+            )
+            self.play_btn.setIcon(icons.icon("pause", tokens.accent_on_color(), 13))
+            self.play_btn.setStyleSheet(
+                f"QToolButton {{ background: {C('accent')}; border: none; border-radius: 14px; }}"
+                f"QToolButton:hover {{ background: {C('accent.hover')}; }}"
+            )
+        else:
+            self.setStyleSheet(
+                f"#CloneAudioCard {{ background: {C('bg.surface')};"
+                f" border: 1px solid {C('border.subtle')}; border-radius: {tokens.RADIUS['control']}px; }}"
+                f"#CloneAudioCard:hover {{ background: {C('bg.hover')}; border-color: {C('border.strong')}; }}"
+            )
+            self.play_btn.setIcon(icons.icon("play", C("accent.soft.fg"), 13))
+            self.play_btn.setStyleSheet(
+                f"QToolButton {{ background: {C('accent.soft.bg')}; border: 1px solid {C('accent')}; border-radius: 14px; }}"
+                f"QToolButton:hover {{ background: {C('accent')}; }}"
+            )
+        self.del_btn.setIcon(icons.icon("delete", C("text.tertiary"), 13))
+        self.del_btn.setStyleSheet(
+            f"QToolButton {{ background: transparent; border: none; border-radius: 5px; }}"
+            f"QToolButton:hover {{ background: {C('danger.hover.bg')}; }}"
+        )
+
+
 class VoicePanel(Panel):
     voiceChanged = Signal(dict)                  # {"engine": ..., "voice_id": ..., "label": ..., "gender": ...}
     speedChanged = Signal(float)                 # 0.80 .. 1.50
@@ -79,6 +161,8 @@ class VoicePanel(Panel):
         self._syncing = False
         self._preview_busy = False
         self._clone_profiles: List[Dict[str, Any]] = []
+        self._clone_cards: Dict[str, CloneAudioCard] = {}
+        self._playing_voice_id: str = ""
         self._active_engine = "edge"
         self._staged_clone_path = ""
 
@@ -186,7 +270,9 @@ class VoicePanel(Panel):
         ca_lay.setContentsMargins(0, 0, 0, 0)
         ca_lay.setSpacing(6)
 
-        self.play_ref_btn = W.secondary_button("▶ ស្តាប់សំឡេងដើម", height=30)
+        self.play_ref_btn = W.secondary_button("ស្តាប់សំឡេងដើម", height=30)
+        self.play_ref_btn.setIcon(icons.icon("play", C("text.primary"), 13))
+        self.play_ref_btn.setIconSize(QSize(13, 13))
         self.play_ref_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.play_ref_btn.clicked.connect(self._on_play_clone_ref)
         ca_lay.addWidget(self.play_ref_btn, 1)
@@ -283,7 +369,9 @@ class VoicePanel(Panel):
         self.pick_audio_btn.clicked.connect(self._browse_clone_file)
         pick_row.addWidget(self.pick_audio_btn, 1)
 
-        self.play_staged_btn = W.secondary_button("▶ ស្តាប់ដើម", height=32)
+        self.play_staged_btn = W.secondary_button("ស្តាប់ដើម", height=32)
+        self.play_staged_btn.setIcon(icons.icon("play", C("text.primary"), 13))
+        self.play_staged_btn.setIconSize(QSize(13, 13))
         self.play_staged_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.play_staged_btn.setEnabled(False)
         self.play_staged_btn.clicked.connect(self._play_staged_file)
@@ -334,26 +422,49 @@ class VoicePanel(Panel):
         lay.addWidget(self.builder_status)
 
         lay.addWidget(W.divider(False))
+
+        # Sleek Now-Playing audio bar (hidden when idle, slides open with Stop pill while playing)
+        self.now_playing_bar = QFrame()
+        self.now_playing_bar.setObjectName("AudioNowPlayingBar")
+        np_lay = QHBoxLayout(self.now_playing_bar)
+        np_lay.setContentsMargins(10, 6, 8, 6)
+        np_lay.setSpacing(8)
+        self.np_dot = QLabel()
+        self.np_dot.setFixedSize(8, 8)
+        self.np_dot.setProperty("_theme_fixed", True)
+        self.np_dot.setStyleSheet("background: #22C55E; border-radius: 4px;")
+        np_lay.addWidget(self.np_dot)
+        self.np_label = W.elided_label("កំពុងចាក់សំឡេង...", tokens.TYPE_SIZE["meta"], 600, "text.primary")
+        np_lay.addWidget(self.np_label, 1)
+        self.stop_clone_btn = QPushButton("ឈប់")
+        self.stop_clone_btn.setIcon(icons.icon("pause", C("danger.fg"), 12))
+        self.stop_clone_btn.setIconSize(QSize(12, 12))
+        self.stop_clone_btn.setFixedHeight(24)
+        self.stop_clone_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stop_clone_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
+        self.stop_clone_btn.clicked.connect(self.stopAudioRequested)
+        np_lay.addWidget(self.stop_clone_btn)
+        self.now_playing_bar.hide()
+        lay.addWidget(self.now_playing_bar)
+
         cl_hdr = QHBoxLayout()
         cl_hdr.setContentsMargins(0, 0, 0, 0)
-        cl_hdr.addWidget(W.label("សំឡេង Clone ដែលមានស្រាប់ (ចុចដើម្បីស្តាប់)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        cl_hdr.addWidget(W.label("សំឡេង Clone ដែលមានស្រាប់", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
         cl_hdr.addStretch(1)
-        self.stop_clone_btn = W.ghost_button("⏹ ឈប់", height=24)
-        self.stop_clone_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.stop_clone_btn.clicked.connect(self.stopAudioRequested)
-        cl_hdr.addWidget(self.stop_clone_btn)
+        self.clone_count_lbl = W.label("0 សំឡេង", 11, 400, "text.tertiary")
+        cl_hdr.addWidget(self.clone_count_lbl)
         lay.addLayout(cl_hdr)
+
         self.clone_list = QListWidget()
-        self.clone_list.setMaximumHeight(110)
+        self.clone_list.setObjectName("VoiceCloneList")
+        self.clone_list.setMinimumHeight(110)
+        self.clone_list.setMaximumHeight(180)
+        self.clone_list.setSpacing(4)
+        self.clone_list.setFrameShape(QFrame.Shape.NoFrame)
         self.clone_list.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"]))
-        self.clone_list.setStyleSheet(
-            f"QListWidget {{ background: {C('bg.input')}; color: {C('text.primary')};"
-            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px; padding: 3px; }}"
-            f"QListWidget::item {{ padding: 5px 6px; border-radius: 4px; }}"
-            f"QListWidget::item:selected {{ background: {C('accent.soft.bg')}; }}"
-        )
         self.clone_list.itemClicked.connect(self._on_clone_list_clicked)
         lay.addWidget(self.clone_list)
+        self._style_clone_audio_ui()
 
         lay.addStretch(1)
         scroll.setWidget(content)
@@ -407,13 +518,51 @@ class VoicePanel(Panel):
             self.builder_status.setStyleSheet(f"color: {C('status.ready.fg')}; background: transparent;")
             self.builder_status.setText(success_msg)
 
+    def _style_clone_audio_ui(self) -> None:
+        self.now_playing_bar.setStyleSheet(
+            f"#AudioNowPlayingBar {{ background: {C('accent.soft.bg')};"
+            f" border: 1px solid {C('accent')}; border-radius: {tokens.RADIUS['control']}px; }}"
+        )
+        self.stop_clone_btn.setIcon(icons.icon("pause", C("danger.fg"), 12))
+        self.stop_clone_btn.setStyleSheet(
+            f"QPushButton {{ background: {C('toast.error.bg')}; color: {C('danger.fg')};"
+            f" border: 1px solid {C('danger.border')}; border-radius: 12px;"
+            f" padding: 0 10px; min-height: 24px; max-height: 24px; }}"
+            f"QPushButton:hover {{ background: {C('danger.hover.bg')}; border-color: {C('danger.hover.border')}; }}"
+        )
+        self.clone_list.setStyleSheet(
+            f"#VoiceCloneList {{ background: {C('bg.input')}; border: 1px solid {C('border.default')};"
+            f" border-radius: {tokens.RADIUS['card']}px; padding: 4px; outline: none; }}"
+            f"#VoiceCloneList::item {{ background: transparent; border: none; padding: 0; }}"
+        )
+        self.play_ref_btn.setIcon(icons.icon("play", C("text.primary"), 13))
+        self.play_staged_btn.setIcon(icons.icon("play", C("text.primary"), 13))
+
+    def set_playing_audio(self, playing: bool, display_name: str = "", voice_id: str = "") -> None:
+        self._playing_voice_id = voice_id if playing else ""
+        if playing:
+            self.np_label.set_full_text(f"កំពុងចាក់៖ {display_name or 'សំឡេងគំរូ'}")
+            self.now_playing_bar.show()
+        else:
+            self.now_playing_bar.hide()
+        for pid, card in self._clone_cards.items():
+            card.set_playing(playing and pid == voice_id)
+
+    def _toggle_card_play(self, voice_id: str) -> None:
+        if self._playing_voice_id == voice_id:
+            self.stopAudioRequested.emit()
+        else:
+            self.playCloneRefRequested.emit(voice_id)
+
     def refresh_clones(self, select_id: Optional[str] = None) -> None:
         self._syncing = True
         try:
             self.clone_combo.clear()
             self.clone_list.clear()
+            self._clone_cards.clear()
             self._clone_profiles = list(voice_manager.get_all() or [])
             has_clones = bool(self._clone_profiles)
+            self.clone_count_lbl.setText(f"{len(self._clone_profiles)} សំឡេង")
             if not has_clones:
                 self.clone_combo.addItem("មិនទាន់មានសំឡេង Clone (ចុច + Clone ថ្មី)", "")
             else:
@@ -426,9 +575,16 @@ class VoicePanel(Panel):
                     disp = f"{name} ({meta})"
                     pid = str(prof.get("id") or name)
                     self.clone_combo.addItem(disp, pid)
-                    item = QListWidgetItem(f"▶  {disp}")
+                    item = QListWidgetItem()
                     item.setData(Qt.ItemDataRole.UserRole, pid)
+                    item.setSizeHint(QSize(240, 48))
+                    card = CloneAudioCard(pid, name, g_short, dur)
+                    card.set_playing(pid == self._playing_voice_id)
+                    card.playToggled.connect(self._toggle_card_play)
+                    card.deleteClicked.connect(self.deleteCloneRequested)
                     self.clone_list.addItem(item)
+                    self.clone_list.setItemWidget(item, card)
+                    self._clone_cards[pid] = card
                 if select_id:
                     idx = self.clone_combo.findData(select_id)
                     if idx >= 0:
@@ -543,7 +699,7 @@ class VoicePanel(Panel):
     def _on_clone_list_clicked(self, item: QListWidgetItem) -> None:
         pid = str(item.data(Qt.ItemDataRole.UserRole) or "")
         if pid:
-            self.playCloneRefRequested.emit(pid)
+            self._toggle_card_play(pid)
 
     def _on_play_clone_ref(self) -> None:
         pid = str(self.clone_combo.currentData() or "")
@@ -611,11 +767,4 @@ class VoicePanel(Panel):
         for btn in self.goal_chip_buttons:
             btn.setStyleSheet(chip_qss)
         self.clone_name_input.setStyleSheet(input_qss)
-        self.clone_list.setStyleSheet(
-            f"#VoiceCloneList {{ background: {C('bg.input')}; color: {C('text.primary')};"
-            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['card']}px;"
-            f" padding: 4px; outline: none; }}"
-            f"#VoiceCloneList::item {{ padding: 6px 8px; border-radius: {tokens.RADIUS['control']}px; }}"
-            f"#VoiceCloneList::item:hover {{ background: {C('bg.hover')}; }}"
-            f"#VoiceCloneList::item:selected {{ background: {C('accent.soft.bg')}; color: {C('text.primary')}; }}"
-        )
+        self._style_clone_audio_ui()

@@ -61,6 +61,8 @@ class StudioExportRequest:
     profiles: Sequence[Mapping[str, Any]] = ()
     fonts_dir: str = ""
     ffmpeg: str = ""
+    extra_vf: Optional[str] = None
+    overlay_png: Optional[str] = None
 
 
 @dataclass
@@ -282,7 +284,8 @@ class StudioExport:
             bg_volume=float(project.timeline.track("orig_audio").gain),
             narration_volume=float(ex.get("voice_boost", 1.0)), ass_path=ass_path,
             quality=ex.get("quality", "original"), aspect=project.settings.get("canvas", {}).get("aspect", "original"),
-            hw_accel=ex.get("hw_accel", "auto"), fonts_dir=req.fonts_dir, ffmpeg=ffmpeg)
+            hw_accel=ex.get("hw_accel", "auto"), fonts_dir=req.fonts_dir, ffmpeg=ffmpeg,
+            extra_vf=req.extra_vf, overlay_png=req.overlay_png)
 
         def percent(frac: float, msg: str) -> None:
             cb.progress(0.85 + max(0.0, min(1.0, frac)) * 0.12, msg)

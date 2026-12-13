@@ -16,6 +16,7 @@ from src.core.constants import NARRATION_STYLES
 from src.core.timeline import Project
 from src.core.voice_manager import voice_manager
 from src.ui_qt import widgets as W
+from src.ui_qt.khmer_text import KhmerTextEdit
 from src.ui_qt.panels.base import Panel
 from src.ui_qt.theme import fonts, tokens
 from src.utils.script_utils import get_tone_preset
@@ -44,7 +45,9 @@ class VoicePanel(Panel):
     voiceChanged = Signal(dict)            # {"engine": ..., "voice_id": ..., "label": ...}
     speedChanged = Signal(float)           # 0.80 .. 1.50
     toneChanged = Signal(str)              # NARRATION_STYLES entry
+    goalChanged = Signal(str)              # synced project.generation["goal"]
     previewRequested = Signal(dict, float, str)  # (voice_dict, speed, pitch)
+    generateRequested = Signal()           # trigger AI script generation using goal & tone
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("សំឡេង (Voice)", "Neural", parent)
@@ -129,13 +132,37 @@ class VoicePanel(Panel):
         self.speed_slider.valueChanged.connect(self._on_speed_changed)
         lay.addWidget(self.speed_slider)
 
-        lay.addSpacing(4)
+        # 6. Video Goal (synced with AI tab & Project Inspector so AI stays accurate)
+        lay.addWidget(W.divider(False))
+        lay.addWidget(W.label("គោលបំណងនៃវីដេអូ (Video Goal)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
+        self.goal_edit.setPlaceholderText("សរសេរគោលបំណងវីដេអូ ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានច្បាស់ និងមិនងាយខុស...")
+        self.goal_edit.setMinimumHeight(72)
+        self.goal_edit.setMaximumHeight(110)
+        self.goal_edit.edited.connect(self._on_goal_edited)
+        lay.addWidget(self.goal_edit)
 
-        # 6. Live Voice Preview button
-        self.preview_btn = W.secondary_button("ស្តាប់គំរូសំឡេង (Preview Sample)", height=34)
+        lay.addStretch(1)
+
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+        # Pinned footer with Preview Sample & Generate AI Script
+        outer.addWidget(W.divider(False))
+        foot = QWidget()
+        foot.setStyleSheet("background: transparent;")
+        fl = QVBoxLayout(foot)
+        fl.setContentsMargins(16, 10, 16, 12)
+        fl.setSpacing(6)
+
+        self.preview_btn = W.secondary_button("ស្តាប់គំរូសំឡេង (Preview Sample)", height=32)
         self.preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.preview_btn.clicked.connect(self._on_preview_clicked)
-        lay.addWidget(self.preview_btn)
+        fl.addWidget(self.preview_btn)
+
+        self.generate_btn = W.primary_button("បង្កើតស្គ្រីប AI (Generate Script)", height=34)
+        self.generate_btn.clicked.connect(self.generateRequested)
+        fl.addWidget(self.generate_btn)
 
         self.status_label = W.label(
             "សំឡេង ពិសិដ្ឋ និង ស្រីមុំ ប្រើ Microsoft Edge Neural TTS ខ្មែរ។",
@@ -144,11 +171,8 @@ class VoicePanel(Panel):
             "text.secondary",
         )
         self.status_label.setWordWrap(True)
-        lay.addWidget(self.status_label)
-        lay.addStretch(1)
-
-        scroll.setWidget(content)
-        outer.addWidget(scroll)
+        fl.addWidget(self.status_label)
+        outer.addWidget(foot)
 
     # helpers ----------------------------------------------------------
     def refresh_clones(self) -> None:
@@ -190,7 +214,9 @@ class VoicePanel(Panel):
         engine = str(v.get("engine") or "edge")
         vid = str(v.get("voice_id") or "piseth")
         speed = float(p.settings.get("default_speed", 1.0) or 1.0)
-        tone = str((p.generation or {}).get("tone") or NARRATION_STYLES[0])
+        gen = p.generation or {}
+        tone = str(gen.get("tone") or NARRATION_STYLES[0])
+        goal = str(gen.get("goal") or "")
 
         self._syncing = True
         try:
@@ -210,6 +236,9 @@ class VoicePanel(Panel):
             t_idx = self.tone_combo.findText(tone)
             if t_idx >= 0:
                 self.tone_combo.setCurrentIndex(t_idx)
+
+            if self.goal_edit.text() != goal:
+                self.goal_edit.set_text(goal)
 
             slider_val = max(80, min(150, int(round(speed * 100))))
             self.speed_slider.setValue(slider_val)
@@ -252,6 +281,10 @@ class VoicePanel(Panel):
     def _on_tone_changed(self, tone: str) -> None:
         if not self._syncing:
             self.toneChanged.emit(tone)
+
+    def _on_goal_edited(self, text: str) -> None:
+        if not self._syncing:
+            self.goalChanged.emit(text)
 
     def _on_speed_changed(self, val: int) -> None:
         spd = round(val / 100.0, 2)

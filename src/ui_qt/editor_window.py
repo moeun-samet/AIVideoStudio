@@ -191,7 +191,12 @@ class EditorWindow(QMainWindow):
         self.voice_panel.voiceChanged.connect(self._set_voice)
         self.voice_panel.speedChanged.connect(self._set_speed)
         self.voice_panel.toneChanged.connect(self._set_tone)
+        self.voice_panel.goalChanged.connect(self._set_goal)
         self.voice_panel.previewRequested.connect(self._preview_voice)
+        self.voice_panel.generateRequested.connect(
+            lambda: self._generate_script(self.ai_panel.current_goal(), self.ai_panel.current_tone())
+        )
+        self.project_inspector.goalChanged.connect(self._set_goal)
         self.subtitle_panel.styleChanged.connect(self._set_subtitle_style)
         self.subtitle_panel.exportSrtRequested.connect(self._export_srt)
         self.export_panel.aspectChanged.connect(self._set_aspect)
@@ -413,12 +418,22 @@ class EditorWindow(QMainWindow):
 
     def _generate_script(self, goal: str, tone: str) -> None:
         p = self.doc.project
+        goal_clean = (goal or str((p.generation or {}).get("goal") or "")).strip()
+        if not goal_clean:
+            QMessageBox.information(
+                self,
+                "គោលបំណងនៃវីដេអូ (Video Goal)",
+                "សូមបញ្ចូល «គោលបំណងនៃវីដេអូ» ជាមុនសិន ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានត្រឹមត្រូវ និងមិនងាយខុស!",
+            )
+            self.project_inspector.goal_edit.setFocus()
+            return
         primary = timeline.primary_media(p)
         video_path = primary.path if (primary and primary.path and os.path.isfile(primary.path)) else ""
         duration_sec = max(10.0, timeline.timeline_length(p) / 1_000_000.0) if p.media else 30.0
-        topic = goal.strip() or p.title or "អត្ថាធិប្បាយវីដេអូ"
+        topic = goal_clean
 
         self.ai_panel.set_busy(True, "AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...")
+        self.voice_panel.generate_btn.setEnabled(False)
         self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai")
         cfg = self.config if isinstance(self.config, dict) else {}
 
@@ -467,17 +482,19 @@ class EditorWindow(QMainWindow):
 
         def on_done(items):
             self.preview.stop_processing()
+            self.voice_panel.generate_btn.setEnabled(True)
             self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបជោគជ័យ៖ {len(items)} ឃ្លា។")
             self.doc.do(
                 timeline.apply_generated_script,
                 items,
-                goal=goal,
+                goal=goal_clean,
                 tone=tone,
                 label="បង្កើតស្គ្រីប AI (Generate Script)",
             )
 
         def on_error(exc: Exception):
             self.preview.stop_processing()
+            self.voice_panel.generate_btn.setEnabled(True)
             self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបមិនបាន៖ {exc}")
             self._message("error", str(exc))
 

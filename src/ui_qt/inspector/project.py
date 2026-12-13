@@ -2,10 +2,12 @@
 original audio, the 2x2 segment-status tiles and a hint."""
 from typing import Dict, Optional
 
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from src.core import segment_status, timecode, timeline
 from src.core.timeline import Project
+from src.ui_qt.khmer_text import KhmerTextEdit
 from src.ui_qt.panels.base import Panel
 from src.ui_qt.theme import tokens
 from src.ui_qt import widgets as W
@@ -56,10 +58,22 @@ class InfoRow(QWidget):
 
 
 class ProjectInspector(Panel):
+    goalChanged = Signal(str)
+
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("គម្រោង (Project)", "", parent)
+        self._syncing = False
         self.header.meta.hide()
-        lay = QVBoxLayout(self.body)
+        outer = QVBoxLayout(self.body)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        content = QWidget()
+        content.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(content)
         lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(10)
         lay.addWidget(W.label("គម្រោង (Project)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
@@ -69,9 +83,18 @@ class ProjectInspector(Panel):
         self.orig = InfoRow("សំឡេងដើម")
         for row in (self.length, self.size, self.voice, self.orig):
             lay.addWidget(row)
-        lay.addSpacing(4)
+        lay.addSpacing(2)
         lay.addWidget(W.divider(False))
-        lay.addSpacing(4)
+        lay.addSpacing(2)
+        lay.addWidget(W.label("គោលបំណងនៃវីដេអូ (Video Goal)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
+        self.goal_edit.setPlaceholderText("បញ្ចូលគោលដៅវីដេអូ ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានច្បាស់...")
+        self.goal_edit.setFixedHeight(64)
+        self.goal_edit.edited.connect(self._on_goal_edited)
+        lay.addWidget(self.goal_edit)
+        lay.addSpacing(2)
+        lay.addWidget(W.divider(False))
+        lay.addSpacing(2)
         lay.addWidget(W.label("ស្ថានភាពឃ្លា (Segments)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
         grid = QGridLayout()
         grid.setSpacing(8)
@@ -85,6 +108,12 @@ class ProjectInspector(Panel):
         self.hint.setWordWrap(True)
         lay.addWidget(self.hint)
         lay.addStretch(1)
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+
+    def _on_goal_edited(self, text: str) -> None:
+        if not self._syncing:
+            self.goalChanged.emit(text)
 
     def update_project(self, p: Project, overflow: int = 0) -> None:
         """`overflow`: ready segments whose audio runs past their slot (from the timeline
@@ -93,6 +122,13 @@ class ProjectInspector(Panel):
         self.size.value.setText(size_text(p))
         self.voice.value.setText(voice_text(p))
         self.orig.value.setText(orig_audio_text(p))
+        goal = str((p.generation or {}).get("goal") or "")
+        self._syncing = True
+        try:
+            if self.goal_edit.text() != goal:
+                self.goal_edit.set_text(goal)
+        finally:
+            self._syncing = False
         counts = segment_status.status_counts(p)
         overflow = min(overflow, counts[segment_status.READY])
         counts[segment_status.READY] -= overflow

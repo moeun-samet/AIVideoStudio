@@ -30,12 +30,20 @@ def test_ai_panel_has_all_narration_tones_and_goal_chips(qtbot, tmp_path):
     assert tones == list(NARRATION_STYLES)
     assert "ចែករំលែក / ចំណេះដឹង (Sharing & Tips)" in tones
 
-    # Click the 2nd chip ("ចែករំលែក / គន្លឹះ")
+    # Click the 2nd chip ("ចែករំលែក / គន្លឹះ") -> syncs across AI, Voice, and Project Inspector
     ai.chip_buttons[1].click()
     assert "ចែករំលែក" in ai.current_goal()
     assert ai.current_tone() == "ចែករំលែក / ចំណេះដឹង (Sharing & Tips)"
     assert win.doc.project.generation.get("tone") == "ចែករំលែក / ចំណេះដឹង (Sharing & Tips)"
     assert "ចែករំលែក" in win.doc.project.generation.get("goal", "")
+    assert win.voice_panel.goal_edit.text() == ai.current_goal()
+    assert win.project_inspector.goal_edit.text() == ai.current_goal()
+
+    # Editing Video Goal inside VoicePanel syncs back to AI panel & Project Inspector
+    win.voice_panel.goal_edit.setPlainText("បង្រៀនប្រើប្រាស់កម្មវិធីថ្មី")
+    assert win.doc.project.generation.get("goal") == "បង្រៀនប្រើប្រាស់កម្មវិធីថ្មី"
+    assert win.ai_panel.current_goal() == "បង្រៀនប្រើប្រាស់កម្មវិធីថ្មី"
+    assert win.project_inspector.goal_edit.text() == "បង្រៀនប្រើប្រាស់កម្មវិធីថ្មី"
 
 
 def test_voice_panel_updates_default_voice_speed_and_inspector(qtbot, tmp_path):

@@ -28,7 +28,7 @@ meson_build freetype -Dbrotli=disabled -Dbzip2=disabled -Dharfbuzz=disabled -Dpn
 meson_build fribidi -Ddocs=false -Dbin=false -Dtests=false
 
 meson_build harfbuzz -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled \
-  -Dicu=disabled -Dcoretext=disabled -Dgdi=disabled -Ddirectwrite=disabled -Duniscribe=disabled \
+  -Dicu=disabled -Dcoretext=disabled -Dgdi=disabled -Ddirectwrite=disabled \
   -Dtests=disabled -Ddocs=disabled -Dintrospection=disabled -Dutilities=disabled -Dchafa=disabled \
   -Draster=disabled -Dvector=disabled -Dgpu=disabled -Dsubset=disabled
 

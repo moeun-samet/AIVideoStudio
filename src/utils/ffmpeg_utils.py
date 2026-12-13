@@ -27,9 +27,30 @@ def _bundled_imageio_ffmpeg() -> Optional[str]:
     return None
 
 
+from src.utils.khmer_render_check import KHMER_CHECK_TEXT, khmer_subtitle_check  # noqa: E402,F401
+
+
+FFMPEG_ENV = "AIVS_FFMPEG"
+CLI_NAME = "ffmpeg.exe" if IS_WINDOWS else "ffmpeg"
+
+
+def bundled_ffmpeg_cli() -> Optional[str]:
+    """Our own FFmpeg program in a frozen build (tools/ffmpeg, P1-1c), if this build has one."""
+    if not getattr(sys, "frozen", False):
+        return None
+    from src.core import paths
+    for base in (paths.BUNDLE_DIR, paths.BUNDLE_DIR.parent / "Frameworks"):
+        exe = Path(base) / "tools" / CLI_NAME
+        if exe.is_file():
+            return ensure_executable(str(exe))
+    return None
+
+
 def get_ffmpeg_binary() -> str:
     """Finds ffmpeg. Search order:
-    - frozen macOS/Linux build: the bundled imageio-ffmpeg binary first (a Finder-launched .app
+    - AIVS_FFMPEG, when set to an existing file (tests, our own CLI build during development);
+    - frozen build: our own FFmpeg program (tools/ffmpeg) when bundled;
+    - frozen macOS/Linux build: the bundled imageio-ffmpeg binary (a Finder-launched .app
       has a minimal PATH, and the bundled build is the one we tested);
     - PATH, then Homebrew / common install locations;
     - project-local and common Windows paths (original Windows order, unchanged);
@@ -37,6 +58,16 @@ def get_ffmpeg_binary() -> str:
     global _FFMPEG_BIN_CACHE
     if _FFMPEG_BIN_CACHE and os.path.isfile(_FFMPEG_BIN_CACHE):
         return _FFMPEG_BIN_CACHE
+
+    override = os.environ.get(FFMPEG_ENV)
+    if override and os.path.isfile(override):
+        _FFMPEG_BIN_CACHE = override
+        return override
+
+    exe = bundled_ffmpeg_cli()
+    if exe:
+        _FFMPEG_BIN_CACHE = exe
+        return exe
 
     if getattr(sys, "frozen", False) and not IS_WINDOWS:
         exe = _bundled_imageio_ffmpeg()

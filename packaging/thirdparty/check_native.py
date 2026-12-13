@@ -1,6 +1,7 @@
 """Licence gate and load test for the player's native libraries (plan 5.5, T-L5).
 
     python packaging/thirdparty/check_native.py <lib dir> [--json report.json]
+    python packaging/thirdparty/check_native.py --cli <ffmpeg program> [--json report.json]
 
 Fails (exit 1) unless:
 - libavcodec reports an LGPL licence and was not configured with --enable-gpl/--enable-nonfree;
@@ -8,6 +9,12 @@ Fails (exit 1) unless:
 - libmpv plays av://lavfi:testsrc=d=1 to the end with vo=null and ao=null;
 - on macOS every library links only to @rpath, /usr/lib or /System, and targets macOS 12 or
   earlier.
+With --cli it checks our FFmpeg program instead (P1-1c). It fails unless:
+- `-version` shows the pinned FFmpeg tag, --enable-gpl and libx264, and no --enable-nonfree
+  (a nonfree build may not be distributed at all);
+- the encoders and filters export, proxies and the mix use are present;
+- it renders a Khmer ASS line with libass and the bundled Hanuman font;
+- on macOS it links only /usr/lib and /System and targets macOS 12 or earlier.
 Plain ctypes, so it runs before (and without) python-mpv or the app.
 """
 import ctypes
@@ -64,6 +71,80 @@ def link_problems(name: str, otool_L: str, otool_l: str):
     m = re.search(r"minos (\S+)", otool_l) or re.search(r"cmd LC_VERSION_MIN_MACOSX.*?\n.*?version (\S+)", otool_l, re.S)
     if not m or _macos_version(m.group(1)) > MACOS_MIN:
         problems.append(f"{name} targets macOS {m.group(1) if m else '?'}, not 12.0")
+    return problems
+
+
+CLI_ENCODERS = {"all": ("libx264", "aac", "pcm_s16le"),
+                "darwin": ("h264_videotoolbox",),
+                "win32": ("h264_nvenc", "h264_qsv", "h264_amf")}
+CLI_FILTERS = ("ass", "subtitles", "overlay", "pad", "crop", "scale", "fps", "tile", "split", "boxblur",
+               "amix", "asplit", "sidechaincompress", "atempo", "dynaudnorm", "alimiter", "acompressor",
+               "silenceremove", "afade", "aresample", "volume")
+
+
+def _names(listing: str):
+    """Names from `ffmpeg -encoders` / `-filters` (second column after the flags)."""
+    out = set()
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and re.fullmatch(r"[A-Z.|]{2,6}", parts[0]):
+            out.add(parts[1])
+    return out
+
+
+def cli_problems(version_out: str, encoders_out: str, filters_out: str, tag: str, platform: str):
+    """What is wrong with an FFmpeg program for export, from its -version/-encoders/-filters."""
+    problems = []
+    first = version_out.splitlines()[0] if version_out.strip() else ""
+    m = re.match(r"ffmpeg version (\S+)", first)
+    if not m or m.group(1) not in (tag, tag.lstrip("nv")):
+        problems.append(f"ffmpeg version is {m.group(1) if m else first!r}, pinned {tag}")
+    conf = re.search(r"^\s*configuration:(.*)$", version_out, re.M)
+    flags = conf.group(1).split() if conf else []
+    for flag in ("--enable-gpl", "--enable-libx264", "--enable-libass"):
+        if flag not in flags:
+            problems.append(f"ffmpeg not configured with {flag}")
+    if "--enable-nonfree" in flags:
+        problems.append("ffmpeg configured with --enable-nonfree: may not be distributed")
+    encoders = _names(encoders_out)
+    for enc in CLI_ENCODERS["all"] + CLI_ENCODERS.get(platform, ()):
+        if enc not in encoders:
+            problems.append(f"encoder {enc} missing")
+    filters = _names(filters_out)
+    problems += [f"filter {f} missing" for f in CLI_FILTERS if f not in filters]
+    return problems
+
+
+def check_cli(exe, report, pins_path=None):
+    import tomllib
+    pins_path = pins_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "pins.toml")
+    with open(pins_path, "rb") as f:
+        tag = tomllib.load(f)["ffmpeg"]["tag"]
+
+    def run(*args):
+        return subprocess.run([exe, "-hide_banner", *args], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60).stdout
+
+    version = subprocess.run([exe, "-version"], capture_output=True, text=True, timeout=60).stdout
+    report["cli_version"] = version.splitlines()[0] if version else ""
+    problems = cli_problems(version, run("-encoders"), run("-filters"), tag, sys.platform)
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    sys.path.insert(0, root)
+    try:
+        from src.utils.khmer_render_check import khmer_subtitle_check
+        khmer = khmer_subtitle_check(exe, os.path.join(root, "assets", "fonts"))
+    finally:
+        sys.path.remove(root)
+    report["khmer_lit_pixels"] = khmer["lit"]
+    if khmer["error"] or khmer["lit"] < 200:
+        problems.append(f"Khmer ASS line not rendered: {khmer['error'] or str(khmer['lit']) + ' pixels'}")
+    if sys.platform == "darwin":
+        name = os.path.basename(exe)
+        out = subprocess.run(["otool", "-L", exe], capture_output=True, text=True, check=True).stdout
+        load = subprocess.run(["otool", "-l", exe], capture_output=True, text=True, check=True).stdout
+        report["links"] = {name: [line.split()[0] for line in out.splitlines()[1:] if line.strip()]}
+        problems += link_problems(name, out, load)
+        problems += [f"{name} links to {d}" for d in report["links"][name] if d.startswith("@rpath/")]
     return problems
 
 
@@ -170,19 +251,29 @@ def main(argv):
     if len(argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
+    if argv[1] == "--cli":
+        return finish(argv, {"cli": os.path.abspath(argv[2])}, lambda r: check_cli(r["cli"], r),
+                      lambda r: f"ffmpeg program: {r.get('cli_version', '?')} | Khmer pixels: "
+                                f"{r.get('khmer_lit_pixels', 0)}")
     lib_dir = os.path.abspath(argv[1])
     report = {"lib_dir": lib_dir}
     problems = check_ffmpeg(lib_dir, report)
     if sys.platform == "darwin":
         problems += check_macos_links(lib_dir, report)
     problems += check_mpv(lib_dir, report)
+    return finish(argv, report, lambda r: problems,
+                  lambda r: f"ffmpeg: {r.get('ffmpeg_license')} | mpv: {r.get('mpv_version', '?')} "
+                            f"| played: {r.get('play_end_reason') == MPV_END_FILE_REASON_EOF}")
+
+
+def finish(argv, report, check, summary):
+    problems = check(report)
     report["problems"] = problems
     report["ok"] = not problems
     if "--json" in argv:
         with open(argv[argv.index("--json") + 1], "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
-    print(f"ffmpeg: {report.get('ffmpeg_license')} | mpv: {report.get('mpv_version', '?')} "
-          f"| played: {report.get('play_end_reason') == MPV_END_FILE_REASON_EOF}")
+    print(summary(report))
     for p in problems:
         print(f"FAIL: {p}", file=sys.stderr)
     print("native check: ok" if not problems else "native check: FAILED")

@@ -157,6 +157,12 @@ def run_smoke_test(out_path: str = "") -> int:
         report["ffmpeg"] = {"path": ff, "version": first}
         if res.returncode != 0 or not first.startswith("ffmpeg version"):
             errors.append(f"ffmpeg -version failed (rc={res.returncode})")
+        # Subtitles burn in through libass: a Khmer line must render (plan 8.3)
+        from src.utils.ffmpeg_utils import bundled_ffmpeg_cli, khmer_subtitle_check
+        khmer = khmer_subtitle_check(ff, paths.ASSETS_DIR / "fonts")
+        report["ffmpeg"].update({"own_build": ff == bundled_ffmpeg_cli(), "khmer_pixels": khmer["lit"]})
+        if khmer["error"] or khmer["lit"] < 200:
+            errors.append(f"ffmpeg did not render a Khmer subtitle line: {khmer['error'] or khmer['lit']}")
         enc = detect_hardware_encoder()
         report["encoder"] = {"codec": enc.get("codec"), "label": enc.get("label")}
 

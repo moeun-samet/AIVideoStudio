@@ -37,6 +37,10 @@ FAKE_PROBES = {
         "ffmpeg version 9.0 Copyright (c) 2000-2026 the FFmpeg developers\n"
         "configuration: --enable-gpl --enable-libx264\n"),
 }
+FAKE_PROBES["ffmpeg_own"] = lambda: {**FAKE_PROBES["ffmpeg"](), "source_url": mn.probe_pin("ffmpeg")["source_url"]}
+# which FFmpeg program the build bundles, fixed so results do not depend on a local build
+IMAGEIO = {"ffmpeg_cli": lambda: False, "imageio_ffmpeg": lambda: True}
+OWN_CLI = {"ffmpeg_cli": lambda: True, "imageio_ffmpeg": lambda: False}
 
 
 def _meta(**fields):
@@ -174,7 +178,7 @@ def test_gate_fails_on_spec_without_py_collection(tmp_path):
 # ---------------------------------------------------------------- the real dependency set
 @pytest.fixture(scope="module")
 def report():
-    return mn.collect(probes=FAKE_PROBES)
+    return mn.collect(probes=FAKE_PROBES, conditions=IMAGEIO)
 
 
 def test_current_dependencies_pass_the_gate(report):
@@ -193,7 +197,7 @@ def test_manifest_components_present(report):
 def test_generator_is_deterministic(tmp_path, report):
     a, b = tmp_path / "a", tmp_path / "b"
     mn.write_outputs(report, a)
-    mn.write_outputs(mn.collect(probes=FAKE_PROBES), b)
+    mn.write_outputs(mn.collect(probes=FAKE_PROBES, conditions=IMAGEIO), b)
     files_a = sorted(p.relative_to(a) for p in a.rglob("*") if p.is_file())
     files_b = sorted(p.relative_to(b) for p in b.rglob("*") if p.is_file())
     assert files_a == files_b
@@ -278,9 +282,9 @@ def test_pin_versions_and_exact_sources():
 
 
 def test_native_libraries_are_listed_only_when_bundled():
-    without = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: False})
+    without = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: False, **IMAGEIO})
     assert not {c.name for c in without.components} & set(NATIVE)
-    with_ = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: True})
+    with_ = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: True, **IMAGEIO})
     by = {c.name: c for c in with_.components}
     assert set(NATIVE) <= set(by) and with_.problems == without.problems == []
     mpv = by["libmpv"]
@@ -352,3 +356,31 @@ def test_a_stale_override_is_reported_when_everything_is_installed(tmp_path):
     assert "override for 'qtdep' matches no bundled package" in report.problems
     report = _collect_with(tmp_path, {"basepkg": (), "qtpkg": ("qtdep",), "qtdep": ()}, QT_OVERRIDE)
     assert not [p for p in report.problems if "override" in p]
+
+
+def test_our_ffmpeg_program_lists_its_static_parts():
+    report = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: False, **OWN_CLI})
+    assert report.problems == []
+    by = {c.name: c for c in report.components}
+    ff = by["FFmpeg (program)"]
+    assert mn.probe_pin("ffmpeg")["source_url"] == ff.source_url and "74e4393595cf" in ff.source_url
+    assert "imageio" not in ff.notes and "third-party-sources" in ff.notes and ff.allow_gpl
+    x264 = by["x264"]
+    assert (x264.license, x264.version) == ("GPL-2.0-or-later", "0.165 (stable, b35605ac)")
+    assert "b35605ace3ddf7c1a5d67a2eb553f034aef41d55" in x264.source_url
+    # linked into the program even when the build has no libmpv
+    assert {"libass", "HarfBuzz", "FriBidi", "FreeType"} <= set(by)
+    assert "libmpv" not in by
+    imageio = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: False, **IMAGEIO})
+    names = [c.name for c in imageio.components]
+    assert names.count("FFmpeg (program)") == 1 and "x264" not in names
+    assert "imageio" in {c.name: c for c in imageio.components}["FFmpeg (program)"].notes
+
+
+def test_own_cli_is_found_where_the_spec_takes_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("AIVS_FFMPEG_CLI", str(tmp_path / "ffmpeg"))
+    assert mn.own_ffmpeg_cli() is None
+    (tmp_path / "ffmpeg").write_bytes(b"\0")
+    assert mn.own_ffmpeg_cli() == tmp_path / "ffmpeg"
+    spec = SPEC_FILE.read_text(encoding="utf-8")
+    assert 'os.environ.get("AIVS_FFMPEG_CLI")' in spec and '"tools"' in spec

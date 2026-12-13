@@ -12,73 +12,9 @@
 # those steps on top of an earlier run (local iteration).
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
-THIRDPARTY="$(dirname "$HERE")"
-WORK="$(mkdir -p "${1:-build/thirdparty-macos}" && cd "${1:-build/thirdparty-macos}" && pwd)"
-OUT="$(mkdir -p "${2:-$WORK/out}" && cd "${2:-$WORK/out}" && pwd)"
-PY="${PYTHON:-python3}"
-PY_BIN="$(dirname "$("$PY" -c 'import sys; print(sys.executable)')")"
-export PATH="$PY_BIN:$PATH"                       # meson, ninja and pkg-config from that python
+source "$(cd "$(dirname "$0")" && pwd)/common.sh"
 
-export MACOSX_DEPLOYMENT_TARGET=12.0
-ARCH=arm64
-PREFIX="$WORK/prefix"
-SRC="$WORK/src"
-BUILD="$WORK/build"
-JOBS="$(sysctl -n hw.ncpu)"
-MINFLAGS="-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -arch $ARCH"
-export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
-unset PKG_CONFIG_PATH
-export CFLAGS="$MINFLAGS" CXXFLAGS="$MINFLAGS" LDFLAGS="$MINFLAGS"
-mkdir -p "$PREFIX" "$SRC" "$BUILD"
-
-pin() { "$PY" "$THIRDPARTY/pins.py" "$1" "$2"; }
-want() { [ -z "${ONLY:-}" ] || [[ " $ONLY " == *" $1 "* ]]; }
-
-fetch() {
-  local name="$1" url tag commit subs dir="$SRC/$1"
-  url="$(pin "$name" url)"; tag="$(pin "$name" tag)"; commit="$(pin "$name" commit)"; subs="$(pin "$name" submodules)"
-  if [ -d "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ]; then
-    git -C "$dir" reset -q --hard
-    apply_patches "$name"
-    return
-  fi
-  rm -rf "$dir"
-  echo "== fetch $name $tag"
-  if [ "$subs" = "true" ]; then
-    git clone -q --depth 1 --branch "$tag" --recurse-submodules --shallow-submodules "$url" "$dir"
-  else
-    git clone -q --depth 1 --branch "$tag" "$url" "$dir"
-  fi
-  local got; got="$(git -C "$dir" rev-parse HEAD)"
-  if [ "$got" != "$commit" ]; then
-    echo "error: $name $tag is $got, pinned $commit" >&2
-    exit 1
-  fi
-  apply_patches "$name"
-}
-
-# Our patches, published with the sources (packaging/thirdparty/patches/<name>/*.patch).
-apply_patches() {
-  local p
-  for p in "$THIRDPARTY/patches/$1"/*.patch; do
-    [ -e "$p" ] || continue
-    echo "== patch $1 $(basename "$p")"
-    git -C "$SRC/$1" apply "$p"
-  done
-}
-
-meson_build() {
-  local name="$1"; shift
-  want "$name" || return 0
-  echo "== build $name"
-  rm -rf "$BUILD/$name"
-  meson setup "$BUILD/$name" "$SRC/$name" --prefix="$PREFIX" --libdir=lib --buildtype=release \
-    -Ddefault_library=shared -Db_ndebug=true "$@"
-  ninja -C "$BUILD/$name" -j "$JOBS" install
-}
-
-for name in $("$PY" "$THIRDPARTY/pins.py" --names); do fetch "$name"; done
+for name in freetype fribidi harfbuzz libass ffmpeg libplacebo mpv; do fetch "$name"; done
 
 meson_build freetype -Dbrotli=disabled -Dbzip2=disabled -Dharfbuzz=disabled -Dpng=disabled \
   -Dzlib=system -Dtests=disabled
@@ -150,7 +86,7 @@ done
 {
   echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(sw_vers -productName) $(sw_vers -productVersion) $(uname -m)"
   echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET"
-  for name in $("$PY" "$THIRDPARTY/pins.py" --names); do
+  for name in freetype fribidi harfbuzz libass ffmpeg libplacebo mpv; do
     echo "$name $(pin "$name" tag) $(pin "$name" commit)"
   done
 } > "$OUT/build-info.txt"

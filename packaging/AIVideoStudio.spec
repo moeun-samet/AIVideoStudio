@@ -79,15 +79,24 @@ for pkg in ("customtkinter", "edge_tts", "certifi"):
     binaries += b
     hiddenimports += h
 
-# imageio-ffmpeg ships ffmpeg as package data; move it to binaries so it is
-# placed/signed as an executable (required for macOS notarization).
+# FFmpeg program. Our own build (packaging/thirdparty, P1-1c) goes to tools/ when it exists
+# (AIVS_FFMPEG_CLI or the default build output); the app prefers it. Otherwise the
+# imageio-ffmpeg binary is bundled, as before. make_notices.py uses the same rule.
+FFMPEG_CLI = Path(os.environ.get("AIVS_FFMPEG_CLI") or
+                  ROOT / "build" / ("thirdparty-windows/out/tools/ffmpeg.exe" if IS_WIN
+                                    else "thirdparty-macos/out/tools/ffmpeg"))
 d, b, h = collect_all("imageio_ffmpeg")
 ffmpeg_files = [(src, dst) for (src, dst) in d if re.search(r"[/\\]binaries[/\\]ffmpeg", src)]
 datas += [x for x in d if x not in ffmpeg_files]
-binaries += b + ffmpeg_files
+binaries += b
 hiddenimports += h
-if not ffmpeg_files:
-    raise SystemExit("imageio-ffmpeg binary not found: pip install imageio-ffmpeg in the build env")
+if FFMPEG_CLI.is_file():
+    binaries.append((str(FFMPEG_CLI), "tools"))
+elif ffmpeg_files:
+    # placed/signed as an executable (required for macOS notarization)
+    binaries += ffmpeg_files
+else:
+    raise SystemExit("no FFmpeg program: build packaging/thirdparty or pip install imageio-ffmpeg")
 
 # ---------------------------------------------------------------- the Qt editor (beta)
 # Bundled when the build env has PySide6 (requirements-qt.txt): then our own LGPL libmpv must
@@ -140,6 +149,11 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+if FFMPEG_CLI.is_file():
+    # PyInstaller's own imageio-ffmpeg hook collects its binary too; ours replaces it
+    imageio_bin = re.compile(r"imageio_ffmpeg[/\\]binaries[/\\]ffmpeg")
+    a.binaries = [x for x in a.binaries if not imageio_bin.search(x[0])]
+    a.datas = [x for x in a.datas if not imageio_bin.search(x[0])]
 pyz = PYZ(a.pure)
 
 # ---------------------------------------------------------------- Windows version resource

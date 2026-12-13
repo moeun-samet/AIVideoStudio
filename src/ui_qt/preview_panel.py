@@ -1,17 +1,19 @@
 """Preview area (plan 4.2): the frame (drop zone while the project has no media) and the
 transport bar. The player's picture (libmpv, P1-5) sits inside the frame at the canvas
 aspect; without a player the frame stays black and a banner says why."""
+import json
 import math
 import os
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QStackedLayout,
                                QToolButton, QVBoxLayout, QWidget)
 
 from src.core import timecode
 from src.ui_qt.document import is_video_path
+from src.ui_qt.panels.edit_video import MIME_VIDEO_ITEM
 from src.ui_qt.theme import fonts, icons, tokens
 from src.ui_qt import widgets as W
 
@@ -224,6 +226,199 @@ class ScanOverlay(QWidget):
         p.end()
 
 
+def _parse_rgba(text: str) -> QColor:
+    s = str(text or "").strip()
+    if s.startswith("rgba(") and s.endswith(")"):
+        parts = [p.strip() for p in s[5:-1].split(",")]
+        if len(parts) == 4:
+            try:
+                r, g, b = int(float(parts[0])), int(float(parts[1])), int(float(parts[2]))
+                a = float(parts[3])
+                alpha = int(round(a * 255)) if a <= 1.0 else int(a)
+                return QColor(r, g, b, max(0, min(255, alpha)))
+            except ValueError:
+                pass
+    c = QColor(s)
+    return c if c.isValid() else QColor(15, 15, 22, 185)
+
+
+class VideoCanvasOverlay(QWidget):
+    """Interactive layer over the video frame: accepts dragged text/filter cards from Edit Video
+    and lets the user click, drag-to-move, or delete text overlays directly on the video."""
+    itemDropped = Signal(dict, float, float)      # (payload, norm_x, norm_y)
+    overlayMoved = Signal(str, float, float)      # (overlay_id, norm_x, norm_y)
+    overlayDeleted = Signal(str)                  # overlay_id
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._overlays: List[Dict[str, Any]] = []
+        self._rects: Dict[str, QRectF] = {}
+        self._del_rects: Dict[str, QRectF] = {}
+        self._selected_id: Optional[str] = None
+        self._dragging_id: Optional[str] = None
+        self._drag_offset = QPointF(0, 0)
+        self._drop_hover = False
+
+    def set_overlays(self, overlays: List[Dict[str, Any]]) -> None:
+        self._overlays = [dict(o) for o in (overlays or [])]
+        ids = {o.get("id") for o in self._overlays}
+        if self._selected_id not in ids:
+            self._selected_id = None
+        self.update()
+
+    # Drag & drop from EditVideoPanel ----------------------------------
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasFormat(MIME_VIDEO_ITEM):
+            event.acceptProposedAction()
+            self._drop_hover = True
+            self.update()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, _event) -> None:
+        self._drop_hover = False
+        self.update()
+
+    def dropEvent(self, event) -> None:
+        self._drop_hover = False
+        self.update()
+        if not event.mimeData().hasFormat(MIME_VIDEO_ITEM):
+            event.ignore()
+            return
+        try:
+            raw = bytes(event.mimeData().data(MIME_VIDEO_ITEM)).decode("utf-8")
+            payload = json.loads(raw)
+        except Exception:
+            event.ignore()
+            return
+        pos = event.position()
+        nx = max(0.08, min(0.92, pos.x() / max(1.0, float(self.width()))))
+        ny = max(0.08, min(0.92, pos.y() / max(1.0, float(self.height()))))
+        event.acceptProposedAction()
+        self.itemDropped.emit(payload, nx, ny)
+
+    # Direct manipulation on canvas ------------------------------------
+    def mousePressEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mousePressEvent(event)
+        pt = event.position()
+        # Check red delete badge first
+        if self._selected_id and self._selected_id in self._del_rects:
+            if self._del_rects[self._selected_id].contains(pt):
+                oid = self._selected_id
+                self._selected_id = None
+                self.overlayDeleted.emit(oid)
+                self.update()
+                return
+        # Hit test overlays top-to-bottom
+        for ov in reversed(self._overlays):
+            oid = ov.get("id")
+            r = self._rects.get(oid)
+            if r is not None and r.contains(pt):
+                self._selected_id = oid
+                self._dragging_id = oid
+                self._drag_offset = pt - r.center()
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                self.update()
+                return
+        self._selected_id = None
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._dragging_id:
+            pt = event.position() - self._drag_offset
+            nx = max(0.06, min(0.94, pt.x() / max(1.0, float(self.width()))))
+            ny = max(0.06, min(0.94, pt.y() / max(1.0, float(self.height()))))
+            for ov in self._overlays:
+                if ov.get("id") == self._dragging_id:
+                    ov["x"] = nx
+                    ov["y"] = ny
+                    break
+            self.update()
+            return
+        # Hover cursor over overlays
+        pt = event.position()
+        hit = any(r.contains(pt) for r in self._rects.values())
+        self.setCursor(Qt.CursorShape.OpenHandCursor if hit else Qt.CursorShape.ArrowCursor)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._dragging_id and event.button() == Qt.MouseButton.LeftButton:
+            oid = self._dragging_id
+            self._dragging_id = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            for ov in self._overlays:
+                if ov.get("id") == oid:
+                    self.overlayMoved.emit(oid, float(ov["x"]), float(ov["y"]))
+                    break
+            return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _e) -> None:
+        w, h = self.width(), self.height()
+        if w <= 10 or h <= 10:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self._rects.clear()
+        self._del_rects.clear()
+
+        scale = max(0.55, min(1.3, w / 680.0))
+        for ov in self._overlays:
+            oid = str(ov.get("id") or "")
+            txt = str(ov.get("text") or "")
+            if not txt:
+                continue
+            px = max(12, int(round(int(ov.get("font_size", 26)) * scale)))
+            f = fonts.km_font(px, 700)
+            p.setFont(f)
+            fm = p.fontMetrics()
+            tw = fm.horizontalAdvance(txt)
+            th = fm.height()
+            pad_x, pad_y = int(14 * scale), int(7 * scale)
+            bw, bh = min(w - 20, tw + pad_x * 2), th + pad_y * 2
+            cx = float(ov.get("x", 0.5)) * w
+            cy = float(ov.get("y", 0.25)) * h
+            rx = max(6.0, min(w - bw - 6.0, cx - bw / 2.0))
+            ry = max(6.0, min(h - bh - 6.0, cy - bh / 2.0))
+            rect = QRectF(rx, ry, bw, bh)
+            self._rects[oid] = rect
+
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(_parse_rgba(ov.get("bg", "rgba(15,15,22,0.72)")))
+            radius = bh / 2.0 if ov.get("style") in ("badge", "cta") else 8.0
+            p.drawRoundedRect(rect, radius, radius)
+
+            p.setPen(QColor(str(ov.get("color") or "#FFFFFF")))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, txt)
+
+            if oid == self._selected_id:
+                p.setPen(QPen(QColor("#FFFFFF"), 1.6, Qt.PenStyle.DashLine))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), radius + 2, radius + 2)
+                # Red × delete handle at top-right
+                dr = QRectF(rect.right() - 8, rect.top() - 10, 18, 18)
+                self._del_rects[oid] = dr
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#EF4444"))
+                p.drawEllipse(dr)
+                p.setPen(QPen(QColor("#FFFFFF"), 1.8))
+                p.drawLine(dr.left() + 5, dr.top() + 5, dr.right() - 5, dr.bottom() - 5)
+                p.drawLine(dr.right() - 5, dr.top() + 5, dr.left() + 5, dr.bottom() - 5)
+
+        if self._drop_hover:
+            p.fillRect(self.rect(), QColor(109, 93, 252, 36))
+            p.setPen(QPen(QColor("#A99FFF"), 2.5, Qt.PenStyle.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(self.rect().adjusted(6, 6, -6, -6), 8, 8)
+            p.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"], 600))
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "ទម្លាក់ទីនេះដើម្បីដាក់លើវីដេអូ")
+
+        p.end()
+
+
 class FramePlaceholder(QWidget):
     """The canvas-shaped preview frame (black), holding the player's picture when there is one."""
 
@@ -231,6 +426,7 @@ class FramePlaceholder(QWidget):
         super().__init__(parent)
         self.aspect = (16, 9)
         self.view: Optional[QWidget] = None
+        self.canvas_overlay = VideoCanvasOverlay(self)
         self.scan_overlay = ScanOverlay(self)
 
     def set_view(self, view: QWidget) -> None:
@@ -238,6 +434,7 @@ class FramePlaceholder(QWidget):
         view.setParent(self)
         self._place()
         view.show()
+        self.canvas_overlay.raise_()
         self.scan_overlay.raise_()
 
     def set_canvas(self, w: int, h: int) -> None:
@@ -249,6 +446,8 @@ class FramePlaceholder(QWidget):
         rect = self.frame_rect()
         if self.view is not None:
             self.view.setGeometry(*rect)
+        self.canvas_overlay.setGeometry(*rect)
+        self.canvas_overlay.raise_()
         self.scan_overlay.setGeometry(*rect)
         self.scan_overlay.raise_()
 
@@ -353,6 +552,9 @@ class TransportBar(QFrame):
 class PreviewPanel(QFrame):
     importRequested = Signal()
     filesDropped = Signal(list)
+    videoItemDropped = Signal(dict, float, float)
+    overlayMoved = Signal(str, float, float)
+    overlayDeleted = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -383,6 +585,9 @@ class PreviewPanel(QFrame):
         e.addStretch(1)
         self.stack.addWidget(empty)
         self.frame = FramePlaceholder()
+        self.frame.canvas_overlay.itemDropped.connect(self.videoItemDropped)
+        self.frame.canvas_overlay.overlayMoved.connect(self.overlayMoved)
+        self.frame.canvas_overlay.overlayDeleted.connect(self.overlayDeleted)
         self.stack.addWidget(self.frame)
         lay.addWidget(self.stage, 1)
         self.transport = TransportBar()
@@ -400,6 +605,9 @@ class PreviewPanel(QFrame):
         self.stack.setCurrentIndex(1 if has_media else 0)
         self.frame.set_canvas(*canvas)
         self.transport.set_time(0, total_us)
+
+    def set_overlays(self, overlays: List[Dict[str, Any]]) -> None:
+        self.frame.canvas_overlay.set_overlays(overlays)
 
     def start_processing(self, message: str, theme: str = "ai") -> None:
         self.frame.scan_overlay.start(message, theme=theme)

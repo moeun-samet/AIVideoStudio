@@ -24,11 +24,11 @@ from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
 from src.ui_qt.panels.ai import AiPanel
 from src.ui_qt.panels.base import PlaceholderPanel
+from src.ui_qt.panels.edit_video import EditVideoPanel
 from src.ui_qt.panels.export import ExportPanel
 from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
 from src.ui_qt.panels.script import ScriptPanel
-from src.ui_qt.panels.subtitle import SubtitlePanel
 from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.prefs import EditorPrefs
@@ -114,14 +114,15 @@ class EditorWindow(QMainWindow):
         self.script_panel = ScriptPanel()
         self.ai_panel = AiPanel()
         self.voice_panel = VoicePanel()
-        self.subtitle_panel = SubtitlePanel()
+        self.edit_video_panel = EditVideoPanel()
+        self.subtitle_panel = self.edit_video_panel.subtitle_panel
         self.export_panel = ExportPanel()
         self.panels = {
             "media": self.media_panel,
             "script": self.script_panel,
             "ai": self.ai_panel,
             "voice": self.voice_panel,
-            "subtitle": self.subtitle_panel,
+            "edit": self.edit_video_panel,
             "export": self.export_panel,
         }
         for key, _icon, _text, _name, title in TABS:
@@ -197,8 +198,12 @@ class EditorWindow(QMainWindow):
             lambda: self._generate_script(self.ai_panel.current_goal(), self.ai_panel.current_tone())
         )
         self.project_inspector.goalChanged.connect(self._set_goal)
-        self.subtitle_panel.styleChanged.connect(self._set_subtitle_style)
-        self.subtitle_panel.exportSrtRequested.connect(self._export_srt)
+        self.edit_video_panel.overlayAdded.connect(self._add_video_overlay)
+        self.edit_video_panel.overlayDeleted.connect(self._delete_video_overlay)
+        self.edit_video_panel.videoEditsChanged.connect(self._set_video_edits)
+        self.edit_video_panel.timelineAction.connect(self._on_timeline_tool)
+        self.edit_video_panel.subtitleStyleChanged.connect(self._set_subtitle_style)
+        self.edit_video_panel.exportSrtRequested.connect(self._export_srt)
         self.export_panel.aspectChanged.connect(self._set_aspect)
         self.export_panel.origAudioChanged.connect(self._set_orig_audio)
         self.export_panel.exportRequested.connect(self._export)
@@ -207,6 +212,9 @@ class EditorWindow(QMainWindow):
         self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.filesDropped.connect(self.doc.import_paths)
+        self.preview.videoItemDropped.connect(self._on_video_item_dropped)
+        self.preview.overlayMoved.connect(self._move_video_overlay)
+        self.preview.overlayDeleted.connect(self._delete_video_overlay)
         self.timeline.lanes.seekRequested.connect(self._seeked)
         self.timeline.lanes.scrubEnded.connect(self._scrub_ended)
         self._init_player(player, player_view)
@@ -238,10 +246,16 @@ class EditorWindow(QMainWindow):
         self.script_panel.update_project(p)
         self.ai_panel.update_project(p)
         self.voice_panel.update_project(p)
-        self.subtitle_panel.update_project(p)
+        self.edit_video_panel.update_project(p)
         self.export_panel.update_project(p)
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
+        self.preview.set_overlays(list(p.ui.get("video_overlays") or []))
+        v_edits = p.ui.get("video_edits") or {}
+        if self.player_view is not None and hasattr(self.player_view, "set_video_edits"):
+            self.player_view.set_video_edits(v_edits)
+        if self.player is not None and hasattr(self.player, "set_playback_rate"):
+            self.player.set_playback_rate(float(v_edits.get("speed", 1.0) or 1.0))
         self.timeline.set_project(p)
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.transport.set_time(self.timeline.lanes.playhead_us, length)
@@ -518,6 +532,11 @@ class EditorWindow(QMainWindow):
             if ok:
                 self.timeline.toolbar.set_status(f"បានបំបែកវីដេអូត្រង់ {timecode.format_cc(t_us)}")
             return
+        if tool == "gap":
+            ok = self.doc.do(timeline.insert_gap, t_us, 1_000_000, label="បន្ថែមចន្លោះខ្មៅ (Insert 1s Gap)")
+            if ok:
+                self.timeline.toolbar.set_status("បានបន្ថែមចន្លោះខ្មៅ 1 វិនាទី")
+            return
         if tool in ("delete", "ripple"):
             clip = timeline.clip_at(p, t_us)
             if clip is None:
@@ -528,6 +547,52 @@ class EditorWindow(QMainWindow):
             ok = self.doc.do(timeline.delete_video_clip, clip.id, ripple=is_ripple, label=lbl)
             if ok:
                 self.timeline.toolbar.set_status("បានលុបឃ្លីបវីដេអូរួចរាល់")
+
+    # interactive video editing (drag-to-video overlays & color/transform) -----
+    def _on_video_item_dropped(self, payload: Dict[str, Any], nx: float, ny: float) -> None:
+        kind = payload.get("kind")
+        if kind == "filter":
+            self._set_video_edits({"filter": str(payload.get("filter") or "none")})
+            self.timeline.toolbar.set_status(f"បានប្រើពណ៌៖ {payload.get('title') or payload.get('filter')}")
+        elif kind == "overlay":
+            item = dict(payload)
+            item["x"] = nx
+            item["y"] = ny
+            self._add_video_overlay(item)
+
+    def _add_video_overlay(self, payload: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.add_video_overlay,
+            text=str(payload.get("text") or "អក្សរថ្មី"),
+            style=str(payload.get("style") or "headline"),
+            color=str(payload.get("color") or "#FFFFFF"),
+            bg=str(payload.get("bg") or "rgba(15,15,22,0.72)"),
+            font_size=int(payload.get("font_size", 28)),
+            x=float(payload.get("x", 0.5)),
+            y=float(payload.get("y", 0.22)),
+            label="ដាក់អក្សរលើវីដេអូ (Add Overlay)",
+        )
+
+    def _move_video_overlay(self, overlay_id: str, nx: float, ny: float) -> None:
+        self.doc.do(
+            timeline.update_video_overlay,
+            overlay_id,
+            x=nx,
+            y=ny,
+            label="ផ្លាស់ទីអក្សរលើវីដេអូ (Move Overlay)",
+            coalesce_key=f"overlay.pos.{overlay_id}",
+        )
+
+    def _delete_video_overlay(self, overlay_id: str) -> None:
+        self.doc.do(timeline.delete_video_overlay, overlay_id, label="លុបអក្សរលើវីដេអូ (Delete Overlay)")
+
+    def _set_video_edits(self, updates: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.set_video_edits,
+            label="កែពណ៌/ទម្រង់វីដេអូ (Edit Video)",
+            coalesce_key="video.edits",
+            **updates,
+        )
 
     # script / subtitle / audio edits -----------------------------------------
     def _add_segment(self) -> None:

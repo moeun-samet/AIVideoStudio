@@ -4,10 +4,10 @@ Uses QMediaPlayer + QVideoSink painted on a pure QWidget so translucent overlays
 AI scanning beam) composite cleanly over live video on Windows without native HWND z-order issues.
 """
 import os
-from typing import Optional
+from typing import Any, Dict, Optional
 
-from PySide6.QtCore import QObject, QRect, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtCore import QObject, QRect, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoFrame, QVideoSink
 from PySide6.QtWidgets import QWidget
 
@@ -44,15 +44,27 @@ def _first_local_path_from_edl(url: Optional[str]) -> Optional[str]:
 
 
 class QtVideoView(QWidget):
-    """Pure QWidget video surface backed by QVideoSink so overlays paint cleanly on top."""
+    """Pure QWidget video surface backed by QVideoSink so overlays & live filters paint cleanly."""
     failed = Signal(str)
+
+    FILTER_TINTS = {
+        "vivid": QColor(56, 189, 248, 22),
+        "cinematic": QColor(88, 28, 135, 42),
+        "warm": QColor(245, 158, 11, 44),
+        "cool": QColor(6, 182, 212, 42),
+    }
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self._image: Optional[QImage] = None
+        self._edits: Dict[str, Any] = {}
         self.sink = QVideoSink(self)
         self.sink.videoFrameChanged.connect(self._on_frame)
+
+    def set_video_edits(self, edits: Dict[str, Any]) -> None:
+        self._edits = dict(edits or {})
+        self.update()
 
     def _on_frame(self, frame: QVideoFrame) -> None:
         if frame.isValid():
@@ -70,11 +82,47 @@ class QtVideoView(QWidget):
         p.fillRect(self.rect(), QColor("#000000"))
         if self._image is not None and not self._image.isNull():
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            img_sz = self._image.size()
+            img = self._image
+            fid = str(self._edits.get("filter") or "none")
+            if fid == "bw":
+                img = img.convertToFormat(QImage.Format.Format_Grayscale8)
+
+            rot = int(self._edits.get("rotate", 0) or 0) % 360
+            flip_h = bool(self._edits.get("flip_h", False))
+            zoom = max(100, min(160, int(self._edits.get("zoom", 100) or 100))) / 100.0
+
+            p.save()
+            cx, cy = self.width() / 2.0, self.height() / 2.0
+            p.translate(cx, cy)
+            if rot:
+                p.rotate(rot)
+            sx = -zoom if flip_h else zoom
+            p.scale(sx, zoom)
+
+            img_sz = img.size()
             scaled = img_sz.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
-            x = (self.width() - scaled.width()) // 2
-            y = (self.height() - scaled.height()) // 2
-            p.drawImage(QRect(x, y, scaled.width(), scaled.height()), self._image)
+            p.drawImage(
+                QRectF(-scaled.width() / 2.0, -scaled.height() / 2.0, scaled.width(), scaled.height()),
+                img,
+            )
+            p.restore()
+
+            # Color filter tint + brightness/contrast visual preview
+            tint = self.FILTER_TINTS.get(fid)
+            if tint is not None:
+                p.fillRect(self.rect(), tint)
+
+            bright = int(self._edits.get("brightness", 0) or 0)
+            if bright > 0:
+                p.fillRect(self.rect(), QColor(255, 255, 255, min(130, bright * 3)))
+            elif bright < 0:
+                p.fillRect(self.rect(), QColor(0, 0, 0, min(150, -bright * 3)))
+
+            contrast = int(self._edits.get("contrast", 0) or 0)
+            if contrast > 0:
+                p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Overlay)
+                p.fillRect(self.rect(), QColor(128, 128, 128, min(110, contrast * 2)))
+                p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.end()
 
     def release(self) -> None:
@@ -141,6 +189,12 @@ class QtPlayerController(QObject):
             return
         self._target_us = max(0, int(us))
         self._player.setPosition(self._target_us // 1000)
+
+    def set_playback_rate(self, rate: float) -> None:
+        try:
+            self._player.setPlaybackRate(max(0.25, min(3.0, float(rate or 1.0))))
+        except Exception:
+            pass
 
     def shutdown(self, before_terminate=None) -> None:
         try:

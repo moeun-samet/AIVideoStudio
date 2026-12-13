@@ -15,7 +15,7 @@ TABS = (
     ("script", "script", "ស្គ្រីប", "Script", "ស្គ្រីប (Script)"),
     ("ai", "ai", "AI", "AI", "AI ស្គ្រីប"),
     ("voice", "voice", "សំឡេង", "Voice", "សំឡេង (Voice)"),
-    ("subtitle", "subtitle", "អក្សររត់", "Subtitle", "អក្សររត់ (Subtitle)"),
+    ("edit", "split", "កាត់ត", "Edit Video", "កាត់តវីដេអូ (Edit Video)"),
     ("export", "export", "នាំចេញ", "Export", "នាំចេញ (Export)"),
 )
 

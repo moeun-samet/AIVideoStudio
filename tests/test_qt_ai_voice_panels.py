@@ -101,8 +101,8 @@ def test_apply_generated_script_populates_segments_and_timeline(qtbot, tmp_path)
 
 def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     win = _make_window(qtbot, tmp_path)
-    # No placeholders left across all 6 left-rail panels
-    for key in ("media", "script", "ai", "voice", "subtitle", "export"):
+    # No placeholders left across all 6 left-rail panels (including 'edit' replacing 'subtitle')
+    for key in ("media", "script", "ai", "voice", "edit", "export"):
         assert win.panels[key].__class__.__name__ != "PlaceholderPanel"
 
     # Script panel add / edit / delete
@@ -113,7 +113,18 @@ def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     win.script_panel.del_btn.click()
     assert len(win.doc.project.segments) == 0
 
-    # Subtitle panel updates project.subtitle_styles
+    # Edit Video panel: click preset card adds overlay, drag-drop filter applies filter, move & delete work
+    win.edit_video_panel.text_cards[0].activated.emit(dict(win.edit_video_panel.text_cards[0].payload))
+    assert len(win.doc.project.ui.get("video_overlays") or []) == 1
+    oid = win.doc.project.ui["video_overlays"][0]["id"]
+    win._move_video_overlay(oid, 0.72, 0.35)
+    assert win.doc.project.ui["video_overlays"][0]["x"] == 0.72
+    win._on_video_item_dropped({"kind": "filter", "filter": "cinematic", "title": "កុន"}, 0.5, 0.5)
+    assert win.doc.project.ui["video_edits"]["filter"] == "cinematic"
+    win._delete_video_overlay(oid)
+    assert len(win.doc.project.ui.get("video_overlays") or []) == 0
+
+    # Embedded Subtitle controls inside Edit Video panel still update project.subtitle_styles
     win.subtitle_panel.swatch_btns["cyan"].click()
     win.subtitle_panel.size_slider.setValue(44)
     assert win.doc.project.subtitle_styles["color"] == "cyan"

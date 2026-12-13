@@ -1208,3 +1208,87 @@ def set_orig_audio(p: Project, muted: Optional[bool] = None, gain: Optional[floa
     if gain is not None:
         track.gain = round(max(0.0, min(1.0, float(gain))), 2)
     return check(q)
+
+
+def default_video_edits() -> Dict[str, Any]:
+    return {
+        "filter": "none",
+        "brightness": 0,
+        "contrast": 0,
+        "saturation": 0,
+        "zoom": 100,
+        "rotate": 0,
+        "flip_h": False,
+        "speed": 1.0,
+        "fade_in": False,
+        "fade_out": False,
+    }
+
+
+def set_video_edits(p: Project, **updates: Any) -> Project:
+    """Update live video color grading / transform / speed settings stored in project.ui['video_edits']."""
+    q = p.copy()
+    cur = default_video_edits()
+    cur.update(copy.deepcopy(q.ui.get("video_edits") or {}))
+    cur.update(copy.deepcopy(updates))
+    q.ui["video_edits"] = cur
+    return q
+
+
+def add_video_overlay(
+    p: Project,
+    text: str,
+    style: str = "headline",
+    color: str = "#FFFFFF",
+    bg: str = "rgba(15,15,22,0.72)",
+    font_size: int = 32,
+    x: float = 0.5,
+    y: float = 0.22,
+) -> Project:
+    """Add a draggable text/badge overlay placed on the video canvas at normalized (x, y)."""
+    q = p.copy()
+    overlays = list(copy.deepcopy(q.ui.get("video_overlays") or []))
+    oid = f"ov_{len(overlays) + 1}_{secrets.token_hex(2)}"
+    overlays.append({
+        "id": oid,
+        "text": unicodedata.normalize("NFC", str(text or "អក្សរថ្មី")),
+        "style": str(style),
+        "color": str(color),
+        "bg": str(bg),
+        "font_size": max(14, min(72, int(font_size))),
+        "x": round(max(0.05, min(0.95, float(x))), 4),
+        "y": round(max(0.05, min(0.95, float(y))), 4),
+    })
+    q.ui["video_overlays"] = overlays
+    return q
+
+
+def update_video_overlay(p: Project, overlay_id: str, **updates: Any) -> Project:
+    """Update position (x, y), text, color, or font_size of a video canvas overlay."""
+    q = p.copy()
+    overlays = list(copy.deepcopy(q.ui.get("video_overlays") or []))
+    for ov in overlays:
+        if ov.get("id") == overlay_id:
+            if "text" in updates:
+                ov["text"] = unicodedata.normalize("NFC", str(updates["text"] or ""))
+            if "x" in updates:
+                ov["x"] = round(max(0.05, min(0.95, float(updates["x"]))), 4)
+            if "y" in updates:
+                ov["y"] = round(max(0.05, min(0.95, float(updates["y"]))), 4)
+            if "color" in updates:
+                ov["color"] = str(updates["color"])
+            if "bg" in updates:
+                ov["bg"] = str(updates["bg"])
+            if "font_size" in updates:
+                ov["font_size"] = max(14, min(72, int(updates["font_size"])))
+            break
+    q.ui["video_overlays"] = overlays
+    return q
+
+
+def delete_video_overlay(p: Project, overlay_id: str) -> Project:
+    """Remove a text/badge overlay from the video canvas."""
+    q = p.copy()
+    overlays = [ov for ov in (q.ui.get("video_overlays") or []) if ov.get("id") != overlay_id]
+    q.ui["video_overlays"] = copy.deepcopy(overlays)
+    return q

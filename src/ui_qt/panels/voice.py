@@ -48,6 +48,9 @@ class VoicePanel(Panel):
     goalChanged = Signal(str)              # synced project.generation["goal"]
     previewRequested = Signal(dict, float, str)  # (voice_dict, speed, pitch)
     generateRequested = Signal()           # trigger AI script generation using goal & tone
+    addCloneRequested = Signal()           # upload external audio/video for Voice Clone
+    playCloneRefRequested = Signal(str)    # voice_id
+    deleteCloneRequested = Signal(str)     # voice_id
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("សំឡេង (Voice)", "Neural", parent)
@@ -101,6 +104,30 @@ class VoicePanel(Panel):
         self.clone_combo.setStyleSheet(_COMBO_QSS)
         self.clone_combo.currentIndexChanged.connect(self._on_clone_changed)
         lay.addWidget(self.clone_combo)
+
+        # Clone management actions: + Upload external audio/video | Play Ref | Delete
+        self.clone_actions = QWidget()
+        self.clone_actions.setObjectName("CloneActions")
+        self.clone_actions.setStyleSheet("#CloneActions { background: transparent; }")
+        ca_lay = QHBoxLayout(self.clone_actions)
+        ca_lay.setContentsMargins(0, 0, 0, 0)
+        ca_lay.setSpacing(6)
+
+        self.add_clone_btn = W.primary_button("+ បន្ថែមសំឡេង Clone", height=30)
+        self.add_clone_btn.setToolTip("បញ្ចូលឯកសារសំឡេងខាងក្រៅ (.wav, .mp3, .m4a, .mp4) ដើម្បី Clone សំឡេង")
+        self.add_clone_btn.clicked.connect(self.addCloneRequested)
+        ca_lay.addWidget(self.add_clone_btn, 1)
+
+        self.play_ref_btn = W.secondary_button("ស្តាប់ដើម", height=30)
+        self.play_ref_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_ref_btn.clicked.connect(self._on_play_clone_ref)
+        ca_lay.addWidget(self.play_ref_btn)
+
+        self.del_clone_btn = W.ghost_button("លុប", height=30)
+        self.del_clone_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.del_clone_btn.clicked.connect(self._on_delete_clone)
+        ca_lay.addWidget(self.del_clone_btn)
+        lay.addWidget(self.clone_actions)
 
         self.refresh_clones()
         self._apply_mode_visibility("edge")
@@ -177,18 +204,27 @@ class VoicePanel(Panel):
         outer.addWidget(foot)
 
     # helpers ----------------------------------------------------------
-    def refresh_clones(self) -> None:
+    def refresh_clones(self, select_id: Optional[str] = None) -> None:
         self._syncing = True
         try:
             self.clone_combo.clear()
             self._clone_profiles = list(voice_manager.get_all() or [])
-            if not self._clone_profiles:
-                self.clone_combo.addItem("មិនទាន់មានសំឡេង Clone", "")
+            has_clones = bool(self._clone_profiles)
+            if not has_clones:
+                self.clone_combo.addItem("មិនទាន់មានសំឡេង Clone (ចុច + បន្ថែម)", "")
             else:
                 for prof in self._clone_profiles:
                     name = str(prof.get("name") or prof.get("id") or "Clone")
+                    dur = str(prof.get("duration") or "")
+                    disp = f"{name} ({dur})" if dur else name
                     pid = str(prof.get("id") or name)
-                    self.clone_combo.addItem(name, pid)
+                    self.clone_combo.addItem(disp, pid)
+                if select_id:
+                    idx = self.clone_combo.findData(select_id)
+                    if idx >= 0:
+                        self.clone_combo.setCurrentIndex(idx)
+            self.play_ref_btn.setEnabled(has_clones)
+            self.del_clone_btn.setEnabled(has_clones)
         finally:
             self._syncing = False
 
@@ -265,6 +301,17 @@ class VoicePanel(Panel):
         self.std_combo.setVisible(not is_clone)
         self.clone_label.setVisible(is_clone)
         self.clone_combo.setVisible(is_clone)
+        self.clone_actions.setVisible(is_clone)
+
+    def _on_play_clone_ref(self) -> None:
+        pid = str(self.clone_combo.currentData() or "")
+        if pid:
+            self.playCloneRefRequested.emit(pid)
+
+    def _on_delete_clone(self) -> None:
+        pid = str(self.clone_combo.currentData() or "")
+        if pid:
+            self.deleteCloneRequested.emit(pid)
 
     def _on_mode_changed(self, mode: str) -> None:
         self._apply_mode_visibility(mode)

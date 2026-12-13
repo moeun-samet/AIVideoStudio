@@ -204,6 +204,9 @@ class EditorWindow(QMainWindow):
         self.voice_panel.toneChanged.connect(self._set_tone)
         self.voice_panel.goalChanged.connect(self._set_goal)
         self.voice_panel.previewRequested.connect(self._preview_voice)
+        self.voice_panel.addCloneRequested.connect(self._add_clone_voice)
+        self.voice_panel.playCloneRefRequested.connect(self._play_clone_ref)
+        self.voice_panel.deleteCloneRequested.connect(self._delete_clone_voice)
         self.voice_panel.generateRequested.connect(
             lambda: self._generate_script(self.ai_panel.current_goal(), self.ai_panel.current_tone())
         )
@@ -876,6 +879,110 @@ class EditorWindow(QMainWindow):
         legacy_srt(segs, out_srt)
         QMessageBox.information(self, "នាំចេញ .SRT", f"បានរក្សាទុកឯកសារ .SRT រួចរាល់!\n{out_srt}")
 
+    # Clone voice upload / reference playback / delete -----------------------
+    def _add_clone_voice(self) -> None:
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLineEdit
+        from src.core.voice_manager import voice_manager
+        from src.ui_qt.theme import fonts as _fonts
+
+        start_dir = os.path.expanduser("~")
+        audio_filter = "សំឡេង ឬវីដេអូ (*.wav *.mp3 *.m4a *.ogg *.flac *.aac *.mp4 *.mov *.mkv)"
+        src_path, _ = QFileDialog.getOpenFileName(
+            self, "ជ្រើសរើសឯកសារសំឡេងខាងក្រៅដើម្បី Clone", start_dir, audio_filter
+        )
+        if not src_path or not os.path.isfile(src_path):
+            return
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("បន្ថែមសំឡេង Clone ថ្មី")
+        dlg.setMinimumWidth(380)
+        km_f = _fonts.km_font(tokens.TYPE_SIZE["body"])
+        dlg.setFont(km_f)
+        form = QFormLayout(dlg)
+        form.setContentsMargins(16, 16, 16, 16)
+        form.setSpacing(10)
+
+        name_edit = QLineEdit(os.path.splitext(os.path.basename(src_path))[0])
+        name_edit.setFont(km_f)
+        prompt_edit = QLineEdit("")
+        prompt_edit.setPlaceholderText("ស្រេចចិត្ត៖ អត្ថបទដែលនិយាយក្នុងសំឡេងគំរូនេះ...")
+        prompt_edit.setFont(km_f)
+        form.addRow("ឈ្មោះសំឡេង (Name):", name_edit)
+        form.addRow("អត្ថបទគំរូ (Prompt):", prompt_edit)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        form.addRow(btns)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        voice_name = name_edit.text().strip() or os.path.splitext(os.path.basename(src_path))[0]
+        prompt_txt = prompt_edit.text().strip()
+        ext = os.path.splitext(src_path)[1].lower()
+        temp_wav = None
+        use_path = src_path
+        try:
+            # If user picked a video file, extract clean mono 24kHz WAV (max 20s) for cloning
+            if ext in (".mp4", ".mov", ".mkv", ".webm", ".avi"):
+                import subprocess
+                from src.utils.ffmpeg_utils import get_ffmpeg_binary
+                from src.utils.platform_utils import no_window_flags
+                temp_wav = os.path.join(tempfile.gettempdir(), f"aivs_clone_extract_{os.getpid()}.wav")
+                subprocess.run(
+                    [get_ffmpeg_binary(), "-y", "-i", src_path, "-vn", "-t", "20", "-ac", "1", "-ar", "24000", temp_wav],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=no_window_flags(),
+                    check=True,
+                    timeout=60,
+                )
+                use_path = temp_wav
+
+            prof = voice_manager.add_voice(name=voice_name, source_file_path=use_path, prompt_text=prompt_txt)
+            pid = str(prof["id"])
+            self.voice_panel.refresh_clones(select_id=pid)
+            self._set_voice({"engine": "clone", "voice_id": pid, "label": prof["name"]})
+            self.voice_panel.status_label.setText(f"បានបន្ថែមសំឡេង Clone «{prof['name']}» ជោគជ័យ!")
+        except Exception as exc:
+            self._message("error", f"បន្ថែមសំឡេង Clone មិនបាន៖ {exc}")
+        finally:
+            if temp_wav and os.path.isfile(temp_wav):
+                try:
+                    os.remove(temp_wav)
+                except OSError:
+                    pass
+
+    def _play_clone_ref(self, voice_id: str) -> None:
+        from src.core.voice_manager import voice_manager
+        prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == voice_id), None)
+        path = (prof or {}).get("file_path") or (prof or {}).get("ref_audio_path") or (prof or {}).get("audio_path")
+        if not path or not os.path.isfile(str(path)):
+            self._message("error", "រកមិនឃើញឯកសារសំឡេងគំរូដើមទេ។")
+            return
+        try:
+            from src.utils.audio_preview import AudioPreviewPlayer
+            if self._audio_preview is None:
+                self._audio_preview = AudioPreviewPlayer()
+            self._audio_preview.play(str(path))
+            self.voice_panel.status_label.setText(f"កំពុងចាក់សំឡេងដើម៖ {prof.get('name', '')}")
+        except Exception as exc:
+            self._message("error", f"ចាក់សំឡេងមិនបាន៖ {exc}")
+
+    def _delete_clone_voice(self, voice_id: str) -> None:
+        from src.core.voice_manager import voice_manager
+        prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == voice_id), None)
+        if not prof:
+            return
+        ans = QMessageBox.question(
+            self, "លុបសំឡេង Clone", f"តើបងពិតជាចង់លុបសំឡេង Clone «{prof.get('name')}» មែនទេ?"
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        voice_manager.delete_voice(voice_id)
+        self.voice_panel.refresh_clones()
+        self.voice_panel.status_label.setText("បានលុបសំឡេង Clone រួចរាល់។")
+
     def _preview_voice(self, voice: Dict[str, Any], speed: float, pitch: str, custom_text: str = "") -> None:
         engine = str(voice.get("engine") or "edge")
         vid = str(voice.get("voice_id") or "piseth")
@@ -908,7 +1015,7 @@ class EditorWindow(QMainWindow):
                     out_path,
                     voice="clone",
                     speed=speed,
-                    reference_audio=prof.get("ref_audio_path") or prof.get("audio_path"),
+                    reference_audio=prof.get("file_path") or prof.get("ref_audio_path") or prof.get("audio_path"),
                     prompt_text=prof.get("prompt_text") or "",
                     result_info=info,
                 )
@@ -1046,6 +1153,7 @@ class EditorWindow(QMainWindow):
                 if avatar_cfg.get("enabled")
                 else out_path
             )
+            is_clone = v_info.get("engine") == "clone"
             req = StudioExportRequest(
                 project_id=p.id,
                 title=p.title or safe_title,
@@ -1056,8 +1164,8 @@ class EditorWindow(QMainWindow):
                 narration_path=narration_tmp,
                 goal=goal,
                 tone=tone,
-                voice_label=vlabel,
-                voice_id="clone" if v_info.get("engine") == "clone" else vid,
+                voice_label=f"សំឡេង Clone: {vlabel}" if is_clone else vlabel,
+                voice_id=vid,
                 speed=speed,
                 pitch=pitch,
                 config=cfg,

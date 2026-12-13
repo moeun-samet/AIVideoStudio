@@ -473,11 +473,14 @@ PROBES: Dict[str, Callable[[], Dict[str, str]]] = {
 
 # ------------------------------------------------------------------ manifest
 def manifest_components(manifest: dict, root: Path, probes: Dict[str, Callable],
-                        problems: List[str], conditions: Optional[Dict[str, Callable]] = None) -> List[Component]:
+                        problems: List[str], conditions: Optional[Dict[str, Callable]] = None,
+                        platform: str = sys.platform) -> List[Component]:
     out = []
     conditions = {**CONDITIONS, **(conditions or {})}
     for entry in manifest.get("component", []):
         name = entry["name"]
+        if platform not in entry.get("platforms", [platform]):
+            continue                     # built only on the platforms named
         when = entry.get("bundled_if")
         if when and not any(conditions[w]() for w in ([when] if isinstance(when, str) else when)):
             continue                     # bundled when any of the named parts is
@@ -573,12 +576,13 @@ def check_policy(components: List[Component], py_modules: set) -> List[str]:
 def collect(root: Path = ROOT, manifest_path: Path = MANIFEST, requirements=REQUIREMENTS,
             spec: Path = SPEC, probes: Optional[Dict[str, Callable]] = None,
             get_dist: Callable[[str], object] = md.distribution,
-            conditions: Optional[Dict[str, Callable]] = None) -> Report:
+            conditions: Optional[Dict[str, Callable]] = None, platform: str = sys.platform) -> Report:
     problems: List[str] = []
     manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     from packaging.utils import canonicalize_name
     overrides = {canonicalize_name(o["package"]): o for o in manifest.get("override", [])}
-    comps = manifest_components(manifest, root, PROBES if probes is None else probes, problems, conditions)
+    comps = manifest_components(manifest, root, PROBES if probes is None else probes, problems, conditions,
+                                platform)
     files = [requirements] if isinstance(requirements, Path) else list(requirements)
     files = [f for f in files if f.is_file()]
     per_file = [walk_requirements(_req_roots(f), get_dist) for f in files]

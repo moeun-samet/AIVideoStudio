@@ -384,3 +384,24 @@ def test_own_cli_is_found_where_the_spec_takes_it(monkeypatch, tmp_path):
     assert mn.own_ffmpeg_cli() == tmp_path / "ffmpeg"
     spec = SPEC_FILE.read_text(encoding="utf-8")
     assert 'os.environ.get("AIVS_FFMPEG_CLI")' in spec and '"tools"' in spec
+
+
+WINDOWS_ONLY = {"zlib", "nv-codec-headers", "AMF headers", "libvpl"}
+
+
+def test_windows_build_parts_are_listed_only_on_windows():
+    for platform in ("darwin", "linux"):
+        report = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: True, **OWN_CLI}, platform=platform)
+        assert not WINDOWS_ONLY & {c.name for c in report.components}, platform
+    win = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: True, **OWN_CLI}, platform="win32")
+    assert win.problems == []
+    by = {c.name: c for c in win.components}
+    assert WINDOWS_ONLY <= set(by)
+    assert (by["zlib"].version, by["zlib"].license) == ("1.3.1", "Zlib")
+    assert by["nv-codec-headers"].version == "12.1.14.0" and by["AMF headers"].version == "1.5.3"
+    assert "57ee0cfb0e1a08d9041f77435653794c1b012be0" in by["AMF headers"].source_url
+    for name in WINDOWS_ONLY:
+        assert by[name].texts and "Permission" in by[name].texts[0][1], name
+    # the hardware encoder headers belong to the program; zlib also to libmpv
+    player_only = mn.collect(probes=FAKE_PROBES, conditions={"libmpv": lambda: True, **IMAGEIO}, platform="win32")
+    assert WINDOWS_ONLY & {c.name for c in player_only.components} == {"zlib"}

@@ -7,11 +7,22 @@ Env:
   PYTHON       interpreter for the build venv (default: "py -3.12", else "python")
   BUILD_VENV   venv folder (default: .venv-build)
   SKIP_VENV=1  reuse BUILD_VENV as-is
+  NO_QT=1      leave the Qt editor (PySide6 + libmpv) out
+  AIVS_LIBMPV_DIR / AIVS_FFMPEG_CLI   use these native builds instead of build\thirdparty-windows
+
+The Qt editor (beta) is bundled with our own LGPL libmpv, and export uses our own FFmpeg
+program; both are built in an MSYS2 UCRT64 shell first (packaging/thirdparty/README.md):
+
+    bash packaging/thirdparty/windows/build_libmpv.sh
+    bash packaging/thirdparty/windows/build_ffmpeg_cli.sh
+
+Without the FFmpeg program build the app falls back to the imageio-ffmpeg binary.
 #>
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $Root
 $BuildVenv = if ($env:BUILD_VENV) { $env:BUILD_VENV } else { ".venv-build" }
+$Qt = $env:NO_QT -ne "1"
 
 function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
@@ -35,9 +46,33 @@ if ($env:SKIP_VENV -ne "1") {
     Invoke-Checked $PyExe @("-m", "venv", $BuildVenv)
     $VPy = Join-Path $BuildVenv "Scripts\python.exe"
     Invoke-Checked $VPy @("-m", "pip", "install", "--quiet", "--upgrade", "pip")
-    Invoke-Checked $VPy @("-m", "pip", "install", "--quiet", "-r", "requirements.txt", "-r", "requirements-build.txt")
+    $reqs = @("-r", "requirements.txt", "-r", "requirements-build.txt")
+    if ($Qt) { $reqs += @("-r", "requirements-qt.txt", "pytest-qt==4.5.0") }
+    Invoke-Checked $VPy (@("-m", "pip", "install", "--quiet") + $reqs)
 }
 $VPy = Join-Path $BuildVenv "Scripts\python.exe"
+
+# ------------------------------------------------------------------ native (packaging/thirdparty)
+if ($Qt) {
+    if (-not $env:AIVS_LIBMPV_DIR) { $env:AIVS_LIBMPV_DIR = Join-Path $Root "build\thirdparty-windows\out\bin" }
+    if (-not (Test-Path (Join-Path $env:AIVS_LIBMPV_DIR "libmpv-2.dll"))) {
+        throw ("libmpv-2.dll not found in $env:AIVS_LIBMPV_DIR. Build it in MSYS2 UCRT64 with " +
+               "'bash packaging/thirdparty/windows/build_libmpv.sh', or set NO_QT=1 to leave the Qt editor out.")
+    }
+    Write-Host "==> libmpv licence gate: $env:AIVS_LIBMPV_DIR"
+    Invoke-Checked $VPy @("packaging\thirdparty\check_native.py", $env:AIVS_LIBMPV_DIR)
+} else {
+    Write-Host "==> Qt editor: left out (NO_QT=1)"
+}
+if (-not $env:AIVS_FFMPEG_CLI) { $env:AIVS_FFMPEG_CLI = Join-Path $Root "build\thirdparty-windows\out\tools\ffmpeg.exe" }
+if (Test-Path $env:AIVS_FFMPEG_CLI) {
+    Write-Host "==> FFmpeg program gate: $env:AIVS_FFMPEG_CLI"
+    Invoke-Checked $VPy @("packaging\thirdparty\check_native.py", "--cli", $env:AIVS_FFMPEG_CLI)
+    $env:AIVS_TEST_FFMPEG = $env:AIVS_FFMPEG_CLI
+} else {
+    Write-Host "==> FFmpeg program: not built, the imageio-ffmpeg binary is bundled"
+    Remove-Item Env:AIVS_FFMPEG_CLI
+}
 
 Write-Host "==> Unit tests"
 Invoke-Checked $VPy @("-m", "pytest", "-q", "tests")
@@ -48,13 +83,14 @@ Invoke-Checked $VPy @("packaging\make_icons.py", "--no-icns")
 Write-Host "==> uv (Voice Clone engine installer)"
 Invoke-Checked $VPy @("packaging\fetch_uv.py")
 
-foreach ($d in @("build", "dist")) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+# keeps build\thirdparty-windows (the native builds)
+foreach ($d in @("build\pyinstaller", "build\licenses", "dist")) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
 Write-Host "==> Third-party notices + licence check"
 Invoke-Checked $VPy @("packaging\make_notices.py", "--check")
 
 Write-Host "==> PyInstaller"
 Invoke-Checked $VPy @("-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
-    "--distpath", "dist", "--workpath", "build", "packaging\AIVideoStudio.spec")
+    "--distpath", "dist", "--workpath", "build\pyinstaller", "packaging\AIVideoStudio.spec")
 
 $AppDir = Join-Path $Root "dist\AIVideoStudio"
 $Exe = Join-Path $AppDir "AIVideoStudio.exe"
@@ -103,7 +139,8 @@ if ($proc.ExitCode -ne 0) {
 }
 $r = Get-Content $Report -Raw | ConvertFrom-Json
 Write-Host "    ok=$($r.ok) version=$($r.version) frozen=$($r.frozen) modules=$($r.modules.checked) ui_font='$($r.ui_font)' encoder=$($r.encoder.codec)"
-Write-Host "    ffmpeg=$($r.ffmpeg.path)"
+Write-Host "    ffmpeg=$($r.ffmpeg.path) own_build=$($r.ffmpeg.own_build) khmer_pixels=$($r.ffmpeg.khmer_pixels)"
+Write-Host "    qt_editor=$($r.qt_editor) libmpv=$($r.libmpv | ConvertTo-Json -Compress -Depth 4)"
 
 $sizeMB = [math]::Round(((Get-ChildItem $AppDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
 Write-Host "==> App folder: $AppDir ($sizeMB MB)"

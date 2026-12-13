@@ -11,7 +11,9 @@
 #   copyright        copyright lines printed above the licence text
 #   notes            shown in the notices and the About screen
 #   allow_gpl        true for the GPL components that are allowed (separate programs, exceptions)
-#   bundled_if       listed only when the build bundles it: "libmpv" (the Qt editor's player)
+#   bundled_if       listed only when the build bundles it: "libmpv" (the Qt editor's player),
+#                    "ffmpeg_cli" (our FFmpeg program), "imageio_ffmpeg"; a list means any of them
+#   platforms        listed only in builds for these sys.platform values (e.g. ["win32"])
 #   probe "pin:<n>"  version and exact-source archive from packaging/thirdparty/pins.toml
 #   replaceable      reviewed LGPL binary: how users swap it (shared library, never static)
 
@@ -256,6 +258,51 @@ bundled_if = ["libmpv", "ffmpeg_cli"]
 license_files = ["packaging/licenses/texts/FreeType-LICENSE.txt", "packaging/licenses/texts/FreeType-FTL.txt"]
 copyright = "Portions of this software are copyright (c) 2026 The FreeType Project (https://freetype.org). All rights reserved."
 notes = "Font rendering for subtitles, used by libass in the preview and in the FFmpeg program. Used under the FreeType License (FTL)."
+
+[[component]]
+name = "zlib"
+probe = "pin:zlib"
+license = "Zlib"
+kind = "library"
+homepage = "https://zlib.net/"
+platforms = ["win32"]
+bundled_if = ["libmpv", "ffmpeg_cli"]
+license_files = ["packaging/licenses/texts/zlib-LICENSE.txt"]
+copyright = "Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler"
+notes = "Compression (Windows only; macOS has its own). Linked statically into FreeType and FFmpeg, in the preview and in the FFmpeg program."
+
+[[component]]
+name = "nv-codec-headers"
+probe = "pin:nv-codec-headers"
+license = "MIT"
+kind = "library"
+homepage = "https://github.com/FFmpeg/nv-codec-headers"
+platforms = ["win32"]
+bundled_if = "ffmpeg_cli"
+license_files = ["packaging/licenses/texts/nv-codec-headers-LICENSE.txt"]
+notes = "Headers for NVIDIA NVENC (Windows FFmpeg program only). No NVIDIA code is shipped: the encoder is the NVIDIA driver, loaded at run time when present (driver 531.61 or newer)."
+
+[[component]]
+name = "AMF headers"
+probe = "pin:amf"
+license = "MIT"
+kind = "library"
+homepage = "https://github.com/GPUOpen-LibrariesAndSDKs/AMF"
+platforms = ["win32"]
+bundled_if = "ffmpeg_cli"
+license_files = ["packaging/licenses/texts/AMF-LICENSE.txt"]
+notes = "Headers for AMD AMF (Windows FFmpeg program only; only amf/public/include is used). No AMD code is shipped: the encoder is the AMD driver, loaded at run time when present."
+
+[[component]]
+name = "libvpl"
+probe = "pin:libvpl"
+license = "MIT"
+kind = "library"
+homepage = "https://github.com/intel/libvpl"
+platforms = ["win32"]
+bundled_if = "ffmpeg_cli"
+license_files = ["packaging/licenses/texts/libvpl-LICENSE.txt"]
+notes = "Intel oneVPL dispatcher for Quick Sync (Windows FFmpeg program only), linked statically. The encoder itself is the Intel driver, loaded at run time when present."
 
 # ---------------------------------------------------------------- Python package overrides
 # Used only when a package's own metadata is wrong or too vague to classify. Read the

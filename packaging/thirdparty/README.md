@@ -8,7 +8,11 @@ The editor's player uses libmpv. We build libmpv and the FFmpeg libraries it loa
 | `patches/<name>/*.patch` | Our changes to a source, each with a description; published with the sources |
 | `macos/build_libmpv.sh` | macOS arm64 libmpv build, macOS 12 and later |
 | `macos/build_ffmpeg_cli.sh` | macOS arm64 FFmpeg program (`tools/ffmpeg`) |
-| `macos/common.sh` | Fetching, patching and meson helpers shared by both scripts |
+| `macos/common.sh` | macOS settings (deployment target, compilers) for both macOS scripts |
+| `windows/build_libmpv.sh` | Windows x64 libmpv build, in MSYS2 UCRT64 |
+| `windows/build_ffmpeg_cli.sh` | Windows x64 FFmpeg program (`tools/ffmpeg.exe`) |
+| `windows/common.sh` | Windows settings and the zlib build for both Windows scripts |
+| `common.sh` | Fetching, patching and meson helpers shared by all scripts |
 | `check_native.py` | Licence gate and load test (T-L5); `--cli` checks the FFmpeg program |
 | `requirements-build.txt` | meson, ninja, pkgconf, jinja2 for the build (not shipped) |
 
@@ -53,7 +57,31 @@ When run from source, the app finds the build in `build/thirdparty-macos/out/lib
 
 ## Windows
 
-Planned in P1-1b (MinGW-w64 cross build with GPL packages removed).
+Built natively in an MSYS2 UCRT64 shell. Only the compilers and build tools come from MSYS2: every library is built from `pins.toml`, and the C and C++ runtimes are linked into each DLL. The shell needs these packages:
+
+```bash
+pacman -S --needed git make diffutils mingw-w64-ucrt-x86_64-{gcc,meson,ninja,pkgconf,nasm,python,cmake}
+PYTHON=python bash packaging/thirdparty/windows/build_libmpv.sh build/thirdparty-windows
+PYTHON=python bash packaging/thirdparty/windows/build_ffmpeg_cli.sh build/thirdparty-windows
+```
+
+The output is `build/thirdparty-windows/out/`:
+
+- `bin/`: `libmpv-2.dll` and the DLLs it loads (FFmpeg, libplacebo, libass, HarfBuzz, FriBidi, FreeType). The collect step follows the imports and stops if a DLL would come from the MSYS2 tree instead of our build.
+- `tools/ffmpeg.exe`: the FFmpeg program, linked statically. It imports Windows system DLLs only.
+- `build-info.txt` and `ffmpeg-build-info.txt`: the tags and commits that were built.
+
+What differs from macOS:
+
+- **FFmpeg (libraries)**: D3D11VA and DXVA2 decoding, zlib, Win32 threads.
+- **mpv**: OpenGL through WGL (`-Dgl-win32=enabled`), D3D hardware decoding interop and WASAPI audio. Direct3D 11 output, Vulkan and iconv are off.
+- **libass**: DirectWrite font provider.
+- **zlib** is built from its pin, linked statically, because Windows has none.
+- **The FFmpeg program** also has the hardware encoders the app probes: NVENC (from `nv-codec-headers`), AMF (from AMD's public headers only, fetched sparsely with `subdir`), Quick Sync (through `libvpl`, linked statically), and Media Foundation. The encoders themselves are in the GPU drivers, which are loaded at run time when present.
+
+`check_native.py` runs the same LGPL and playback checks on Windows. It also reads each DLL's import table (`pe_imports`) and fails if a DLL needs something that is neither in the build nor in `System32`. `--cli` checks that `ffmpeg.exe` imports system DLLs only.
+
+CI builds both in the Windows job. Each has its own cache, saved as soon as its build passes. The gates run there, and the tests and the smoke test then use the builds. `packaging/build_windows.ps1` does not build them, because it runs outside MSYS2. It gates them and bundles them: the DLLs go to `_internal`, and the program goes to `_internal/tools/ffmpeg.exe`. If libmpv is missing it stops, unless `NO_QT=1` is set. If the program is missing, it falls back to the imageio-ffmpeg binary. The release workflow builds both before running the script, and it checks the installed app for them.
 
 ## The FFmpeg program (P1-1c)
 
@@ -70,7 +98,7 @@ This takes about 5 minutes after the libmpv build, because the sources are alrea
 - it renders a Khmer ASS line with the bundled Hanuman font (`src/utils/khmer_render_check.py`; the frozen smoke test runs the same check);
 - on macOS it links only `/usr/lib` and `/System` and targets macOS 12.
 
-`build_macos.sh` builds it on Apple Silicon when missing, gates it, and the spec bundles it as `Contents/Frameworks/tools/ffmpeg` in place of the imageio-ffmpeg binary. The app prefers it (`get_ffmpeg_binary`). During development, set `AIVS_FFMPEG` to use it from source; tests build their media with `AIVS_TEST_FFMPEG`. The macOS CI job sets both, so the whole suite runs on our build. Windows keeps the imageio-ffmpeg binary until P1-1b/P1-1c land there.
+`build_macos.sh` builds it on Apple Silicon when missing, gates it, and the spec bundles it as `Contents/Frameworks/tools/ffmpeg` in place of the imageio-ffmpeg binary. The app prefers it (`get_ffmpeg_binary`). During development, set `AIVS_FFMPEG` to use it from source; tests build their media with `AIVS_TEST_FFMPEG`. Both CI jobs set both, so the whole suite runs on our build. The Windows build is described above.
 
 ## Source bundle and link check (P1-1d)
 

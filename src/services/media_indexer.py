@@ -246,7 +246,7 @@ def derived_path(media: Media, key: str, project_dir) -> Optional[str]:
     sha = media.fingerprint.head_tail_sha256
     if not d.get(key) or not sha or d.get("source_sha") != sha or project_dir is None:
         return None
-    path = os.path.join(str(project_dir), str(d[key]))
+    path = os.path.normpath(os.path.join(str(project_dir), str(d[key])))   # stored with "/"
     return path if os.path.isfile(path) else None
 
 

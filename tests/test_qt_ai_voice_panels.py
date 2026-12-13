@@ -677,3 +677,174 @@ def test_edge_tts_never_mixes_surrogate_voice_and_preview_audio_toggles_cleanly(
     vp.set_playing_audio(False)
     assert vp.now_playing_bar.isHidden()
     assert "Preview Sample" in vp.preview_btn.text()
+
+
+def test_khmer_purity_zero_thai_guard_and_goal_first_prompt():
+    from src.utils.script_utils import (
+        build_khmer_script_prompts,
+        find_foreign_script_chars,
+        polish_script_data,
+        sanitize_khmer_only,
+        script_has_foreign_chars,
+    )
+
+    # 1. Prompt puts User Goal first, scales with speech_speed, and forbids Thai script
+    sys_1, usr_1 = build_khmer_script_prompts(
+        user_goal="ចែករំលែកពី Neon ប្រើដើម្បីអ្វី គុណសម្បត្តិ និងគុណវិបត្តិ",
+        video_duration_sec=55.0,
+        tone="ចែករំលែក / ចំណេះដឹង (Sharing & Tips)",
+        voice_gender="male",
+        has_video=True,
+        speech_speed=1.0,
+    )
+    sys_fast, _ = build_khmer_script_prompts(
+        user_goal="ចែករំលែកពី Neon",
+        video_duration_sec=55.0,
+        tone="ចែករំលែក / ចំណេះដឹង (Sharing & Tips)",
+        speech_speed=1.3,
+    )
+    assert "USER GOAL" in sys_1 and "ZERO Thai" in sys_1
+    assert "DEDICATED EXPLANATION WINDOW" in sys_1
+    assert "ហាមអក្សរថៃ" in sys_1 and "អក្សរថៃ" in usr_1
+    assert sys_fast != sys_1
+
+    # 2. Thai / foreign script detector + deterministic sanitizer guarantees ZERO foreign letters
+    dirty = {
+        "title": "Neon ฐานข้อมูล ฟรี ดีมากครับ",
+        "summary": "ข้อดีและข้อเสีย ของ Neon Serverless PostgreSQL",
+        "segments": [
+            {"start": "00:00", "end": "00:05", "text": "Neon គឺជា ฐานข้อมูล Serverless PostgreSQL ฟรี ครับ"},
+            {"start": "00:07", "end": "00:12", "text": "ข้อดี គឺងាយស្រួល และ ทำงาน เร็ว แต่មាន ข้อเสีย ខ្លះๆ"},
+        ],
+    }
+    assert script_has_foreign_chars(dirty) is True
+    assert len(find_foreign_script_chars(dirty["segments"][0]["text"])) > 0
+
+    cleaned = polish_script_data(dirty, 14.0)
+    assert script_has_foreign_chars(cleaned) is False
+    assert "មូលដ្ឋានទិន្នន័យ" in cleaned["segments"][0]["text"]
+    assert "ឥតគិតថ្លៃ" in cleaned["segments"][0]["text"]
+    assert "PostgreSQL" in cleaned["segments"][0]["text"]
+    assert "គុណសម្បត្តិ" in cleaned["segments"][1]["text"]
+    assert "គុណវិបត្តិ" in cleaned["segments"][1]["text"]
+    # Dead-air 2s gap between 00:05 and 00:07 is closed smoothly and final end reaches 14s
+    assert cleaned["segments"][1]["start"] == "00:05"
+    assert cleaned["segments"][1]["end"] == "00:14"
+    assert sanitize_khmer_only("សួស្ដី สวัสดี 你好 Neon") == "សួស្ដី Neon"
+
+
+def test_default_export_stem_matches_original_video_name(tmp_path):
+    from src.core import timeline
+    from src.core.timeline import Media, VideoInfo
+    from src.ui_qt.editor_window import default_export_stem
+
+    p = timeline.new_project("គម្រោងថ្មី (Untitled)")
+    # Without media -> falls back to project title
+    assert "គម្រោងថ្មី" in default_export_stem(p, str(tmp_path), ".mp4")
+
+    # With imported original video dbfree.mp4 -> dbfree_ai (never Untitled!)
+    m = Media(
+        id="m_1",
+        path=str(tmp_path / "dbfree.mp4"),
+        duration_us=55_000_000,
+        video=VideoInfo(1920, 1080, (30, 1), codec="h264"),
+    )
+    p = timeline.import_media(p, m)
+    assert default_export_stem(p, str(tmp_path), ".mp4") == "dbfree_ai"
+
+    # Existing dbfree_ai.mp4 -> auto-increments to dbfree_ai_2 cleanly
+    (tmp_path / "dbfree_ai.mp4").write_bytes(b"mp4")
+    assert default_export_stem(p, str(tmp_path), ".mp4") == "dbfree_ai_2"
+    assert default_export_stem(p, str(tmp_path), ".srt") == "dbfree_ai"
+
+
+def test_wheel_guard_prevents_slider_and_combo_hijack_and_scrolls_panel(qtbot, tmp_path):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication, QScrollArea
+
+    win = _make_window(qtbot, tmp_path)
+    win.resize(1440, 720)
+    win.show()
+    win.rail.select("voice")
+    win.show_panel("voice")
+    QApplication.processEvents()
+
+    vp = win.voice_panel
+    vp.speed_slider.setValue(100)
+    orig_speed = vp.speed_slider.value()
+    orig_tone_idx = vp.tone_combo.currentIndex()
+
+    scroll_area = vp.nav_stack.widget(0)
+    assert isinstance(scroll_area, QScrollArea)
+    scroll_area.verticalScrollBar().setValue(0)
+
+    def _send_wheel(target, dy=-120):
+        ev = QWheelEvent(
+            QPointF(10, 10),
+            QPointF(target.mapToGlobal(QPoint(10, 10))),
+            QPoint(0, 0),
+            QPoint(0, dy),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(target, ev)
+        QApplication.processEvents()
+
+    # Scrolling wheel over speed_slider MUST NOT change speed (no more accidental 1.50x!)
+    _send_wheel(vp.speed_slider, -240)
+    assert vp.speed_slider.value() == orig_speed
+    if scroll_area.verticalScrollBar().maximum() > 0:
+        assert scroll_area.verticalScrollBar().value() > 0
+
+    # Scrolling wheel over closed tone_combo MUST NOT change narration tone
+    _send_wheel(vp.tone_combo, -240)
+    assert vp.tone_combo.currentIndex() == orig_tone_idx
+
+    # Also test Export panel volume slider
+    win.rail.select("export")
+    win.show_panel("export")
+    QApplication.processEvents()
+    orig_vol = win.export_panel.vol_slider.value()
+    _send_wheel(win.export_panel.vol_slider, 240)
+    assert win.export_panel.vol_slider.value() == orig_vol
+
+
+def test_settings_opens_full_page_and_restores_editor_cleanly(qtbot, tmp_path):
+    from PySide6.QtWidgets import QApplication
+
+    win = _make_window(qtbot, tmp_path)
+    win.resize(1440, 900)
+    win.show()
+    QApplication.processEvents()
+
+    win.rail.select("voice")
+    win.show_panel("voice")
+    QApplication.processEvents()
+    saved_h = list(win.h_split.sizes())
+    assert win.preview.isVisible() and win.timeline.isVisible()
+
+    # Clicking Settings expands SettingsPanel across the entire workspace page
+    win.rail.select("settings")
+    win.show_panel("settings")
+    QApplication.processEvents()
+    assert win._in_settings_page is True
+    assert not win.preview.isVisible()
+    assert not win.timeline.isVisible()
+    assert win.settings_panel.width() >= 1300
+    assert win.settings_panel.height() >= 800
+
+    # Closing/saving prefs while in Settings preserves editor h_split without corruption
+    win.save_prefs()
+    assert win.prefs.get("h_split")[0] == saved_h[0]
+
+    # Clicking "← ត្រឡប់ទៅ Editor" restores previous editor tab, preview & timeline cleanly
+    win.settings_panel.back_btn.click()
+    QApplication.processEvents()
+    assert win._in_settings_page is False
+    assert win.preview.isVisible()
+    assert win.timeline.isVisible()
+    assert win.left.currentWidget() is win.voice_panel
+

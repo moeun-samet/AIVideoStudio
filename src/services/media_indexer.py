@@ -23,6 +23,7 @@ import math
 import os
 import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -267,6 +268,20 @@ def reusable(project: Project, media: Media, project_dir, source_sha: str) -> Op
     return None
 
 
+def _safe_replace(src: Path, dst: Path, attempts: int = 6) -> None:
+    """Windows-resilient atomic replace retrying brief Defender/QMediaPlayer file locks."""
+    last_err: Optional[OSError] = None
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            last_err = exc
+            time.sleep(0.12 * (i + 1))
+    if last_err is not None:
+        raise last_err
+
+
 def index_media(project: Project, media_id: str, project_dir, ffmpeg: Optional[str] = None,
                 on_progress: ProgressFn = lambda step, frac: None, cancel: Optional[Cancel] = None,
                 run: Callable = run_ffmpeg) -> IndexResult:
@@ -293,7 +308,7 @@ def index_media(project: Project, media_id: str, project_dir, ffmpeg: Optional[s
         import numpy as np
         tmp = root / (rel["peaks"] + ".part.npy")
         np.save(str(tmp), peaks_from_pcm(pcm))
-        os.replace(tmp, root / rel["peaks"])
+        _safe_replace(tmp, root / rel["peaks"])
         made["peaks"] = rel["peaks"]
     else:
         on_progress("peaks", 1.0)
@@ -304,10 +319,13 @@ def index_media(project: Project, media_id: str, project_dir, ffmpeg: Optional[s
             part = final.with_name(final.stem + ".part" + final.suffix)
             try:
                 run(argv_fn(str(part)), duration, on_progress, cancel, step)
-                os.replace(part, final)
+                _safe_replace(part, final)
             finally:
                 if part.exists():
-                    part.unlink()
+                    try:
+                        part.unlink()
+                    except OSError:
+                        pass
             made["thumbs" if step == "sprite" else "proxy"] = str(final.relative_to(root)).replace(os.sep, "/")
     return IndexResult(media_id, sha, derived_record(media, made, sha))
 

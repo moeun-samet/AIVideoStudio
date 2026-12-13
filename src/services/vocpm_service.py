@@ -187,6 +187,7 @@ class _PersistentEdgeWSPool:
         self._open_lock: Optional[asyncio.Lock] = None
         self._last_open_ts: float = 0.0
         self._consec_drops: int = 0
+        self._active_reqs: int = 0
         self._idle: list = []  # [(ws, voice, fmt, turns_used, last_ts)]
 
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
@@ -215,7 +216,7 @@ class _PersistentEdgeWSPool:
             self._loop = loop_box[0]
             return self._loop
 
-    async def _reset_session(self) -> None:
+    async def _reset_session(self, force: bool = False) -> None:
         for ws, _, _, _, _ in list(self._idle):
             try:
                 if not ws.closed:
@@ -223,12 +224,24 @@ class _PersistentEdgeWSPool:
             except Exception:
                 pass
         self._idle.clear()
-        if self._session is not None and not self._session.closed:
-            try:
-                await self._session.close()
-            except Exception:
-                pass
+        old = self._session
         self._session = None
+        if old is not None and not old.closed:
+            if force or self._active_reqs <= 1:
+                try:
+                    await old.close()
+                except Exception:
+                    pass
+            else:
+                # Sibling slot is mid-request on `old`; close gracefully after a short drain
+                async def _deferred_close(s):
+                    await asyncio.sleep(15.0)
+                    try:
+                        if not s.closed:
+                            await s.close()
+                    except Exception:
+                        pass
+                asyncio.ensure_future(_deferred_close(old))
 
     async def _ensure_session(self):
         import aiohttp
@@ -330,78 +343,83 @@ class _PersistentEdgeWSPool:
         return bytes(audio)
 
     async def _fetch_once(self, voice: str, ssml: str, fmt: str, is_long: bool) -> bytes:
-        sess = await self._ensure_session()
+        await self._ensure_session()
         assert self._sem is not None
         async with self._sem:
-            if self._consec_drops >= 3:
-                self._consec_drops = 0
-                await self._reset_session()
+            self._active_reqs += 1
+            try:
+                if self._consec_drops >= 3:
+                    self._consec_drops = 0
+                    await self._reset_session(force=False)
                 sess = await self._ensure_session()
 
-            picked = await self._pop_idle(voice, fmt)
-            reused = picked is not None
-            if picked is not None:
-                ws, turns = picked
-            else:
-                ws = await self._open_ws(sess, fmt, is_long)
-                turns = 0
-            try:
-                audio = await self._run_turn(ws, ssml)
-                if len(audio) >= 200:
+                picked = await self._pop_idle(voice, fmt)
+                reused = picked is not None
+                if picked is not None:
+                    ws, turns = picked
+                else:
+                    ws = await self._open_ws(sess, fmt, is_long)
+                    turns = 0
+                try:
+                    audio = await self._run_turn(ws, ssml)
+                    if len(audio) >= 200:
+                        self._consec_drops = 0
+                        turns += 1
+                        if not ws.closed and turns < self.MAX_TURNS_PER_WS and len(self._idle) < 2:
+                            self._idle.append((ws, voice, fmt, turns, time.monotonic()))
+                        else:
+                            try:
+                                if not ws.closed:
+                                    await ws.close()
+                            except Exception:
+                                pass
+                        return audio
+                    try:
+                        if not ws.closed:
+                            await ws.close()
+                    except Exception:
+                        pass
+                    if not reused:
+                        self._consec_drops += 1
+                        raise RuntimeError(f"Empty Edge Neural stream (len={len(audio)})")
+                except Exception:
+                    try:
+                        if not ws.closed:
+                            await ws.close()
+                    except Exception:
+                        pass
+                    if not reused:
+                        self._consec_drops += 1
+                        raise
+
+                # Idle socket went stale -> immediately retry once on a fresh socket
+                sess = await self._ensure_session()
+                ws2 = await self._open_ws(sess, fmt, is_long)
+                try:
+                    audio2 = await self._run_turn(ws2, ssml)
+                    if len(audio2) < 200:
+                        self._consec_drops += 1
+                        raise RuntimeError(f"Empty Edge Neural stream (len={len(audio2)})")
                     self._consec_drops = 0
-                    turns += 1
-                    if not ws.closed and turns < self.MAX_TURNS_PER_WS and len(self._idle) < 2:
-                        self._idle.append((ws, voice, fmt, turns, time.monotonic()))
+                    if not ws2.closed and 1 < self.MAX_TURNS_PER_WS and len(self._idle) < 2:
+                        self._idle.append((ws2, voice, fmt, 1, time.monotonic()))
                     else:
                         try:
-                            if not ws.closed:
-                                await ws.close()
+                            if not ws2.closed:
+                                await ws2.close()
                         except Exception:
                             pass
-                    return audio
-                try:
-                    if not ws.closed:
-                        await ws.close()
+                    return audio2
                 except Exception:
-                    pass
-                if not reused:
                     self._consec_drops += 1
-                    raise RuntimeError(f"Empty Edge Neural stream (len={len(audio)})")
-            except Exception:
-                try:
-                    if not ws.closed:
-                        await ws.close()
-                except Exception:
-                    pass
-                if not reused:
-                    self._consec_drops += 1
-                    raise
-
-            # Idle socket went stale -> immediately retry once on a fresh socket
-            ws2 = await self._open_ws(sess, fmt, is_long)
-            try:
-                audio2 = await self._run_turn(ws2, ssml)
-                if len(audio2) < 200:
-                    self._consec_drops += 1
-                    raise RuntimeError(f"Empty Edge Neural stream (len={len(audio2)})")
-                self._consec_drops = 0
-                if not ws2.closed and 1 < self.MAX_TURNS_PER_WS and len(self._idle) < 2:
-                    self._idle.append((ws2, voice, fmt, 1, time.monotonic()))
-                else:
                     try:
                         if not ws2.closed:
                             await ws2.close()
                     except Exception:
                         pass
-                return audio2
-            except Exception:
-                self._consec_drops += 1
-                try:
-                    if not ws2.closed:
-                        await ws2.close()
-                except Exception:
-                    pass
-                raise
+                    raise
+            finally:
+                self._active_reqs = max(0, self._active_reqs - 1)
 
     async def _fetch_official_edge_tts(self, text: str, voice: str, rate_str: str) -> bytes:
         import edge_tts
@@ -435,7 +453,7 @@ class _PersistentEdgeWSPool:
         if loop is None or not loop.is_running():
             return
         try:
-            asyncio.run_coroutine_threadsafe(self._reset_session(), loop).result(timeout=2.0)
+            asyncio.run_coroutine_threadsafe(self._reset_session(force=True), loop).result(timeout=2.0)
         except Exception:
             pass
         try:

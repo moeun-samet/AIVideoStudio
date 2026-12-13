@@ -43,6 +43,7 @@ from src.ui_qt.preview_panel import PreviewPanel
 from src.ui_qt.theme import qss, tokens
 from src.ui_qt.timeline.panel import TimelinePanel
 from src.ui_qt.topbar import TopBar
+from src.ui_qt.wheel_guard import install_wheel_guard
 
 C = tokens.color
 L = tokens.LAYOUT
@@ -144,6 +145,29 @@ def _safe_filename(name: str, fallback: str = "AIVideo_Export") -> str:
     return cleaned or fallback
 
 
+def default_export_stem(project: timeline.Project, out_dir: Optional[str] = None, ext: str = ".mp4") -> str:
+    """Derive default export filename stem from the original imported video's name with a tiny
+    clean suffix (e.g. `dbfree.mp4` -> `dbfree_ai.mp4`, auto-numbering if already present).
+    Falls back to the project title only when no source video path exists."""
+    primary = timeline.primary_media(project)
+    base_stem = ""
+    if primary is not None and primary.path:
+        raw_stem = os.path.splitext(os.path.basename(primary.path))[0]
+        base_stem = _safe_filename(raw_stem, fallback="")
+    if base_stem:
+        stem = base_stem if base_stem.lower().endswith(("_ai", "-ai")) else f"{base_stem}_ai"
+    else:
+        stem = _safe_filename(project.title or "AIVideo_Export")
+    if out_dir and ext:
+        cand = stem
+        idx = 2
+        while os.path.exists(os.path.join(str(out_dir), f"{cand}{ext}")):
+            cand = f"{stem}_{idx}"
+            idx += 1
+        return cand
+    return stem
+
+
 def _notify_windows_shell_file(path: str) -> None:
     """Tell Windows Explorer to immediately refresh the file icon & generate a video thumbnail."""
     if sys.platform != "win32" or not path:
@@ -175,6 +199,7 @@ class EditorWindow(QMainWindow):
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
                  player=None, player_view=None, parent=None):
         super().__init__(parent)
+        install_wheel_guard()
         self.session = session
         if config is None:
             from src.core.config import config_manager
@@ -276,8 +301,13 @@ class EditorWindow(QMainWindow):
         saved_h = _sizes(self.prefs.get("h_split"), 3, DEFAULT_H_SIZES)
         if saved_h[0] < 300:
             saved_h = [336, max(400, sum(saved_h) - 336), 0]
+        saved_v = _sizes(self.prefs.get("v_split"), 2, DEFAULT_V_SIZES)
+        self._saved_h_sizes = list(saved_h)
+        self._saved_v_sizes = list(saved_v)
+        self._in_settings_page = False
+        self._last_editor_panel = "media"
         self.h_split.setSizes(saved_h)
-        self.v_split.setSizes(_sizes(self.prefs.get("v_split"), 2, DEFAULT_V_SIZES))
+        self.v_split.setSizes(saved_v)
         self._prefs_timer = QTimer(self)
         self._prefs_timer.setSingleShot(True)
         self._prefs_timer.setInterval(500)
@@ -344,6 +374,7 @@ class EditorWindow(QMainWindow):
         self.export_panel.voiceQuickChosen.connect(self._on_export_voice_quick_chosen)
         self.export_panel.exportRequested.connect(self._export)
         self.export_panel.cancelRequested.connect(self._cancel_active_task)
+        self.settings_panel.backToEditorRequested.connect(self._exit_settings_page)
         self.settings_panel.keysSaved.connect(self._save_api_keys)
         self.settings_panel.installVoxcpmRequested.connect(self._install_voxcpm)
         self.settings_panel.cancelVoxcpmRequested.connect(self._cancel_voxcpm_install)
@@ -638,10 +669,38 @@ class EditorWindow(QMainWindow):
         self.seek(timecode.frame_to_us(max(0, frame), num, den))
 
     # actions ---------------------------------------------------------------
+    def _exit_settings_page(self) -> None:
+        target = self._last_editor_panel if self._last_editor_panel in self.panels and self._last_editor_panel != "settings" else "media"
+        self.rail.select(target, emit=False)
+        self.show_panel(target)
+
     def show_panel(self, key: str, save: bool = True) -> None:
+        if key == "settings":
+            if not self._in_settings_page:
+                if self.preview.isVisible():
+                    hs = self.h_split.sizes()
+                    if len(hs) == 3 and hs[0] >= 240:
+                        self._saved_h_sizes = list(hs)
+                if self.timeline.isVisible():
+                    vs = self.v_split.sizes()
+                    if len(vs) == 2 and vs[0] > 0 and vs[1] > 0:
+                        self._saved_v_sizes = list(vs)
+                self._in_settings_page = True
+                self.preview.hide()
+                self.timeline.hide()
+            self.left.setCurrentWidget(self.settings_panel)
+            if self.settings_panel.nav_stack.currentIndex() == 2:
+                self._refresh_storage_report()
+            return
+
+        self._last_editor_panel = key
+        if self._in_settings_page:
+            self._in_settings_page = False
+            self.preview.show()
+            self.timeline.show()
+            self.h_split.setSizes(self._saved_h_sizes)
+            self.v_split.setSizes(self._saved_v_sizes)
         self.left.setCurrentWidget(self.panels[key])
-        if key == "settings" and self.settings_panel.nav_stack.currentIndex() == 2:
-            self._refresh_storage_report()
         if save:
             self.prefs.set("rail", key)
             self._prefs_timer.start()
@@ -809,6 +868,7 @@ class EditorWindow(QMainWindow):
             gemini_key = str(cfg.get("gemini_api_key") or "").strip()
             groq_key = str(cfg.get("groq_api_key") or "").strip()
             v_info = p.settings.get("default_voice") or {}
+            speech_speed = float(p.settings.get("default_speed", 1.0) or 1.0)
             vid = str(v_info.get("voice_id") or "piseth")
             saved_g = str(v_info.get("gender") or "")
             if saved_g in ("male", "female"):
@@ -832,6 +892,7 @@ class EditorWindow(QMainWindow):
                         user_goal=topic,
                         tone=tone,
                         voice_gender=gender,
+                        speech_speed=speech_speed,
                         progress_cb=emit_ai_msg,
                         cancel_check=cancel_ev.is_set,
                     )
@@ -854,6 +915,7 @@ class EditorWindow(QMainWindow):
                     tone=tone,
                     voice_gender=gender,
                     video_path=video_path or None,
+                    speech_speed=speech_speed,
                     progress_cb=emit_ai_msg,
                     cancel_check=cancel_ev.is_set,
                 )
@@ -1315,8 +1377,8 @@ class EditorWindow(QMainWindow):
         from src.core.constants import DEFAULT_OUTPUT_DIR
         from src.services.subtitle_renderer import legacy_srt
 
-        safe_title = _safe_filename(p.title or "subtitles", fallback="subtitles")
         os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
+        safe_title = default_export_stem(p, str(DEFAULT_OUTPUT_DIR), ext=".srt")
         out_srt, _ = QFileDialog.getSaveFileName(
             self, "នាំចេញឯកសារ .SRT", os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.srt"), "SubRip (*.srt)"
         )
@@ -1756,8 +1818,8 @@ class EditorWindow(QMainWindow):
             return
 
         from src.core.constants import DEFAULT_OUTPUT_DIR
-        safe_title = _safe_filename(p.title or "AIVideo_Export")
         os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
+        safe_title = default_export_stem(p, str(DEFAULT_OUTPUT_DIR), ext=".mp4")
         default_out = os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.mp4")
         out_path, _ = QFileDialog.getSaveFileName(self, "នាំចេញវីដេអូ (Export MP4)", default_out, "MP4 Video (*.mp4)")
         if not out_path:
@@ -2101,8 +2163,12 @@ class EditorWindow(QMainWindow):
 
     # prefs and closing -------------------------------------------------------
     def save_prefs(self) -> None:
-        self.prefs.set("h_split", self.h_split.sizes())
-        self.prefs.set("v_split", self.v_split.sizes())
+        if self._in_settings_page:
+            self.prefs.set("h_split", self._saved_h_sizes)
+            self.prefs.set("v_split", self._saved_v_sizes)
+        else:
+            self.prefs.set("h_split", self.h_split.sizes())
+            self.prefs.set("v_split", self.v_split.sizes())
         if self._has_user_edits or self.prefs.get("user_defaults"):
             self.prefs.set("user_defaults", self._collect_user_defaults())
         self.prefs.save()

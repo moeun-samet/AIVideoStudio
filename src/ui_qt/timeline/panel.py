@@ -189,6 +189,7 @@ class TimelinePanel(QFrame):
 
     def set_project(self, p: Optional[Project]) -> None:
         self.lanes.set_project(p)
+        self.headers.update_project(p)
         self.fx_bar.update_project(p)
         self.toolbar.set_editing_enabled(not self.lanes.empty)
         self.toolbar.zoom.setEnabled(not self.lanes.empty)

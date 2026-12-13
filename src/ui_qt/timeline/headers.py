@@ -1,12 +1,13 @@
 """Track header column (plan 4.2, 4.3): 140 wide on bg.surface, a 28 px cell above the ruler,
-then one header per track in design order with its name (12/700 uppercase) and the lock,
-mute and hide buttons (22x22, text.tertiary). P2-7 wires the buttons to the tracks."""
+then one header per track in design order with its name (12/700 uppercase) and interactive
+Lock, Mute, and Hide buttons wired directly to the project tracks."""
 from typing import Dict, Optional
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
 
+from src.core.timeline import Project
 from src.ui_qt.theme import icons, tokens
 from src.ui_qt import widgets as W
 
@@ -17,14 +18,21 @@ TRACK_ROWS = (("sub", "SUB", "track.sub.h"),
               ("voice", "VOICE", "track.voice.h"),
               ("video", "VIDEO", "track.video.h"),
               ("orig_audio", "ORIGINAL AUDIO", "track.orig.h"))
-TRACK_BUTTONS = (("lock", "Lock track"), ("mute", "Mute track"), ("eye", "Hide track"))
+TRACK_BUTTONS = (
+    ("lock", "ចាក់សោជួរ (Lock track)"),
+    ("mute", "បិទ/បើកសំឡេង (Mute track)"),
+    ("eye", "លាក់/បង្ហាញ (Hide track)"),
+)
 
 
 class TrackHeaderWidget(QFrame):
+    flagToggled = Signal(str, str, bool)   # (track_id, "lock"|"mute"|"eye", checked)
+
     def __init__(self, track_id: str, name: str, height: int, last: bool = False,
                  parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.track_id = track_id
+        self._syncing = False
         self.setObjectName("TrackHeader")
         self.setFixedHeight(height)
         border = "none" if last else f"1px solid {C('border.subtle')}"
@@ -44,20 +52,53 @@ class TrackHeaderWidget(QFrame):
         for icon_name, text in TRACK_BUTTONS:
             b = QToolButton()
             b.setFixedSize(22, 22)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setIcon(icons.icon(icon_name, C("text.tertiary"), 13))
             b.setIconSize(QSize(13, 13))
             b.setToolTip(text)
             b.setAccessibleName(text)
             b.setCheckable(True)
-            b.setStyleSheet("QToolButton { padding: 0; min-height: 22px; border-radius: 4px; }")
+            active_bg = C("toast.error.bg") if icon_name == "mute" else C("accent.soft.bg")
+            active_bd = C("danger.hover.border") if icon_name == "mute" else C("accent")
+            b.setStyleSheet(
+                f"QToolButton {{ padding: 0; min-height: 22px; border-radius: 4px; border: 1px solid transparent; }}"
+                f"QToolButton:hover {{ background: {C('bg.hover')}; }}"
+                f"QToolButton:checked {{ background: {active_bg}; border: 1px solid {active_bd}; }}"
+            )
+            b.toggled.connect(lambda checked, k=icon_name: self._on_toggled(k, checked))
             row.addWidget(b)
             self.buttons[icon_name] = b
         row.addStretch(1)
         lay.addLayout(row)
         lay.addStretch(1)
 
+    def _on_toggled(self, key: str, checked: bool) -> None:
+        self._refresh_icon(key, checked)
+        if not self._syncing:
+            self.flagToggled.emit(self.track_id, key, bool(checked))
+
+    def _refresh_icon(self, key: str, checked: bool) -> None:
+        if checked:
+            col = C("danger.fg") if key == "mute" else C("accent.soft.fg")
+        else:
+            col = C("text.tertiary")
+        self.buttons[key].setIcon(icons.icon(key, col, 13))
+
+    def set_flags(self, locked: bool, muted: bool, hidden: bool) -> None:
+        self._syncing = True
+        try:
+            for key, val in (("lock", locked), ("mute", muted), ("eye", hidden)):
+                b = self.buttons[key]
+                if b.isChecked() != bool(val):
+                    b.setChecked(bool(val))
+                self._refresh_icon(key, bool(val))
+        finally:
+            self._syncing = False
+
 
 class TrackHeaderColumn(QFrame):
+    flagToggled = Signal(str, str, bool)   # (track_id, "lock"|"mute"|"eye", checked)
+
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setObjectName("TrackHeaderColumn")
@@ -75,6 +116,19 @@ class TrackHeaderColumn(QFrame):
         self.headers: Dict[str, TrackHeaderWidget] = {}
         for i, (track_id, name, h) in enumerate(TRACK_ROWS):
             w = TrackHeaderWidget(track_id, name, tokens.LAYOUT[h], last=(i == len(TRACK_ROWS) - 1))
+            w.flagToggled.connect(self.flagToggled)
             lay.addWidget(w)
             self.headers[track_id] = w
         lay.addStretch(1)
+
+    def update_project(self, p: Optional[Project]) -> None:
+        if p is None:
+            for w in self.headers.values():
+                w.set_flags(False, False, False)
+            return
+        for tid, w in self.headers.items():
+            try:
+                tr = p.timeline.track(tid)
+                w.set_flags(tr.locked, tr.muted, tr.hidden)
+            except Exception:
+                pass

@@ -4,7 +4,8 @@ Uses QMediaPlayer + QVideoSink painted on a pure QWidget so translucent overlays
 AI scanning beam) composite cleanly over live video on Windows without native HWND z-order issues.
 """
 import os
-from typing import Any, Dict, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QObject, QRect, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QTransform
@@ -12,16 +13,25 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoFrame, QVideo
 from PySide6.QtWidgets import QWidget
 
 
-def _first_local_path_from_edl(url: Optional[str]) -> Optional[str]:
-    """Extract the first existing local media file path from an mpv `edl://` URL or plain path."""
+@dataclass
+class _EdlSeg:
+    path: Optional[str]   # None = black gap filler
+    src_in_us: int
+    tl_start_us: int
+    tl_end_us: int
+
+
+def _parse_edl_segments(url: Optional[str]) -> List[_EdlSeg]:
+    """Parse mpv inline `edl://` into timeline segments so cuts & deletes play accurately."""
     if not url:
-        return None
+        return []
     if os.path.isfile(url):
-        return url
+        return [_EdlSeg(url, 0, 0, 10**12)]
     if not url.startswith("edl://"):
-        return None
+        return []
     raw = url[len("edl://"):].encode("utf-8")
-    i = 0
+    out: List[_EdlSeg] = []
+    i, tl_cursor = 0, 0
     while i < len(raw):
         if raw[i:i + 1] != b"%":
             break
@@ -32,15 +42,30 @@ def _first_local_path_from_edl(url: Optional[str]) -> Optional[str]:
             n = int(raw[i + 1:j])
         except ValueError:
             break
-        path_bytes = raw[j + 1:j + 1 + n]
-        path = path_bytes.decode("utf-8", errors="ignore")
-        if path and not path.startswith("av://") and os.path.isfile(path):
-            return path
+        path = raw[j + 1:j + 1 + n].decode("utf-8", errors="ignore")
         nxt = raw.find(b";%", j + 1 + n)
+        rest = raw[j + 1 + n:(len(raw) if nxt < 0 else nxt)].decode("utf-8", errors="ignore")
+        start_s, length_s = 0.0, 0.0
+        for part in rest.strip(",").split(","):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                try:
+                    if k == "start":
+                        start_s = float(v)
+                    elif k == "length":
+                        length_s = float(v)
+                except ValueError:
+                    pass
+        dur_us = max(0, int(round(length_s * 1_000_000)))
+        src_in_us = max(0, int(round(start_s * 1_000_000)))
+        real_path = path if (path and not path.startswith("av://") and os.path.isfile(path)) else None
+        if dur_us > 0:
+            out.append(_EdlSeg(real_path, src_in_us, tl_cursor, tl_cursor + dur_us))
+            tl_cursor += dur_us
         if nxt < 0:
             break
         i = nxt + 1
-    return None
+    return out
 
 
 class QtVideoView(QWidget):
@@ -142,8 +167,9 @@ class QtVideoView(QWidget):
 
 
 class QtPlayerController(QObject):
-    """QMediaPlayer wrapper matching PlayerController's public signals & methods."""
-    positionChanged = Signal(int)   # µs
+    """QMediaPlayer wrapper matching PlayerController's public signals & methods,
+    including live Mute/Volume and real EDL cut-skipping playback."""
+    positionChanged = Signal(int)   # µs (timeline time)
     playingChanged = Signal(bool)
 
     def __init__(self, view: QtVideoView, parent: Optional[QObject] = None):
@@ -151,8 +177,11 @@ class QtPlayerController(QObject):
         self.view = view
         self.url: Optional[str] = None
         self._source_path: Optional[str] = None
+        self._segments: List[_EdlSeg] = []
+        self._seg_idx: int = 0
         self._playing = False
         self._target_us = 0
+        self._jumping = False
 
         self._audio = QAudioOutput(self)
         self._audio.setVolume(1.0)
@@ -165,26 +194,58 @@ class QtPlayerController(QObject):
 
     @property
     def loaded(self) -> bool:
-        return self._source_path is not None
+        return bool(self._segments) and self._source_path is not None
 
     @property
     def playing(self) -> bool:
         return self._playing
 
+    def set_muted(self, muted: bool) -> None:
+        try:
+            self._audio.setMuted(bool(muted))
+        except Exception:
+            pass
+
+    def set_volume(self, vol: float) -> None:
+        try:
+            self._audio.setVolume(max(0.0, min(1.0, float(vol))))
+        except Exception:
+            pass
+
     def set_source(self, url: Optional[str]) -> None:
-        self.url = url
-        path = _first_local_path_from_edl(url)
-        if path == self._source_path:
+        if url == self.url:
             return
-        self._source_path = path
+        self.url = url
+        self._segments = _parse_edl_segments(url)
+        first_media = next((s for s in self._segments if s.path), None)
+        path = first_media.path if first_media else None
         if not path:
+            self._source_path = None
             self._player.stop()
             self._player.setSource(QUrl())
             self.view.clear()
             return
-        self._player.setSource(QUrl.fromLocalFile(path))
-        self._player.pause()
-        self._player.setPosition(0)
+        if path != self._source_path:
+            self._source_path = path
+            self._player.setSource(QUrl.fromLocalFile(path))
+            self._player.pause()
+        self._seg_idx = 0
+        # Keep playhead mapped to the new cut list
+        self.seek(min(self._target_us, self._segments[-1].tl_end_us if self._segments else 0))
+
+    def _seg_for_tl(self, us: int) -> int:
+        for i, s in enumerate(self._segments):
+            if s.tl_start_us <= us < s.tl_end_us:
+                return i
+        return max(0, len(self._segments) - 1)
+
+    def _switch_file_if_needed(self, path: Optional[str]) -> None:
+        if path and path != self._source_path:
+            was_playing = self._playing
+            self._source_path = path
+            self._player.setSource(QUrl.fromLocalFile(path))
+            if was_playing:
+                self._player.play()
 
     def play_pause(self) -> None:
         if not self.loaded:
@@ -192,15 +253,30 @@ class QtPlayerController(QObject):
         if self._playing:
             self._player.pause()
         else:
-            if self._player.duration() > 0 and self._player.position() >= self._player.duration() - 50:
-                self._player.setPosition(0)
+            total = self._segments[-1].tl_end_us if self._segments else 0
+            if total > 0 and self._target_us >= total - 80_000:
+                self.seek(0)
             self._player.play()
 
     def seek(self, us: int, exact: bool = True) -> None:
         if not self.loaded:
             return
-        self._target_us = max(0, int(us))
-        self._player.setPosition(self._target_us // 1000)
+        total = self._segments[-1].tl_end_us if self._segments else 0
+        self._target_us = max(0, min(total, int(us))) if total > 0 else max(0, int(us))
+        idx = self._seg_for_tl(self._target_us)
+        self._seg_idx = idx
+        seg = self._segments[idx]
+        if seg.path is None:
+            # In a black gap: skip visual to black
+            self.view.clear()
+            return
+        self._switch_file_if_needed(seg.path)
+        src_us = seg.src_in_us + (self._target_us - seg.tl_start_us)
+        self._jumping = True
+        try:
+            self._player.setPosition(max(0, src_us // 1000))
+        finally:
+            self._jumping = False
 
     def set_playback_rate(self, rate: float) -> None:
         try:
@@ -219,8 +295,35 @@ class QtPlayerController(QObject):
             pass
 
     def _on_pos(self, ms: int) -> None:
-        if self._playing:
-            self.positionChanged.emit(int(ms) * 1000)
+        if not self._playing or self._jumping or not self._segments:
+            return
+        src_us = int(ms) * 1000
+        seg = self._segments[min(self._seg_idx, len(self._segments) - 1)]
+        seg_src_end = seg.src_in_us + (seg.tl_end_us - seg.tl_start_us)
+        # If playback reached the end of this cut clip, jump seamlessly to the next clip!
+        if src_us >= seg_src_end - 40_000:
+            nxt = self._seg_idx + 1
+            while nxt < len(self._segments) and self._segments[nxt].path is None:
+                nxt += 1
+            if nxt < len(self._segments):
+                self._seg_idx = nxt
+                nseg = self._segments[nxt]
+                self._switch_file_if_needed(nseg.path)
+                self._jumping = True
+                try:
+                    self._player.setPosition(nseg.src_in_us // 1000)
+                finally:
+                    self._jumping = False
+                self._target_us = nseg.tl_start_us
+                self.positionChanged.emit(nseg.tl_start_us)
+                return
+            self._player.pause()
+            self._target_us = seg.tl_end_us
+            self.positionChanged.emit(seg.tl_end_us)
+            return
+        tl_us = seg.tl_start_us + max(0, src_us - seg.src_in_us)
+        self._target_us = tl_us
+        self.positionChanged.emit(tl_us)
 
     def _on_state(self, state) -> None:
         now_playing = state == QMediaPlayer.PlaybackState.PlayingState

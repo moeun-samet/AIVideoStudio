@@ -201,6 +201,24 @@ def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     win.preview.seek_bar.seekUs.emit(6_000_000)
     assert win.timeline.lanes.playhead_us == 6_000_000
 
+    # Track header Mute button on ORIGINAL AUDIO mutes original audio live & Undo restores it
+    orig_mute_btn = win.timeline.headers.headers["orig_audio"].buttons["mute"]
+    orig_mute_btn.click()
+    assert win.doc.project.timeline.track("orig_audio").muted is True
+    win.doc.undo()
+    assert win.doc.project.timeline.track("orig_audio").muted is False
+
+    # Selecting ORIGINAL AUDIO on Timeline and pressing Delete removes/mutes original audio
+    win.timeline.lanes.select_clip("orig_audio", "orig_audio")
+    win._on_timeline_tool("delete")
+    assert win.doc.project.timeline.track("orig_audio").muted is True
+
+    # Edge-trimming a video clip trims its out point cleanly
+    c0 = win.doc.project.timeline.video.clips[0]
+    old_out = c0.src_out_us
+    win._on_timeline_video_trimmed(c0.id, "out", -1_000_000)
+    assert win.doc.project.timeline.video.clips[0].src_out_us < old_out
+
     # Custom app logo icon is loaded
     assert not win.windowIcon().isNull()
 

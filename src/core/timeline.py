@@ -1210,6 +1210,25 @@ def set_orig_audio(p: Project, muted: Optional[bool] = None, gain: Optional[floa
     return check(q)
 
 
+def set_track_flags(
+    p: Project,
+    track_id: str,
+    locked: Optional[bool] = None,
+    muted: Optional[bool] = None,
+    hidden: Optional[bool] = None,
+) -> Project:
+    """Toggle lock / mute / hide flags on any timeline track (sub, voice, video, orig_audio)."""
+    q = p.copy()
+    track = q.timeline.track(track_id)
+    if locked is not None:
+        track.locked = bool(locked)
+    if muted is not None:
+        track.muted = bool(muted)
+    if hidden is not None:
+        track.hidden = bool(hidden)
+    return check(q)
+
+
 def default_video_edits() -> Dict[str, Any]:
     return {
         "filter": "none",

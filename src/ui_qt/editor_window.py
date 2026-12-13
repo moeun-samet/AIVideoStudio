@@ -264,6 +264,11 @@ class EditorWindow(QMainWindow):
         self.settings_panel.cancelVoxcpmRequested.connect(self._cancel_voxcpm_install)
         self.settings_panel.uninstallVoxcpmRequested.connect(self._uninstall_voxcpm)
         self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
+        self.timeline.headers.flagToggled.connect(self._on_track_flag_toggled)
+        self.timeline.lanes.clipMoved.connect(self._on_timeline_clip_moved)
+        self.timeline.lanes.videoTrimmed.connect(self._on_timeline_video_trimmed)
+        self.timeline.lanes.deleteSelectedRequested.connect(lambda: self._on_timeline_tool("delete"))
+        self.timeline.lanes.contextActionRequested.connect(self._show_timeline_context_menu)
         self._audio_preview = None
         self._has_user_edits = False
         self._cancel_event: Optional[threading.Event] = None
@@ -396,6 +401,11 @@ class EditorWindow(QMainWindow):
             self.player_view.set_aspect_mode(aspect)
         if self.player is not None and hasattr(self.player, "set_playback_rate"):
             self.player.set_playback_rate(float(v_edits.get("speed", 1.0) or 1.0))
+        orig_tr = p.timeline.track("orig_audio")
+        if self.player is not None and hasattr(self.player, "set_muted"):
+            self.player.set_muted(bool(orig_tr.muted))
+        if self.player is not None and hasattr(self.player, "set_volume"):
+            self.player.set_volume(float(orig_tr.gain))
         self.timeline.set_project(p)
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.set_time(self.timeline.lanes.playhead_us, length)
@@ -702,12 +712,110 @@ class EditorWindow(QMainWindow):
             self.ai_panel.status_label.setText(msg)
             self.export_panel.status_label.setText(msg)
 
-    # timeline editing tools (Select / Split / Delete / Ripple) ----------------
+    # timeline editing tools (Select / Split / Delete / Ripple / Track flags / Drag / Trim / Context)
+    def _on_track_flag_toggled(self, track_id: str, flag: str, checked: bool) -> None:
+        kw = {}
+        if flag == "lock":
+            kw["locked"] = checked
+            lbl = f"{'ចាក់សោ' if checked else 'ដោះសោ'}ជួរ {track_id}"
+        elif flag == "mute":
+            kw["muted"] = checked
+            lbl = f"{'បិទ' if checked else 'បើក'}សំឡេង {track_id}"
+        elif flag == "eye":
+            kw["hidden"] = checked
+            lbl = f"{'លាក់' if checked else 'បង្ហាញ'}ជួរ {track_id}"
+        else:
+            return
+        self.doc.do(timeline.set_track_flags, track_id, label=lbl, **kw)
+        if track_id == "orig_audio" and flag == "mute":
+            self.timeline.toolbar.set_status("បានបិទសំឡេងដើមវីដេអូ (Muted)" if checked else "បានបើកសំឡេងដើមវីដេអូឡើងវិញ")
+        elif track_id == "sub" and flag == "eye":
+            self._set_subtitle_style({"enabled": not checked})
+
+    def _on_timeline_clip_moved(self, kind: str, clip_id: str, new_start_us: int) -> None:
+        if self.timeline.toolbar.snap.isChecked():
+            # Magnetic snap to playhead within 180ms
+            ph = self.timeline.lanes.playhead_us
+            if abs(new_start_us - ph) < 180_000:
+                new_start_us = ph
+        if kind == "video":
+            self.doc.do(timeline.move_video, clip_id, new_start_us, label="ផ្លាស់ទីឃ្លីបវីដេអូ (Move Clip)")
+        elif kind == "voice":
+            self.doc.do(timeline.move_voice, clip_id, new_start_us, label="ផ្លាស់ទីឃ្លាសំឡេង (Move Voice)")
+        else:
+            self.refresh()
+
+    def _on_timeline_video_trimmed(self, clip_id: str, edge: str, delta_us: int) -> None:
+        p = self.doc.project
+        try:
+            _, c = p.clip_by_id(clip_id)
+        except timeline.TimelineError:
+            self.refresh()
+            return
+        if edge == "in":
+            ok = self.doc.do(
+                timeline.trim_video,
+                clip_id,
+                src_in_us=max(0, c.src_in_us + delta_us),
+                label="កាត់ក្បាលវីដេអូ (Trim In)",
+            )
+        else:
+            ok = self.doc.do(
+                timeline.trim_video,
+                clip_id,
+                src_out_us=max(c.src_in_us + 100_000, c.src_out_us + delta_us),
+                label="កាត់ចុងវីដេអូ (Trim Out)",
+            )
+        if not ok:
+            self.refresh()
+
+    def _show_timeline_context_menu(self, kind: str, clip_id: str, global_pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        from src.ui_qt.theme import fonts as _fonts
+
+        p = self.doc.project
+        orig = p.timeline.track("orig_audio")
+        menu = QMenu(self)
+        menu.setFont(_fonts.km_font(tokens.TYPE_SIZE["body"]))
+
+        if kind == "orig_audio":
+            if orig.muted:
+                menu.addAction("បើកសំឡេងដើមវីដេអូឡើងវិញ (Unmute)", lambda: self._set_orig_audio(False, max(0.15, orig.gain)))
+            else:
+                menu.addAction("បិទ / លុបសំឡេងដើមវីដេអូ (Mute / Remove)", lambda: self._set_orig_audio(True, orig.gain))
+            menu.addSeparator()
+            menu.addAction("សំឡេងដើម 15% (Duck)", lambda: self._set_orig_audio(False, 0.15))
+            menu.addAction("សំឡេងដើម 50%", lambda: self._set_orig_audio(False, 0.50))
+            menu.addAction("សំឡេងដើម 100%", lambda: self._set_orig_audio(False, 1.00))
+        elif kind == "video":
+            menu.addAction("បំបែកវីដេអូត្រង់នេះ (Split)", lambda: self._on_timeline_tool("split"))
+            menu.addAction("លុបឃ្លីបវីដេអូ (Delete)", lambda: self._on_timeline_tool("delete"))
+            menu.addAction("លុប និងបង្រួមចន្លោះ (Ripple Delete)", lambda: self._on_timeline_tool("ripple"))
+            menu.addSeparator()
+            if orig.muted:
+                menu.addAction("បើកសំឡេងដើមវីដេអូ (Unmute Original Audio)", lambda: self._set_orig_audio(False, max(0.15, orig.gain)))
+            else:
+                menu.addAction("បិទ / លុបសំឡេងដើមវីដេអូ (Mute Original Audio)", lambda: self._set_orig_audio(True, orig.gain))
+        elif kind in ("voice", "sub"):
+            menu.addAction("កែអត្ថបទឃ្លានេះ (Edit Script)", lambda: (self.rail.select("script"), self.show_panel("script")))
+            menu.addAction("បំបែកអក្សររត់ (Split Subtitle)", self._split_subtitle_at_playhead)
+            menu.addAction("លុបឃ្លានេះ (Delete Segment)", lambda: self._on_timeline_tool("delete"))
+        else:
+            menu.addAction("បំបែកវីដេអូត្រង់នេះ (Split)", lambda: self._on_timeline_tool("split"))
+            menu.addAction("+ បន្ថែមចន្លោះខ្មៅ 1s (Insert Gap)", lambda: self._on_timeline_tool("gap"))
+            menu.addAction(
+                "បើកសំឡេងដើមវិញ" if orig.muted else "បិទ / លុបសំឡេងដើម (Mute Original Audio)",
+                lambda: self._set_orig_audio(not orig.muted, orig.gain),
+            )
+        menu.exec(global_pos)
+
     def _on_timeline_tool(self, tool: str) -> None:
         p = self.doc.project
         t_us = self.timeline.lanes.playhead_us
+        sel_kind = self.timeline.lanes.selected_kind
+        sel_id = self.timeline.lanes.selected_id
         if tool == "select":
-            self.timeline.toolbar.set_status("ជ្រើសរើស · ចុចលើ Timeline ដើម្បីរំកិល Playhead")
+            self.timeline.toolbar.set_status("ជ្រើសរើស · ចុច/អូសឃ្លីបលើ Timeline ឬចុចស្ដាំ (Right-Click)")
             return
         if tool == "split":
             ok = self.doc.do(timeline.split_video, t_us, label="បំបែកវីដេអូ (Split)")
@@ -720,7 +828,28 @@ class EditorWindow(QMainWindow):
                 self.timeline.toolbar.set_status("បានបន្ថែមចន្លោះខ្មៅ 1 វិនាទី")
             return
         if tool in ("delete", "ripple"):
-            clip = timeline.clip_at(p, t_us)
+            # Respect whatever the user selected on the Timeline (Original Audio, Voice, Sub, or Video!)
+            if sel_kind == "orig_audio":
+                orig = p.timeline.track("orig_audio")
+                self._set_orig_audio(True, orig.gain)
+                self.timeline.lanes.select_clip("", "")
+                self.timeline.toolbar.set_status("បានបិទ / លុបសំឡេងដើមវីដេអូ (Ctrl+Z ដើម្បីត្រឡប់វិញ)")
+                return
+            if sel_kind == "sub" and sel_id:
+                self.doc.do(timeline.delete_segment, sel_id, label="លុបឃ្លាស្គ្រីប (Delete Segment)")
+                self.timeline.lanes.select_clip("", "")
+                return
+            if sel_kind == "voice" and sel_id:
+                vc = next((c for c in p.timeline.voice.clips if c.id == sel_id), None)
+                if vc is not None:
+                    self.doc.do(timeline.delete_segment, vc.segment, label="លុបឃ្លាសំឡេង (Delete Voice)")
+                    self.timeline.lanes.select_clip("", "")
+                    return
+            clip = None
+            if sel_kind == "video" and sel_id:
+                clip = next((c for c in p.timeline.video.clips if c.id == sel_id), None)
+            if clip is None:
+                clip = timeline.clip_at(p, t_us)
             if clip is None:
                 self._message("error", "គ្មានឃ្លីបវីដេអូនៅត្រង់ទីតាំង Playhead ទេ។")
                 return
@@ -728,6 +857,7 @@ class EditorWindow(QMainWindow):
             lbl = "លុប និងបង្រួមចន្លោះ (Ripple Delete)" if is_ripple else "លុបឃ្លីបវីដេអូ (Delete)"
             ok = self.doc.do(timeline.delete_video_clip, clip.id, ripple=is_ripple, label=lbl)
             if ok:
+                self.timeline.lanes.select_clip("", "")
                 self.timeline.toolbar.set_status("បានលុបឃ្លីបវីដេអូរួចរាល់")
 
     # interactive video editing (drag-to-video overlays, avatar & color/transform)

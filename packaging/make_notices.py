@@ -454,6 +454,30 @@ def bundles_libmpv() -> bool:
     return found is not None and not found.startswith(("/usr/", "/lib"))
 
 
+def windows_build_infos() -> List[Path]:
+    """build-info files of the Windows native builds this build bundles (spec paths)."""
+    out = []
+    libmpv = os.environ.get("AIVS_LIBMPV_DIR")
+    out.append(Path(libmpv).parent / "build-info.txt" if libmpv
+               else ROOT / "build" / "thirdparty-windows" / "out" / "build-info.txt")
+    cli = own_ffmpeg_cli()
+    if cli is not None:
+        out.append(cli.parent.parent / "ffmpeg-build-info.txt")
+    return [p for p in out if p.is_file()]
+
+
+def probe_winpthreads(paths: Optional[List[Path]] = None) -> Dict[str, str]:
+    """The MSYS2 winpthreads package the Windows natives were linked with (build-info.txt)."""
+    versions = set()
+    for p in windows_build_infos() if paths is None else paths:
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("winpthreads "):
+                versions.add(line.split()[1])
+    if len(versions) != 1:
+        raise ValueError(f"winpthreads version in build-info: {sorted(versions) or 'none'}")
+    return {"version": versions.pop()}
+
+
 # manifest `bundled_if` names -> whether this build bundles the component
 CONDITIONS: Dict[str, Callable[[], bool]] = {
     "libmpv": lambda: bundles_libmpv(),
@@ -468,16 +492,20 @@ PROBES: Dict[str, Callable[[], Dict[str, str]]] = {
     "pyinstaller": probe_pyinstaller,
     "ffmpeg": probe_ffmpeg,
     "ffmpeg_own": lambda: {**probe_ffmpeg(), "source_url": probe_pin("ffmpeg")["source_url"]},
+    "winpthreads": probe_winpthreads,
 }
 
 
 # ------------------------------------------------------------------ manifest
 def manifest_components(manifest: dict, root: Path, probes: Dict[str, Callable],
-                        problems: List[str], conditions: Optional[Dict[str, Callable]] = None) -> List[Component]:
+                        problems: List[str], conditions: Optional[Dict[str, Callable]] = None,
+                        platform: str = sys.platform) -> List[Component]:
     out = []
     conditions = {**CONDITIONS, **(conditions or {})}
     for entry in manifest.get("component", []):
         name = entry["name"]
+        if platform not in entry.get("platforms", [platform]):
+            continue                     # built only on the platforms named
         when = entry.get("bundled_if")
         if when and not any(conditions[w]() for w in ([when] if isinstance(when, str) else when)):
             continue                     # bundled when any of the named parts is
@@ -573,12 +601,13 @@ def check_policy(components: List[Component], py_modules: set) -> List[str]:
 def collect(root: Path = ROOT, manifest_path: Path = MANIFEST, requirements=REQUIREMENTS,
             spec: Path = SPEC, probes: Optional[Dict[str, Callable]] = None,
             get_dist: Callable[[str], object] = md.distribution,
-            conditions: Optional[Dict[str, Callable]] = None) -> Report:
+            conditions: Optional[Dict[str, Callable]] = None, platform: str = sys.platform) -> Report:
     problems: List[str] = []
     manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     from packaging.utils import canonicalize_name
     overrides = {canonicalize_name(o["package"]): o for o in manifest.get("override", [])}
-    comps = manifest_components(manifest, root, PROBES if probes is None else probes, problems, conditions)
+    comps = manifest_components(manifest, root, PROBES if probes is None else probes, problems, conditions,
+                                platform)
     files = [requirements] if isinstance(requirements, Path) else list(requirements)
     files = [f for f in files if f.is_file()]
     per_file = [walk_requirements(_req_roots(f), get_dist) for f in files]

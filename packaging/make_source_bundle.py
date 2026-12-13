@@ -85,7 +85,11 @@ def fetch(name: str, pin: dict, work: Path) -> Path:
         shutil.rmtree(d)
     d.mkdir(parents=True)
     _git("init", "-q", cwd=d)
-    _git("fetch", "-q", "--depth", "1", pin["url"], pin["commit"], cwd=d)
+    if pin.get("subdir"):                     # only this folder of a large repository
+        _git("sparse-checkout", "set", pin["subdir"], cwd=d)
+        _git("fetch", "-q", "--depth", "1", "--filter=blob:none", pin["url"], pin["commit"], cwd=d)
+    else:
+        _git("fetch", "-q", "--depth", "1", pin["url"], pin["commit"], cwd=d)
     _git("checkout", "-q", "FETCH_HEAD", cwd=d)
     got = _git("rev-parse", "HEAD", cwd=d)
     if got != pin["commit"]:
@@ -142,12 +146,16 @@ def make_bundle(version: str, out_dir: Path, work: Path, pins: Optional[Dict[str
                         for n, p in pins.items())
     with tarfile.open(target, "w:xz", format=tarfile.PAX_FORMAT) as tar:
         _add_text(tar, f"{top}/README.txt", README.format(version=version, listing=listing))
+        # a pin with `subdir` ships only that folder and the repository's root files
         for path in sorted(build):
             _add(tar, path, f"{top}/build/{path.relative_to(THIRDPARTY).as_posix()}")
         for name, pin in pins.items():
             repo = fetch(name, pin, work)
             base = f"{top}/{folder_name(name, pin)}"
+            only = repo / pin["subdir"] if pin.get("subdir") else None
             for path in tracked_files(repo):
+                if only is not None and only not in path.parents and path.parent != repo:
+                    continue                  # root files (licence, README) stay
                 if path.is_file() or path.is_symlink():
                     _add(tar, path, f"{base}/{path.relative_to(repo).as_posix()}")
             print(f"  {name}: {pin['commit']}", flush=True)

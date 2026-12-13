@@ -82,6 +82,67 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CERT_PFX_BASE64))
           "SIGNTOOL_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      # The Qt editor's libmpv and our FFmpeg program (P1-1b, P1-1c): same caches as ci.yml
+      # Two caches, each saved as soon as its build passes, so a failure in one build does not
+      # throw the other away.
+      - name: Restore libmpv (Windows)
+        id: win-libmpv
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/thirdparty-windows/out/bin
+            build/thirdparty-windows/out/build-info.txt
+          key: libmpv-windows-x64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/windows/common.sh', 'packaging/thirdparty/windows/build_libmpv.sh', 'packaging/thirdparty/patches/**', '!packaging/thirdparty/patches/libvpl/**') }}
+
+      - name: Restore the FFmpeg program (Windows)
+        id: win-cli
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/thirdparty-windows/out/tools
+            build/thirdparty-windows/out/ffmpeg-build-info.txt
+          key: ffmpeg-cli-windows-x64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/windows/common.sh', 'packaging/thirdparty/windows/build_ffmpeg_cli.sh', 'packaging/thirdparty/patches/**') }}
+
+      - name: MSYS2 UCRT64 (Windows, cache miss)
+        if: (steps.win-libmpv.outputs.cache-hit != 'true' || steps.win-cli.outputs.cache-hit != 'true')
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            git make diffutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-cmake
+
+      - name: Build libmpv (Windows)
+        if: steps.win-libmpv.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: PYTHON=python bash packaging/thirdparty/windows/build_libmpv.sh build/thirdparty-windows
+
+      - name: Save libmpv (Windows)
+        if: steps.win-libmpv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/thirdparty-windows/out/bin
+            build/thirdparty-windows/out/build-info.txt
+          key: ${{ steps.win-libmpv.outputs.cache-primary-key }}
+
+      - name: Build the FFmpeg program (Windows)
+        if: steps.win-cli.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: PYTHON=python bash packaging/thirdparty/windows/build_ffmpeg_cli.sh build/thirdparty-windows
+
+      - name: Save the FFmpeg program (Windows)
+        if: steps.win-cli.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/thirdparty-windows/out/tools
+            build/thirdparty-windows/out/ffmpeg-build-info.txt
+          key: ${{ steps.win-cli.outputs.cache-primary-key }}
+
       - name: Build app + installer
         shell: pwsh
         env:
@@ -113,6 +174,23 @@ jobs:
                     "_internal\licenses\notices.json", "_internal\LICENSE",
                     "_internal\edge_tts\__init__.py", "_internal\edge_tts\communicate.py")
           foreach ($f in $need) { if (-not (Test-Path (Join-Path $dir $f))) { throw "Missing in the installed app: $f" } }
+          # Qt editor: our libmpv as separate DLLs, python-mpv (LGPL) as .py source
+          foreach ($f in @("_internal\libmpv-2.dll", "_internal\mpv.py")) {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "Missing in the installed app: $f" }
+          }
+          $notices = Get-Content (Join-Path $dir "_internal\licenses\notices.json") -Raw
+          foreach ($n in @('"libmpv"', '"x264"', '"zlib"', '"libvpl"')) {
+            if (-not $notices.Contains($n)) { throw "$n not in the notices" }
+          }
+          # our FFmpeg program replaces the imageio-ffmpeg binary (P1-1c)
+          $ff = Join-Path $dir "_internal\tools\ffmpeg.exe"
+          if (-not (Test-Path $ff)) { throw "Missing in the installed app: tools\ffmpeg.exe" }
+          $ver = (& $ff -version | Select-Object -First 1)
+          if ($ver -notlike "ffmpeg version n9.1*") { throw "tools\ffmpeg.exe is not n9.1: $ver" }
+          if (Get-ChildItem (Join-Path $dir "_internal\imageio_ffmpeg\binaries") -Filter "ffmpeg-*" -ErrorAction SilentlyContinue) {
+            throw "imageio ffmpeg still bundled"
+          }
+          Write-Host "libmpv + FFmpeg program OK"
           $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "AI Video Studio Third-party licences.lnk"
           if (-not (Test-Path $lnk)) { throw "Start-menu licences shortcut missing: $lnk" }
           Write-Host "Licences OK"
@@ -165,7 +243,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/thirdparty-macos/out
-          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', 'packaging/thirdparty/requirements-build.txt') }}
+          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', '!packaging/thirdparty/patches/libvpl/**', 'packaging/thirdparty/requirements-build.txt') }}
 
       - name: Import signing certificate into a temporary keychain
         if: env.MAC_CERT_P12_BASE64 != ''

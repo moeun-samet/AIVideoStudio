@@ -1,0 +1,27 @@
+mpv: build d3d11_helpers for D3D hardware decoding without the D3D11 output
+
+vf_d3d11vpp, built with -Dd3d-hwaccel, uses d3d11_helpers (its header and
+mp_params_to_dxgi_colorspace, d3d11_get_csp_name), but meson compiles
+d3d11_helpers.c and runs its DXGI_DEBUG_D3D11 check only with a D3D11, ANGLE
+or Vulkan output. Our Windows build renders through OpenGL and keeps D3D
+hardware decoding (-Dd3d11=disabled -Dd3d-hwaccel=enabled): without this, the
+GUID is defined twice and the link misses those functions. The D3D11 output
+would need shaderc and SPIRV-Cross.
+---
+diff --git a/meson.build b/meson.build
+index b15f310..d008d86 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1437,6 +1437,12 @@ features += {'d3d-hwaccel': d3d_hwaccel.allowed()}
+ if features['d3d-hwaccel']
+     sources += files('video/d3d.c',
+                      'video/filter/vf_d3d11vpp.c')
++    # vf_d3d11vpp uses d3d11_helpers, which is otherwise built only with a D3D11, ANGLE or
++    # Vulkan output; an OpenGL-only build with D3D hardware decoding needs it as well
++    if not (features['d3d11'] or features['egl-angle-win32'] or (features['vulkan'] and win32))
++        sources += files('video/out/gpu/d3d11_helpers.c')
++        features += {'dxgi-debug-d3d11': cc.has_header_symbol('d3d11sdklayers.h', 'DXGI_DEBUG_D3D11')}
++    endif
+ endif
+ 
+ amf = cc.has_header('AMF/core/Factory.h', required:

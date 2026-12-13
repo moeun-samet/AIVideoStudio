@@ -1090,7 +1090,7 @@ def apply_generated_script(
         if raw_t is not None:
             t_us = max(0, int(raw_t))
         else:
-            raw_str = str(item.get("time") or "00:00").strip()
+            raw_str = str(item.get("start") or item.get("time") or "00:00").strip()
             try:
                 t_us = max(0, tc.parse_timecode(raw_str))
             except Exception:

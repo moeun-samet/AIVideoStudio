@@ -398,18 +398,22 @@ class EditorWindow(QMainWindow):
         def work():
             gemini_key = str(cfg.get("gemini_api_key") or "").strip()
             groq_key = str(cfg.get("groq_api_key") or "").strip()
+            v_info = p.settings.get("default_voice") or {}
+            vid = str(v_info.get("voice_id") or "piseth")
+            gender = "male" if vid == "piseth" else ("female" if vid == "sreymom" else "neutral")
             last_err: Optional[Exception] = None
 
             if video_path and gemini_key:
                 try:
                     from src.services.gemini_service import GeminiVideoAnalyzer
                     analyzer = GeminiVideoAnalyzer(api_key=gemini_key)
-                    items = analyzer.analyze_and_generate_script(
+                    data = analyzer.analyze_and_generate(
                         video_path=video_path,
-                        goal=topic,
-                        style=tone,
-                        duration_sec=duration_sec,
+                        user_goal=topic,
+                        tone=tone,
+                        voice_gender=gender,
                     )
+                    items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                     if items:
                         return items
                 except Exception as exc:
@@ -418,12 +422,13 @@ class EditorWindow(QMainWindow):
             if groq_key:
                 from src.services.groq_service import GroqScriptGenerator
                 gen = GroqScriptGenerator(api_key=groq_key)
-                items = gen.generate_script(
+                data = gen.generate_script(
+                    user_goal=topic,
                     video_duration_sec=duration_sec,
-                    topic=topic,
-                    style=tone,
-                    video_path=video_path or None,
+                    tone=tone,
+                    voice_gender=gender,
                 )
+                items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                 if items:
                     return items
 

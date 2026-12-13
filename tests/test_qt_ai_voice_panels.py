@@ -89,3 +89,41 @@ def test_apply_generated_script_populates_segments_and_timeline(qtbot, tmp_path)
     assert win.preview.frame.scan_overlay.isVisible() is True
     win.preview.stop_processing()
     assert win.preview.frame.scan_overlay.isVisible() is False
+
+
+def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
+    win = _make_window(qtbot, tmp_path)
+    # No placeholders left across all 6 left-rail panels
+    for key in ("media", "script", "ai", "voice", "subtitle", "export"):
+        assert win.panels[key].__class__.__name__ != "PlaceholderPanel"
+
+    # Script panel add / edit / delete
+    win.script_panel.add_btn.click()
+    assert len(win.doc.project.segments) == 1
+    win.script_panel.text_edit.setPlainText("សួស្ដីពិភពលោក")
+    assert win.doc.project.segments[0].text == "សួស្ដីពិភពលោក"
+    win.script_panel.del_btn.click()
+    assert len(win.doc.project.segments) == 0
+
+    # Subtitle panel updates project.subtitle_styles
+    win.subtitle_panel.swatch_btns["cyan"].click()
+    win.subtitle_panel.size_slider.setValue(44)
+    assert win.doc.project.subtitle_styles["color"] == "cyan"
+    assert win.doc.project.subtitle_styles["font_size"] == 44
+
+    # Export panel updates orig_audio gain & aspect ratio
+    win.export_panel.aspect_seg.set_value("9:16")
+    win.export_panel.vol_slider.setValue(35)
+    assert win.doc.project.timeline.track("orig_audio").gain == 0.35
+
+    # Timeline Split splits a 10s video clip cleanly at 4s
+    media = timeline.Media(
+        id="m_1",
+        path=str(tmp_path / "clip.mp4"),
+        duration_us=10_000_000,
+        video=timeline.VideoInfo(w=1920, h=1080, fps=(30, 1), codec="h264"),
+    )
+    win.doc.do(timeline.import_media, media, label="Import")
+    win.seek(4_000_000)
+    win._on_timeline_tool("split")
+    assert len(win.doc.project.timeline.video.clips) == 2

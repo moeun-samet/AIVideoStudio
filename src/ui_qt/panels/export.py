@@ -1,0 +1,162 @@
+"""Export panel (left rail 'export' tab): resolution/quality, aspect ratio, original video
+audio ducking/mute controls, hardware encoder status, and primary MP4 Export trigger."""
+from typing import Optional
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QScrollArea,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from src.core.timeline import Project
+from src.ui_qt import widgets as W
+from src.ui_qt.panels.base import Panel
+from src.ui_qt.theme import fonts, tokens
+
+C = tokens.color
+
+QUALITIES = (
+    ("original", "Original (គុណភាពដើម)"),
+    ("1080p", "1080p Full HD"),
+    ("720p", "720p HD (លឿន)"),
+)
+
+_COMBO_QSS = (
+    f"QComboBox {{ background: {C('bg.input')}; color: {C('text.primary')};"
+    f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+    f" padding: 6px 10px; min-height: 22px; }}"
+    f"QComboBox:hover {{ border-color: {C('border.strong')}; }}"
+    f"QComboBox:focus {{ border-color: {C('accent')}; }}"
+    f"QComboBox::drop-down {{ border: none; width: 22px; }}"
+    f"QComboBox QAbstractItemView {{ background: {C('bg.surface')}; color: {C('text.primary')};"
+    f" border: 1px solid {C('border.default')}; selection-background-color: {C('accent.soft.bg')};"
+    f" selection-color: {C('text.primary')}; outline: none; }}"
+)
+
+
+class ExportPanel(Panel):
+    aspectChanged = Signal(str)
+    origAudioChanged = Signal(bool, float)  # (muted, gain)
+    exportRequested = Signal(str)           # quality key
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__("នាំចេញ (Export)", "MP4", parent)
+        self._syncing = False
+
+        outer = QVBoxLayout(self.body)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        content = QWidget()
+        content.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        # 1. Aspect Ratio
+        lay.addWidget(W.label("ខ្នាតអេក្រង់ (Aspect Ratio)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.aspect_seg = W.Segmented(
+            [("original", "Original"), ("16:9", "16:9"), ("9:16", "9:16")],
+            value="original",
+            height=30,
+        )
+        self.aspect_seg.changed.connect(self._on_aspect_changed)
+        lay.addWidget(self.aspect_seg)
+
+        # 2. Video Quality
+        lay.addWidget(W.label("គុណភាពវីដេអូ (Resolution)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.quality_combo = QComboBox()
+        self.quality_combo.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
+        self.quality_combo.setStyleSheet(_COMBO_QSS)
+        for key, text in QUALITIES:
+            self.quality_combo.addItem(text, key)
+        lay.addWidget(self.quality_combo)
+
+        lay.addWidget(W.divider(False))
+
+        # 3. Original Audio mixing
+        self.keep_orig_chk = QCheckBox("រក្សាសំឡេងដើមវីដេអូ (Keep Original Audio)")
+        self.keep_orig_chk.setChecked(True)
+        self.keep_orig_chk.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"], 500))
+        self.keep_orig_chk.setStyleSheet(f"color: {C('text.primary')};")
+        self.keep_orig_chk.toggled.connect(self._on_audio_changed)
+        lay.addWidget(self.keep_orig_chk)
+
+        vol_row = QHBoxLayout()
+        vol_row.setContentsMargins(0, 0, 0, 0)
+        vol_row.addWidget(W.label("កម្រិតសំឡេងផ្ទៃក្រោយ (BG Audio)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        vol_row.addStretch(1)
+        self.vol_label = W.label("15%", tokens.TYPE_SIZE["body"], 600, "text.primary", mono=True)
+        vol_row.addWidget(self.vol_label)
+        lay.addLayout(vol_row)
+
+        self.vol_slider = QSlider(Qt.Orientation.Horizontal)
+        self.vol_slider.setRange(0, 100)
+        self.vol_slider.setValue(15)
+        self.vol_slider.valueChanged.connect(self._on_vol_changed)
+        lay.addWidget(self.vol_slider)
+
+        lay.addStretch(1)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+        # Pinned Export footer
+        outer.addWidget(W.divider(False))
+        foot = QWidget()
+        foot.setStyleSheet("background: transparent;")
+        fl = QVBoxLayout(foot)
+        fl.setContentsMargins(16, 10, 16, 12)
+        fl.setSpacing(6)
+        self.export_btn = W.primary_button("នាំចេញវីដេអូ MP4 (Export)", height=36)
+        self.export_btn.clicked.connect(lambda: self.exportRequested.emit(self.current_quality()))
+        fl.addWidget(self.export_btn)
+        self.status_label = W.label(
+            "ប្រើ NVIDIA NVENC GPU / FFmpeg + អក្សរខ្មែរ Kantumruy Pro",
+            tokens.TYPE_SIZE["meta"],
+            400,
+            "text.secondary",
+        )
+        self.status_label.setWordWrap(True)
+        fl.addWidget(self.status_label)
+        outer.addWidget(foot)
+
+    def current_quality(self) -> str:
+        return str(self.quality_combo.currentData() or "original")
+
+    def update_project(self, p: Project) -> None:
+        self._syncing = True
+        try:
+            aspect = (p.settings.get("canvas") or {}).get("aspect", "original")
+            self.aspect_seg.set_value(aspect)
+            orig = p.timeline.track("orig_audio")
+            self.keep_orig_chk.setChecked(not orig.muted)
+            pct = max(0, min(100, int(round(orig.gain * 100))))
+            self.vol_slider.setValue(pct)
+            self.vol_slider.setEnabled(not orig.muted)
+            self.vol_label.setText(f"{pct}%")
+            self.export_btn.setEnabled(bool(p.media))
+        finally:
+            self._syncing = False
+
+    def _on_aspect_changed(self, aspect: str) -> None:
+        if not self._syncing:
+            self.aspectChanged.emit(aspect)
+
+    def _on_audio_changed(self, checked: bool) -> None:
+        self.vol_slider.setEnabled(checked)
+        if not self._syncing:
+            self.origAudioChanged.emit(not checked, self.vol_slider.value() / 100.0)
+
+    def _on_vol_changed(self, val: int) -> None:
+        self.vol_label.setText(f"{val}%")
+        if not self._syncing:
+            self.origAudioChanged.emit(not self.keep_orig_chk.isChecked(), val / 100.0)

@@ -1143,3 +1143,68 @@ def apply_generated_script(
         )
 
     return check(q)
+
+
+def add_segment(p: Project, text: str = "", start_us: int = 0, dur_us: int = 3_000_000) -> Project:
+    """Append a new script segment with linked voice and subtitle clips."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    start_us = max(0, int(start_us))
+    dur_us = max(500_000, int(dur_us))
+    seg_id = q.next_id("segment")
+    hit = timeline_to_source(q, start_us)
+    if hit is not None:
+        clip, media_id, src = hit
+        anchor = Anchor(media=media_id, src_us=src, clip=clip.id)
+        anchor_mode = "video"
+    else:
+        anchor = None
+        anchor_mode = "free"
+    q.segments.append(Segment(id=seg_id, text=text, anchor=anchor))
+    q.timeline.voice.clips.append(
+        VoiceClip(id=q.next_id("voice_clip"), segment=seg_id, start_us=start_us, anchor_mode=anchor_mode)
+    )
+    q.timeline.sub.clips.append(
+        SubtitleClip(id=q.next_id("subtitle_clip"), segment=seg_id, start_us=start_us,
+                     end_us=start_us + dur_us, linked=True)
+    )
+    return check(q)
+
+
+def update_segment_text(p: Project, segment_id: str, text: str) -> Project:
+    """Edit a segment's Khmer narration text (NFC-normalized)."""
+    q = p.copy()
+    seg = q.segment_by_id(segment_id)
+    seg.text = unicodedata.normalize("NFC", text or "")
+    return check(q)
+
+
+def delete_segment(p: Project, segment_id: str) -> Project:
+    """Remove a segment and its linked voice & subtitle clips."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    q.segment_by_id(segment_id)  # validate existence
+    q.segments = [s for s in q.segments if s.id != segment_id]
+    q.timeline.voice.clips = [c for c in q.timeline.voice.clips if c.segment != segment_id]
+    q.timeline.sub.clips = [c for c in q.timeline.sub.clips if c.segment != segment_id]
+    return check(q)
+
+
+def set_subtitle_style(p: Project, **updates: Any) -> Project:
+    """Update project.subtitle_styles keys (enabled, color, font_size, position, box, karaoke)."""
+    q = p.copy()
+    q.subtitle_styles.update(copy.deepcopy(updates))
+    return q
+
+
+def set_orig_audio(p: Project, muted: Optional[bool] = None, gain: Optional[float] = None) -> Project:
+    """Mute/unmute or adjust original video audio track gain (0.0 .. 1.0)."""
+    q = p.copy()
+    track = q.timeline.track("orig_audio")
+    if muted is not None:
+        track.muted = bool(muted)
+    if gain is not None:
+        track.gain = round(max(0.0, min(1.0, float(gain))), 2)
+    return check(q)

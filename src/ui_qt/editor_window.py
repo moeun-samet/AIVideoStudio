@@ -24,8 +24,11 @@ from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
 from src.ui_qt.panels.ai import AiPanel
 from src.ui_qt.panels.base import PlaceholderPanel
+from src.ui_qt.panels.export import ExportPanel
 from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
+from src.ui_qt.panels.script import ScriptPanel
+from src.ui_qt.panels.subtitle import SubtitlePanel
 from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.prefs import EditorPrefs
@@ -108,12 +111,18 @@ class EditorWindow(QMainWindow):
         self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
         self.left.setMinimumWidth(L["min.left.w"])
         self.media_panel = MediaPanel()
+        self.script_panel = ScriptPanel()
         self.ai_panel = AiPanel()
         self.voice_panel = VoicePanel()
+        self.subtitle_panel = SubtitlePanel()
+        self.export_panel = ExportPanel()
         self.panels = {
             "media": self.media_panel,
+            "script": self.script_panel,
             "ai": self.ai_panel,
             "voice": self.voice_panel,
+            "subtitle": self.subtitle_panel,
+            "export": self.export_panel,
         }
         for key, _icon, _text, _name, title in TABS:
             if key not in self.panels:
@@ -171,6 +180,11 @@ class EditorWindow(QMainWindow):
         self.topbar.projectsRequested.connect(self.close)
         self.topbar.exportRequested.connect(self._export)
         self.media_panel.importRequested.connect(self.browse_import)
+        self.script_panel.segmentSelected.connect(lambda _sid, us: self.seek(us))
+        self.script_panel.segmentTextChanged.connect(self._edit_segment_text)
+        self.script_panel.addSegmentRequested.connect(self._add_segment)
+        self.script_panel.deleteSegmentRequested.connect(self._delete_segment)
+        self.script_panel.previewSegmentRequested.connect(self._preview_segment)
         self.ai_panel.goalChanged.connect(self._set_goal)
         self.ai_panel.toneChanged.connect(self._set_tone)
         self.ai_panel.generateRequested.connect(self._generate_script)
@@ -178,6 +192,12 @@ class EditorWindow(QMainWindow):
         self.voice_panel.speedChanged.connect(self._set_speed)
         self.voice_panel.toneChanged.connect(self._set_tone)
         self.voice_panel.previewRequested.connect(self._preview_voice)
+        self.subtitle_panel.styleChanged.connect(self._set_subtitle_style)
+        self.subtitle_panel.exportSrtRequested.connect(self._export_srt)
+        self.export_panel.aspectChanged.connect(self._set_aspect)
+        self.export_panel.origAudioChanged.connect(self._set_orig_audio)
+        self.export_panel.exportRequested.connect(self._export)
+        self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
         self._audio_preview = None
         self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
@@ -210,8 +230,11 @@ class EditorWindow(QMainWindow):
         self.topbar.aspect.set_value(canvas.get("aspect", "original"))
         self.topbar.export.setEnabled(self.doc.has_media)
         self.media_panel.update_project(p, self.assets, self.indexer.state)
+        self.script_panel.update_project(p)
         self.ai_panel.update_project(p)
         self.voice_panel.update_project(p)
+        self.subtitle_panel.update_project(p)
+        self.export_panel.update_project(p)
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
         self.timeline.set_project(p)
@@ -464,12 +487,117 @@ class EditorWindow(QMainWindow):
         if msg:
             self.preview.update_processing(msg)
             self.ai_panel.status_label.setText(msg)
+            self.export_panel.status_label.setText(msg)
 
-    def _preview_voice(self, voice: Dict[str, Any], speed: float, pitch: str) -> None:
+    # timeline editing tools (Select / Split / Delete / Ripple) ----------------
+    def _on_timeline_tool(self, tool: str) -> None:
+        p = self.doc.project
+        t_us = self.timeline.lanes.playhead_us
+        if tool == "select":
+            self.timeline.toolbar.set_status("ជ្រើសរើស · ចុចលើ Timeline ដើម្បីរំកិល Playhead")
+            return
+        if tool == "split":
+            ok = self.doc.do(timeline.split_video, t_us, label="បំបែកវីដេអូ (Split)")
+            if ok:
+                self.timeline.toolbar.set_status(f"បានបំបែកវីដេអូត្រង់ {timecode.format_cc(t_us)}")
+            return
+        if tool in ("delete", "ripple"):
+            clip = timeline.clip_at(p, t_us)
+            if clip is None:
+                self._message("error", "គ្មានឃ្លីបវីដេអូនៅត្រង់ទីតាំង Playhead ទេ។")
+                return
+            is_ripple = tool == "ripple"
+            lbl = "លុប និងបង្រួមចន្លោះ (Ripple Delete)" if is_ripple else "លុបឃ្លីបវីដេអូ (Delete)"
+            ok = self.doc.do(timeline.delete_video_clip, clip.id, ripple=is_ripple, label=lbl)
+            if ok:
+                self.timeline.toolbar.set_status("បានលុបឃ្លីបវីដេអូរួចរាល់")
+
+    # script / subtitle / audio edits -----------------------------------------
+    def _add_segment(self) -> None:
+        t_us = self.timeline.lanes.playhead_us
+        self.doc.do(
+            timeline.add_segment,
+            text="",
+            start_us=t_us,
+            dur_us=3_000_000,
+            label="បន្ថែមឃ្លាស្គ្រីប (Add Segment)",
+        )
+
+    def _edit_segment_text(self, seg_id: str, text: str) -> None:
+        self.doc.do(
+            timeline.update_segment_text,
+            seg_id,
+            text,
+            label="កែអត្ថបទស្គ្រីប (Edit Script)",
+            coalesce_key=f"segment.text.{seg_id}",
+        )
+
+    def _delete_segment(self, seg_id: str) -> None:
+        self.doc.do(timeline.delete_segment, seg_id, label="លុបឃ្លាស្គ្រីប (Delete Segment)")
+
+    def _preview_segment(self, seg_id: str) -> None:
+        try:
+            seg = self.doc.project.segment_by_id(seg_id)
+        except timeline.TimelineError:
+            return
+        text = (seg.text or "").strip()
+        if not text:
+            self._message("error", "ឃ្លានេះមិនទាន់មានអត្ថបទទេ។")
+            return
+        v = self.doc.project.settings.get("default_voice") or {"engine": "edge", "voice_id": "piseth"}
+        speed = float(self.doc.project.settings.get("default_speed", 1.0) or 1.0)
+        pitch = str(self.doc.project.settings.get("default_pitch") or "+0Hz")
+        self._preview_voice(v, speed, pitch, custom_text=text)
+
+    def _set_subtitle_style(self, updates: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.set_subtitle_style,
+            label="កែទម្រង់អក្សររត់ (Subtitle Style)",
+            coalesce_key="subtitle.style",
+            **updates,
+        )
+
+    def _set_orig_audio(self, muted: bool, gain: float) -> None:
+        self.doc.do(
+            timeline.set_orig_audio,
+            muted=muted,
+            gain=gain,
+            label="កែសំឡេងដើម (Original Audio)",
+            coalesce_key="orig_audio",
+        )
+
+    def _export_srt(self) -> None:
+        p = self.doc.project
+        if not p.segments:
+            self._message("error", "មិនទាន់មានស្គ្រីបសម្រាប់នាំចេញ .SRT ទេ។")
+            return
+        from src.core.constants import DEFAULT_OUTPUT_DIR
+        from src.services.subtitle_renderer import legacy_srt
+
+        safe_title = "".join(c for c in (p.title or "subtitles") if c.isalnum() or c in " _-").strip() or "subtitles"
+        os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
+        out_srt, _ = QFileDialog.getSaveFileName(
+            self, "នាំចេញឯកសារ .SRT", os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.srt"), "SubRip (*.srt)"
+        )
+        if not out_srt:
+            return
+        vc_by_seg = {vc.segment: vc for vc in p.timeline.voice.clips}
+        sc_by_seg = {sc.segment: sc for sc in p.timeline.sub.clips}
+        segs = []
+        for seg in p.segments:
+            vc = vc_by_seg.get(seg.id)
+            sc = sc_by_seg.get(seg.id)
+            s_us = vc.start_us if vc else (sc.start_us if sc else 0)
+            e_us = sc.end_us if sc else (s_us + 3_000_000)
+            segs.append({"start": s_us / 1_000_000.0, "end": max(s_us + 500_000, e_us) / 1_000_000.0, "text": seg.text})
+        legacy_srt(segs, out_srt)
+        QMessageBox.information(self, "នាំចេញ .SRT", f"បានរក្សាទុកឯកសារ .SRT រួចរាល់!\n{out_srt}")
+
+    def _preview_voice(self, voice: Dict[str, Any], speed: float, pitch: str, custom_text: str = "") -> None:
         engine = str(voice.get("engine") or "edge")
         vid = str(voice.get("voice_id") or "piseth")
         label = str(voice.get("label") or ("ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"))
-        sample_text = (
+        sample_text = custom_text or (
             "សួស្ដីបងប្អូនទាំងអស់គ្នា នេះជាសំឡេងគំរូសម្រាប់ការអត្ថាធិប្បាយវីដេអូខ្មែរ។"
             if vid != "sreymom"
             else "សួស្ដីមិត្តៗទាំងអស់គ្នា នាងខ្ញុំស្រីមុំរួចរាល់ក្នុងការអត្ថាធិប្បាយហើយចាស។"
@@ -534,7 +662,7 @@ class EditorWindow(QMainWindow):
         if paths:
             self.doc.import_paths(paths)
 
-    def _export(self) -> None:
+    def _export(self, quality: Optional[str] = None) -> None:
         p = self.doc.project
         primary = timeline.primary_media(p)
         if primary is None or not primary.path or not os.path.isfile(primary.path):
@@ -582,7 +710,22 @@ class EditorWindow(QMainWindow):
         tone = str(gen.get("tone") or "")
         cfg = dict(self.config) if isinstance(self.config, dict) else {}
 
+        # Sync subtitle, audio, aspect & quality settings from the Editor panels
+        st = p.subtitle_styles or {}
+        cfg["studio_burn_subtitles"] = bool(st.get("enabled", True))
+        cfg["studio_sub_color"] = str(st.get("color", "yellow"))
+        cfg["studio_sub_font_size"] = int(st.get("font_size", 38))
+        cfg["studio_sub_position"] = str(st.get("position", "bottom"))
+        cfg["studio_sub_box"] = bool(st.get("box", False))
+        cfg["studio_karaoke_highlight"] = bool(st.get("karaoke", True))
+        orig_track = p.timeline.track("orig_audio")
+        cfg["studio_keep_original_audio"] = not orig_track.muted
+        cfg["bg_audio_volume"] = float(orig_track.gain)
+        cfg["studio_aspect_ratio"] = str((p.settings.get("canvas") or {}).get("aspect", "original"))
+        cfg["studio_video_quality"] = str(quality or self.export_panel.current_quality() or "original")
+
         self.topbar.export.setEnabled(False)
+        self.export_panel.export_btn.setEnabled(False)
         self.ai_panel.status_label.setText("កំពុងផលិតសំឡេង និងនាំចេញវីដេអូ MP4...")
         self.preview.start_processing("កំពុងផលិតសំឡេង Neural និងនាំចេញវីដេអូ MP4...", theme="export")
 
@@ -621,7 +764,9 @@ class EditorWindow(QMainWindow):
         def on_done(res):
             self.preview.stop_processing()
             self.topbar.export.setEnabled(self.doc.has_media)
+            self.export_panel.export_btn.setEnabled(self.doc.has_media)
             self.ai_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
+            self.export_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
             QMessageBox.information(
                 self,
                 "នាំចេញជោគជ័យ (Export Complete)",
@@ -631,7 +776,9 @@ class EditorWindow(QMainWindow):
         def on_error(exc: Exception):
             self.preview.stop_processing()
             self.topbar.export.setEnabled(self.doc.has_media)
+            self.export_panel.export_btn.setEnabled(self.doc.has_media)
             self.ai_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
+            self.export_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
             self._message("error", f"នាំចេញមិនបាន៖ {exc}")
 
         call_async(work, on_done, on_error)

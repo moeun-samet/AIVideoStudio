@@ -302,7 +302,7 @@ homepage = "https://github.com/intel/libvpl"
 platforms = ["win32"]
 bundled_if = "ffmpeg_cli"
 license_files = ["packaging/licenses/texts/libvpl-LICENSE.txt"]
-notes = "Intel oneVPL dispatcher for Quick Sync (Windows FFmpeg program only), linked statically. The encoder itself is the Intel driver, loaded at run time when present."
+notes = "Intel oneVPL dispatcher for Quick Sync (Windows FFmpeg program only), linked statically, with one small build patch (packaging/thirdparty/patches/libvpl) published with the sources. The encoder itself is the Intel driver, loaded at run time when present."
 
 [[component]]
 name = "MinGW-w64 winpthreads"

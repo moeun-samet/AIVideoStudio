@@ -46,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/thirdparty-macos/out
-          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', 'packaging/thirdparty/requirements-build.txt') }}
+          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', '!packaging/thirdparty/patches/libvpl/**', 'packaging/thirdparty/requirements-build.txt') }}
 
       - name: Build libmpv and the FFmpeg program (macOS)
         if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
@@ -76,7 +76,7 @@ jobs:
           path: |
             build/thirdparty-windows/out/bin
             build/thirdparty-windows/out/build-info.txt
-          key: libmpv-windows-x64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/windows/common.sh', 'packaging/thirdparty/windows/build_libmpv.sh', 'packaging/thirdparty/patches/**') }}
+          key: libmpv-windows-x64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/windows/common.sh', 'packaging/thirdparty/windows/build_libmpv.sh', 'packaging/thirdparty/patches/**', '!packaging/thirdparty/patches/libvpl/**') }}
 
       - name: Restore the FFmpeg program (Windows)
         if: runner.os == 'Windows'

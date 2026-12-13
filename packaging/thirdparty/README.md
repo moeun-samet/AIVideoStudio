@@ -56,6 +56,7 @@ When run from source, the app finds the build in `build/thirdparty-macos/out/lib
 - `mpv/0001-view-without-vulkan.patch`: mpv 0.42's macOS view refers to a Vulkan-only class. Cocoa + OpenGL builds without Vulkan need this patch to compile. Because the tree is patched, mpv reports its version as `v0.42.0-dirty`.
 - `mpv/0002-d3d-hwaccel-without-d3d11-output.patch`: the D3D11 video filter, built for D3D hardware decoding, uses `d3d11_helpers.c`. mpv only compiles that file when a D3D11, ANGLE or Vulkan output is on. Our Windows build has OpenGL output only, so the patch compiles the file whenever hardware decoding is on. It changes only `meson.build`; the D3D11 output itself would need shaderc and SPIRV-Cross.
 - `libass/0001-iconv-option.patch`: libass links iconv whenever it finds one. In MSYS2 that would be the toolchain's `libiconv-2.dll`, which is not built from our pins. The patch adds an `iconv` option, and the Windows builds set it to `disabled`. Our subtitles are UTF-8, so libass does not need to convert them. The default is `auto`, so the macOS build is unchanged.
+- `libvpl/0001-mingw-has-wcscpy-s.patch`: libvpl's dispatcher defines `wcscpy_s` and `wcscat_s` as macros whenever `_MSC_VER < 1400`. GCC does not define `_MSC_VER`, so the test is true there too, and the macros break MinGW-w64's own `wcscpy_s`. The patch defines them for old MSVC only. Only the Windows FFmpeg program uses libvpl, so the libmpv cache keys leave this folder out.
 
 ## Windows
 

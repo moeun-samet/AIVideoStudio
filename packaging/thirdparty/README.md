@@ -54,7 +54,7 @@ When run from source, the app finds the build in `build/thirdparty-macos/out/lib
 ### Patches
 
 - `mpv/0001-view-without-vulkan.patch`: mpv 0.42's macOS view refers to a Vulkan-only class. Cocoa + OpenGL builds without Vulkan need this patch to compile. Because the tree is patched, mpv reports its version as `v0.42.0-dirty`.
-- `mpv/0002-dxgi-debug-check-without-d3d11-output.patch`: mpv runs its check for `DXGI_DEBUG_D3D11` only when the D3D11 video output is on. The D3D11 video filter, built for D3D hardware decoding, includes the same header. Our Windows build has OpenGL output only, and without this patch it defines that GUID a second time. The patch changes only `meson.build`.
+- `mpv/0002-d3d-hwaccel-without-d3d11-output.patch`: the D3D11 video filter, built for D3D hardware decoding, uses `d3d11_helpers.c`. mpv only compiles that file when a D3D11, ANGLE or Vulkan output is on. Our Windows build has OpenGL output only, so the patch compiles the file whenever hardware decoding is on. It changes only `meson.build`; the D3D11 output itself would need shaderc and SPIRV-Cross.
 
 ## Windows
 

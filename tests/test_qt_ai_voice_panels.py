@@ -63,6 +63,20 @@ def test_voice_panel_updates_default_voice_speed_and_inspector(qtbot, tmp_path):
     assert "ស្រីមុំ" in win.project_inspector.voice.value.text()
     assert "1.20×" in win.project_inspector.voice.value.text()
 
+    # Verify 3-tab Voice Navbar (+ Clone ថ្មី tab with Gender ប្រុស/ស្រី & Play Original audio)
+    vp._switch_to_tab("add_clone")
+    assert vp.nav_stack.currentIndex() == 1
+    fake_wav = tmp_path / "my_voice.wav"
+    fake_wav.write_bytes(b"RIFF....WAVE")
+    vp.set_staged_clone_file(str(fake_wav))
+    assert vp.play_staged_btn.isEnabled() is True
+    assert vp.clone_name_input.text() == "my_voice"
+    vp.clone_gender_seg.set_value("ស្រី (Female)")
+    captured = []
+    vp.cloneCreated.connect(lambda n, p, g, pr: captured.append((n, p, g, pr)))
+    vp.save_clone_btn.click()
+    assert captured and captured[0][0] == "my_voice" and captured[0][2] == "ស្រី (Female)"
+
 
 def test_apply_generated_script_populates_segments_and_timeline(qtbot, tmp_path):
     win = _make_window(qtbot, tmp_path)

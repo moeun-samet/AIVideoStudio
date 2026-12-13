@@ -1,13 +1,24 @@
-"""Voice panel (left rail 'voice' tab): Standard Khmer Neural voices (ពិសិដ្ឋ & ស្រីមុំ),
-Clone profiles, narration tone/speed controls, and one-click live voice preview."""
+"""Voice panel (left rail 'voice' tab) with 3-tab Navbar:
+  1. ស្តង់ដារ (Standard Neural TTS: ពិសិដ្ឋ & ស្រីមុំ)
+  2. សំឡេង Clone (Saved Clone library with Gender badge, Play Original, Delete)
+  3. + Clone ថ្មី (Dedicated inline Clone Voice Studio: pick external audio/video,
+     play original audio, set Name & Gender ប្រុស/ស្រី, optional Prompt, and Save!)
+"""
+import os
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
     QScrollArea,
     QSlider,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -40,148 +51,72 @@ _COMBO_QSS = (
     f" selection-color: {C('text.primary')}; outline: none; }}"
 )
 
+_INPUT_QSS = (
+    f"QLineEdit {{ background: {C('bg.input')}; color: {C('text.primary')};"
+    f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+    f" padding: 6px 10px; min-height: 20px; }}"
+    f"QLineEdit:focus {{ border-color: {C('accent')}; }}"
+)
+
 
 class VoicePanel(Panel):
-    voiceChanged = Signal(dict)            # {"engine": ..., "voice_id": ..., "label": ...}
-    speedChanged = Signal(float)           # 0.80 .. 1.50
-    toneChanged = Signal(str)              # NARRATION_STYLES entry
-    goalChanged = Signal(str)              # synced project.generation["goal"]
+    voiceChanged = Signal(dict)                  # {"engine": ..., "voice_id": ..., "label": ..., "gender": ...}
+    speedChanged = Signal(float)                 # 0.80 .. 1.50
+    toneChanged = Signal(str)                    # NARRATION_STYLES entry
+    goalChanged = Signal(str)                    # synced project.generation["goal"]
     previewRequested = Signal(dict, float, str)  # (voice_dict, speed, pitch)
-    generateRequested = Signal()           # trigger AI script generation using goal & tone
-    addCloneRequested = Signal()           # upload external audio/video for Voice Clone
-    playCloneRefRequested = Signal(str)    # voice_id
-    deleteCloneRequested = Signal(str)     # voice_id
+    generateRequested = Signal()                 # trigger AI script generation using goal & tone
+    cloneCreated = Signal(str, str, str, str)    # (name, src_path, gender, prompt_text)
+    playAudioPathRequested = Signal(str)         # play any local audio file (original sample)
+    playCloneRefRequested = Signal(str)          # play saved clone's original audio by voice_id
+    deleteCloneRequested = Signal(str)           # delete saved clone by voice_id
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("សំឡេង (Voice)", "Neural", parent)
         self._syncing = False
         self._preview_busy = False
         self._clone_profiles: List[Dict[str, Any]] = []
+        self._active_engine = "edge"
+        self._staged_clone_path = ""
 
         outer = QVBoxLayout(self.body)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-        content = QWidget()
-        content.setObjectName("ScrollBody")
-        content.setStyleSheet("#ScrollBody { background: transparent; }")
-        lay = QVBoxLayout(content)
-        lay.setContentsMargins(16, 14, 16, 16)
-        lay.setSpacing(10)
-
-        # 1. Engine mode selector
-        lay.addWidget(W.label("ប្រភេទសំឡេង (Voice Mode)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        # Top 3-tab Voice Navbar: ស្តង់ដារ | សំឡេង Clone | + Clone ថ្មី
+        nav_wrap = QWidget()
+        nav_wrap.setObjectName("VoiceNavWrap")
+        nav_wrap.setStyleSheet("#VoiceNavWrap { background: transparent; }")
+        nw_lay = QVBoxLayout(nav_wrap)
+        nw_lay.setContentsMargins(12, 10, 12, 8)
+        nw_lay.setSpacing(0)
         self.mode_seg = W.Segmented(
-            [("edge", "ស្តង់ដារ (ពិសិដ្ឋ/ស្រីមុំ)"), ("clone", "សំឡេង Clone")],
+            [("edge", "ស្តង់ដារ"), ("clone", "សំឡេង Clone"), ("add_clone", "+ Clone ថ្មី")],
             value="edge",
-            height=32,
+            height=30,
         )
-        self.mode_seg.changed.connect(self._on_mode_changed)
-        lay.addWidget(self.mode_seg)
-
-        # 2. Standard voice dropdown
-        self.std_label = W.label("ជ្រើសរើសសំឡេងស្តង់ដារ (Neural TTS)", tokens.TYPE_SIZE["meta"], 600, "text.secondary")
-        lay.addWidget(self.std_label)
-
-        self.std_combo = QComboBox()
-        self.std_combo.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
-        self.std_combo.setStyleSheet(_COMBO_QSS)
-        for vid, label_text in STANDARD_VOICES:
-            self.std_combo.addItem(label_text, vid)
-        self.std_combo.currentIndexChanged.connect(self._on_std_changed)
-        lay.addWidget(self.std_combo)
-
-        # 3. Clone voice dropdown (shown when mode == 'clone')
-        self.clone_label = W.label("សំឡេង Clone ផ្ទាល់ខ្លួន", tokens.TYPE_SIZE["meta"], 600, "text.secondary")
-        lay.addWidget(self.clone_label)
-
-        self.clone_combo = QComboBox()
-        self.clone_combo.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
-        self.clone_combo.setStyleSheet(_COMBO_QSS)
-        self.clone_combo.currentIndexChanged.connect(self._on_clone_changed)
-        lay.addWidget(self.clone_combo)
-
-        # Clone management actions: + Upload external audio/video | Play Ref | Delete
-        self.clone_actions = QWidget()
-        self.clone_actions.setObjectName("CloneActions")
-        self.clone_actions.setStyleSheet("#CloneActions { background: transparent; }")
-        ca_lay = QHBoxLayout(self.clone_actions)
-        ca_lay.setContentsMargins(0, 0, 0, 0)
-        ca_lay.setSpacing(6)
-
-        self.add_clone_btn = W.primary_button("+ បន្ថែមសំឡេង Clone", height=30)
-        self.add_clone_btn.setToolTip("បញ្ចូលឯកសារសំឡេងខាងក្រៅ (.wav, .mp3, .m4a, .mp4) ដើម្បី Clone សំឡេង")
-        self.add_clone_btn.clicked.connect(self.addCloneRequested)
-        ca_lay.addWidget(self.add_clone_btn, 1)
-
-        self.play_ref_btn = W.secondary_button("ស្តាប់ដើម", height=30)
-        self.play_ref_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.play_ref_btn.clicked.connect(self._on_play_clone_ref)
-        ca_lay.addWidget(self.play_ref_btn)
-
-        self.del_clone_btn = W.ghost_button("លុប", height=30)
-        self.del_clone_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.del_clone_btn.clicked.connect(self._on_delete_clone)
-        ca_lay.addWidget(self.del_clone_btn)
-        lay.addWidget(self.clone_actions)
-
-        self.refresh_clones()
-        self._apply_mode_visibility("edge")
-
-        lay.addWidget(W.divider(False))
-
-        # 4. Narration Tone
-        lay.addWidget(W.label("ទម្រង់សំឡេង (Narration Tone)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
-        self.tone_combo = QComboBox()
-        self.tone_combo.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
-        self.tone_combo.setStyleSheet(_COMBO_QSS)
-        for style in NARRATION_STYLES:
-            self.tone_combo.addItem(style, style)
-        self.tone_combo.currentTextChanged.connect(self._on_tone_changed)
-        lay.addWidget(self.tone_combo)
-
-        # 5. Speed slider
-        speed_row = QHBoxLayout()
-        speed_row.setContentsMargins(0, 0, 0, 0)
-        speed_row.addWidget(W.label("ល្បឿននិយាយ (Speed)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
-        speed_row.addStretch(1)
-        self.speed_value = W.label("1.00×", tokens.TYPE_SIZE["body"], 600, "text.primary", mono=True)
-        speed_row.addWidget(self.speed_value)
-        lay.addLayout(speed_row)
-
-        self.speed_slider = QSlider(Qt.Orientation.Horizontal)
-        self.speed_slider.setRange(80, 150)  # 0.80x .. 1.50x
-        self.speed_slider.setSingleStep(5)
-        self.speed_slider.setValue(100)
-        self.speed_slider.valueChanged.connect(self._on_speed_changed)
-        lay.addWidget(self.speed_slider)
-
-        # 6. Video Goal (synced with AI tab & Project Inspector so AI stays accurate)
-        lay.addWidget(W.divider(False))
-        lay.addWidget(W.label("គោលបំណងនៃវីដេអូ (Video Goal)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
-        self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
-        self.goal_edit.setPlaceholderText("សរសេរគោលបំណងវីដេអូ ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានច្បាស់ និងមិនងាយខុស...")
-        self.goal_edit.setMinimumHeight(72)
-        self.goal_edit.setMaximumHeight(110)
-        self.goal_edit.edited.connect(self._on_goal_edited)
-        lay.addWidget(self.goal_edit)
-
-        lay.addStretch(1)
-
-        scroll.setWidget(content)
-        outer.addWidget(scroll, 1)
-
-        # Pinned footer with Preview Sample & Generate AI Script
+        self.mode_seg.changed.connect(self._on_nav_changed)
+        nw_lay.addWidget(self.mode_seg)
+        outer.addWidget(nav_wrap)
         outer.addWidget(W.divider(False))
-        foot = QWidget()
-        foot.setObjectName("PanelFooter")
-        foot.setStyleSheet("#PanelFooter { background: transparent; }")
-        fl = QVBoxLayout(foot)
-        fl.setContentsMargins(16, 10, 16, 12)
+
+        # Stacked body: Page 0 = Standard/Clone voice controls, Page 1 = Add New Clone Studio
+        self.nav_stack = QStackedWidget()
+        self.nav_stack.setObjectName("VoiceStack")
+        self.nav_stack.setStyleSheet("#VoiceStack { background: transparent; }")
+
+        self.nav_stack.addWidget(self._build_voice_page())
+        self.nav_stack.addWidget(self._build_add_clone_page())
+        outer.addWidget(self.nav_stack, 1)
+
+        # Pinned footer (shown on Standard & Clone tabs)
+        self.footer_divider = W.divider(False)
+        outer.addWidget(self.footer_divider)
+        self.footer_widget = QWidget()
+        self.footer_widget.setObjectName("PanelFooter")
+        self.footer_widget.setStyleSheet("#PanelFooter { background: transparent; }")
+        fl = QVBoxLayout(self.footer_widget)
+        fl.setContentsMargins(14, 10, 14, 12)
         fl.setSpacing(6)
 
         self.preview_btn = W.secondary_button("ស្តាប់គំរូសំឡេង (Preview Sample)", height=32)
@@ -201,24 +136,271 @@ class VoicePanel(Panel):
         )
         self.status_label.setWordWrap(True)
         fl.addWidget(self.status_label)
-        outer.addWidget(foot)
+        outer.addWidget(self.footer_widget)
+
+        self.refresh_clones()
+        self._apply_mode_visibility("edge")
+
+    # Page 0: Standard Neural & Saved Clone Voices ---------------------
+    def _build_voice_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        content = QWidget()
+        content.setObjectName("ScrollBody")
+        content.setStyleSheet("#ScrollBody { background: transparent; }")
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(14, 12, 14, 14)
+        lay.setSpacing(10)
+
+        # Standard voice dropdown
+        self.std_label = W.label("ជ្រើសរើសសំឡេងស្តង់ដារ (Neural TTS)", tokens.TYPE_SIZE["meta"], 600, "text.secondary")
+        lay.addWidget(self.std_label)
+
+        self.std_combo = QComboBox()
+        self.std_combo.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
+        self.std_combo.setStyleSheet(_COMBO_QSS)
+        for vid, label_text in STANDARD_VOICES:
+            self.std_combo.addItem(label_text, vid)
+        self.std_combo.currentIndexChanged.connect(self._on_std_changed)
+        lay.addWidget(self.std_combo)
+
+        # Saved Clone selector + Gender badge + Play Original + Delete
+        self.clone_label = W.label("បញ្ជីសំឡេង Clone ផ្ទាល់ខ្លួន", tokens.TYPE_SIZE["meta"], 600, "text.secondary")
+        lay.addWidget(self.clone_label)
+
+        self.clone_combo = QComboBox()
+        self.clone_combo.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
+        self.clone_combo.setStyleSheet(_COMBO_QSS)
+        self.clone_combo.currentIndexChanged.connect(self._on_clone_changed)
+        lay.addWidget(self.clone_combo)
+
+        self.clone_actions = QWidget()
+        self.clone_actions.setObjectName("CloneActions")
+        self.clone_actions.setStyleSheet("#CloneActions { background: transparent; }")
+        ca_lay = QHBoxLayout(self.clone_actions)
+        ca_lay.setContentsMargins(0, 0, 0, 0)
+        ca_lay.setSpacing(6)
+
+        self.play_ref_btn = W.secondary_button("▶ ស្តាប់សំឡេងដើម", height=30)
+        self.play_ref_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_ref_btn.clicked.connect(self._on_play_clone_ref)
+        ca_lay.addWidget(self.play_ref_btn, 1)
+
+        self.add_clone_btn = W.primary_button("+ បន្ថែមថ្មី", height=30)
+        self.add_clone_btn.clicked.connect(lambda: self._switch_to_tab("add_clone"))
+        ca_lay.addWidget(self.add_clone_btn)
+
+        self.del_clone_btn = W.ghost_button("លុប", height=30)
+        self.del_clone_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.del_clone_btn.clicked.connect(self._on_delete_clone)
+        ca_lay.addWidget(self.del_clone_btn)
+        lay.addWidget(self.clone_actions)
+
+        lay.addWidget(W.divider(False))
+
+        # Narration Tone
+        lay.addWidget(W.label("ទម្រង់សំឡេង (Narration Tone)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.tone_combo = QComboBox()
+        self.tone_combo.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
+        self.tone_combo.setStyleSheet(_COMBO_QSS)
+        for style in NARRATION_STYLES:
+            self.tone_combo.addItem(style, style)
+        self.tone_combo.currentTextChanged.connect(self._on_tone_changed)
+        lay.addWidget(self.tone_combo)
+
+        # Speed slider
+        speed_row = QHBoxLayout()
+        speed_row.setContentsMargins(0, 0, 0, 0)
+        speed_row.addWidget(W.label("ល្បឿននិយាយ (Speed)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        speed_row.addStretch(1)
+        self.speed_value = W.label("1.00×", tokens.TYPE_SIZE["body"], 600, "text.primary", mono=True)
+        speed_row.addWidget(self.speed_value)
+        lay.addLayout(speed_row)
+
+        self.speed_slider = QSlider(Qt.Orientation.Horizontal)
+        self.speed_slider.setRange(80, 150)
+        self.speed_slider.setSingleStep(5)
+        self.speed_slider.setValue(100)
+        self.speed_slider.valueChanged.connect(self._on_speed_changed)
+        lay.addWidget(self.speed_slider)
+
+        # Video Goal (synced with AI tab)
+        lay.addWidget(W.divider(False))
+        lay.addWidget(W.label("គោលបំណងនៃវីដេអូ (Video Goal)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
+        self.goal_edit.setPlaceholderText("សរសេរគោលបំណងវីដេអូ ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានច្បាស់ និងមិនងាយខុស...")
+        self.goal_edit.setMinimumHeight(68)
+        self.goal_edit.setMaximumHeight(108)
+        self.goal_edit.edited.connect(self._on_goal_edited)
+        lay.addWidget(self.goal_edit)
+
+        lay.addStretch(1)
+        scroll.setWidget(content)
+        return scroll
+
+    # Page 1: Inline Add New Clone Voice Studio ------------------------
+    def _build_add_clone_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        content = QWidget()
+        content.setObjectName("CloneBuilderBody")
+        content.setStyleSheet("#CloneBuilderBody { background: transparent; }")
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(14, 12, 14, 14)
+        lay.setSpacing(10)
+
+        lay.addWidget(W.label("១. ជ្រើសរើសឯកសារសំឡេងដើម (5–20 វិនាទី)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+
+        pick_row = QHBoxLayout()
+        pick_row.setContentsMargins(0, 0, 0, 0)
+        pick_row.setSpacing(6)
+        self.pick_audio_btn = W.secondary_button("+ ជ្រើសឯកសារសំឡេង / វីដេអូ", height=32)
+        self.pick_audio_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pick_audio_btn.clicked.connect(self._browse_clone_file)
+        pick_row.addWidget(self.pick_audio_btn, 1)
+
+        self.play_staged_btn = W.secondary_button("▶ ស្តាប់ដើម", height=32)
+        self.play_staged_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_staged_btn.setEnabled(False)
+        self.play_staged_btn.clicked.connect(self._play_staged_file)
+        pick_row.addWidget(self.play_staged_btn)
+        lay.addLayout(pick_row)
+
+        self.staged_file_label = W.label(
+            "មិនទាន់បានជ្រើសរើសឯកសារ (.wav, .mp3, .m4a, .mp4)",
+            tokens.TYPE_SIZE["meta"],
+            400,
+            "text.secondary",
+        )
+        self.staged_file_label.setWordWrap(True)
+        lay.addWidget(self.staged_file_label)
+
+        lay.addWidget(W.divider(False))
+
+        # Voice Name
+        lay.addWidget(W.label("២. ឈ្មោះសំឡេង Clone (Voice Name)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.clone_name_input = QLineEdit()
+        self.clone_name_input.setPlaceholderText("ឧ. សំឡេងខ្ញុំ, SAMET, ពិធីករ...")
+        self.clone_name_input.setFont(fonts.km_font(tokens.TYPE_SIZE["body"]))
+        self.clone_name_input.setStyleSheet(_INPUT_QSS)
+        lay.addWidget(self.clone_name_input)
+
+        # Gender Selector (ប្រុស / ស្រី)
+        lay.addWidget(W.label("៣. ភេទសំឡេង (Voice Gender)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.clone_gender_seg = W.Segmented(
+            [("ប្រុស (Male)", "ប្រុស (Male)"), ("ស្រី (Female)", "ស្រី (Female)")],
+            value="ប្រុស (Male)",
+            height=30,
+        )
+        lay.addWidget(self.clone_gender_seg)
+
+        # Optional Prompt text
+        lay.addWidget(W.label("៤. អត្ថបទគំរូក្នុងសំឡេង (ស្រេចចិត្ត)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.clone_prompt_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
+        self.clone_prompt_edit.setPlaceholderText("សរសេរពាក្យដែលនិយាយក្នុងសំឡេងគំរូ (ជួយឱ្យ Clone កាន់តែច្បាស់)...")
+        self.clone_prompt_edit.setFixedHeight(68)
+        lay.addWidget(self.clone_prompt_edit)
+
+        self.save_clone_btn = W.primary_button("រក្សាទុកសំឡេង Clone (Save)", height=36)
+        self.save_clone_btn.clicked.connect(self._on_save_clone_clicked)
+        lay.addWidget(self.save_clone_btn)
+
+        self.builder_status = W.label("", tokens.TYPE_SIZE["meta"], 400, "status.ready.fg")
+        self.builder_status.setWordWrap(True)
+        lay.addWidget(self.builder_status)
+
+        lay.addWidget(W.divider(False))
+        lay.addWidget(W.label("សំឡេង Clone ដែលមានស្រាប់ (ចុចដើម្បីស្តាប់ដើម)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.clone_list = QListWidget()
+        self.clone_list.setMaximumHeight(110)
+        self.clone_list.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"]))
+        self.clone_list.setStyleSheet(
+            f"QListWidget {{ background: {C('bg.input')}; color: {C('text.primary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px; padding: 3px; }}"
+            f"QListWidget::item {{ padding: 5px 6px; border-radius: 4px; }}"
+            f"QListWidget::item:selected {{ background: {C('accent.soft.bg')}; }}"
+        )
+        self.clone_list.itemClicked.connect(self._on_clone_list_clicked)
+        lay.addWidget(self.clone_list)
+
+        lay.addStretch(1)
+        scroll.setWidget(content)
+        return scroll
 
     # helpers ----------------------------------------------------------
+    def _switch_to_tab(self, tab_key: str) -> None:
+        self.mode_seg.set_value(tab_key)
+        self._on_nav_changed(tab_key)
+
+    def _browse_clone_file(self) -> None:
+        audio_filter = "សំឡេង ឬវីដេអូ (*.wav *.mp3 *.m4a *.ogg *.flac *.aac *.mp4 *.mov *.mkv)"
+        src_path, _ = QFileDialog.getOpenFileName(
+            self, "ជ្រើសរើសឯកសារសំឡេងដើមដើម្បី Clone", os.path.expanduser("~"), audio_filter
+        )
+        if not src_path or not os.path.isfile(src_path):
+            return
+        self.set_staged_clone_file(src_path)
+
+    def set_staged_clone_file(self, src_path: str) -> None:
+        self._staged_clone_path = src_path
+        base = os.path.basename(src_path)
+        self.staged_file_label.setText(f"ឯកសារ៖ {base}")
+        self.staged_file_label.setStyleSheet(f"color: {C('status.ready.fg')}; background: transparent;")
+        self.play_staged_btn.setEnabled(True)
+        if not self.clone_name_input.text().strip():
+            self.clone_name_input.setText(os.path.splitext(base)[0])
+
+    def _play_staged_file(self) -> None:
+        if self._staged_clone_path and os.path.isfile(self._staged_clone_path):
+            self.playAudioPathRequested.emit(self._staged_clone_path)
+
+    def _on_save_clone_clicked(self) -> None:
+        if not self._staged_clone_path or not os.path.isfile(self._staged_clone_path):
+            self.builder_status.setStyleSheet(f"color: {C('status.stale.fg')}; background: transparent;")
+            self.builder_status.setText("សូមជ្រើសរើសឯកសារសំឡេងដើមជាមុនសិន!")
+            return
+        name = self.clone_name_input.text().strip() or os.path.splitext(os.path.basename(self._staged_clone_path))[0]
+        gender = self.clone_gender_seg.value() or "ប្រុស (Male)"
+        prompt = self.clone_prompt_edit.text().strip()
+        self.cloneCreated.emit(name, self._staged_clone_path, gender, prompt)
+
+    def clear_clone_builder(self, success_msg: str = "") -> None:
+        self._staged_clone_path = ""
+        self.staged_file_label.setText("មិនទាន់បានជ្រើសរើសឯកសារ (.wav, .mp3, .m4a, .mp4)")
+        self.staged_file_label.setStyleSheet(f"color: {C('text.secondary')}; background: transparent;")
+        self.play_staged_btn.setEnabled(False)
+        self.clone_name_input.clear()
+        self.clone_prompt_edit.set_text("")
+        if success_msg:
+            self.builder_status.setStyleSheet(f"color: {C('status.ready.fg')}; background: transparent;")
+            self.builder_status.setText(success_msg)
+
     def refresh_clones(self, select_id: Optional[str] = None) -> None:
         self._syncing = True
         try:
             self.clone_combo.clear()
+            self.clone_list.clear()
             self._clone_profiles = list(voice_manager.get_all() or [])
             has_clones = bool(self._clone_profiles)
             if not has_clones:
-                self.clone_combo.addItem("មិនទាន់មានសំឡេង Clone (ចុច + បន្ថែម)", "")
+                self.clone_combo.addItem("មិនទាន់មានសំឡេង Clone (ចុច + Clone ថ្មី)", "")
             else:
                 for prof in self._clone_profiles:
                     name = str(prof.get("name") or prof.get("id") or "Clone")
                     dur = str(prof.get("duration") or "")
-                    disp = f"{name} ({dur})" if dur else name
+                    g_raw = str(prof.get("gender") or "")
+                    g_short = "ស្រី" if ("ស្រី" in g_raw or "female" in g_raw.lower()) else "ប្រុស"
+                    meta = f"{g_short} · {dur}" if dur else g_short
+                    disp = f"{name} ({meta})"
                     pid = str(prof.get("id") or name)
                     self.clone_combo.addItem(disp, pid)
+                    item = QListWidgetItem(f"▶  {disp}")
+                    item.setData(Qt.ItemDataRole.UserRole, pid)
+                    self.clone_list.addItem(item)
                 if select_id:
                     idx = self.clone_combo.findData(select_id)
                     if idx >= 0:
@@ -229,15 +411,17 @@ class VoicePanel(Panel):
             self._syncing = False
 
     def current_voice(self) -> Dict[str, Any]:
-        mode = self.mode_seg.value()
-        if mode == "clone":
+        if self._active_engine == "clone":
             pid = str(self.clone_combo.currentData() or "")
-            label = self.clone_combo.currentText() if pid else ""
-            if pid:
-                return {"engine": "clone", "voice_id": pid, "label": label}
+            prof = next((p for p in self._clone_profiles if str(p.get("id")) == pid), None)
+            if pid and prof:
+                g_raw = str(prof.get("gender") or "")
+                gender = "female" if ("ស្រី" in g_raw or "female" in g_raw.lower()) else "male"
+                return {"engine": "clone", "voice_id": pid, "label": str(prof.get("name") or pid), "gender": gender}
         vid = str(self.std_combo.currentData() or "piseth")
         label = "ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"
-        return {"engine": "edge", "voice_id": vid, "label": label}
+        gender = "male" if vid == "piseth" else "female"
+        return {"engine": "edge", "voice_id": vid, "label": label, "gender": gender}
 
     def current_speed(self) -> float:
         return round(self.speed_slider.value() / 100.0, 2)
@@ -259,8 +443,10 @@ class VoicePanel(Panel):
         self._syncing = True
         try:
             mode = "clone" if engine == "clone" else "edge"
-            self.mode_seg.set_value(mode)
-            self._apply_mode_visibility(mode)
+            self._active_engine = mode
+            if self.mode_seg.value() != "add_clone":
+                self.mode_seg.set_value(mode)
+                self._apply_mode_visibility(mode)
 
             if mode == "edge":
                 idx = self.std_combo.findData(vid)
@@ -295,13 +481,41 @@ class VoicePanel(Panel):
             self.status_label.setText(message)
 
     # handlers ---------------------------------------------------------
-    def _apply_mode_visibility(self, mode: str) -> None:
-        is_clone = mode == "clone"
-        self.std_label.setVisible(not is_clone)
-        self.std_combo.setVisible(not is_clone)
-        self.clone_label.setVisible(is_clone)
-        self.clone_combo.setVisible(is_clone)
-        self.clone_actions.setVisible(is_clone)
+    def _apply_mode_visibility(self, tab: str) -> None:
+        is_add = tab == "add_clone"
+        self.nav_stack.setCurrentIndex(1 if is_add else 0)
+        self.footer_divider.setVisible(not is_add)
+        self.footer_widget.setVisible(not is_add)
+        if not is_add:
+            is_clone = tab == "clone"
+            self.std_label.setVisible(not is_clone)
+            self.std_combo.setVisible(not is_clone)
+            self.clone_label.setVisible(is_clone)
+            self.clone_combo.setVisible(is_clone)
+            self.clone_actions.setVisible(is_clone)
+
+    def _on_nav_changed(self, tab: str) -> None:
+        self._apply_mode_visibility(tab)
+        if tab == "add_clone":
+            self.header.set_meta("+ Clone")
+            return
+        self._active_engine = tab
+        self.header.set_meta("Clone" if tab == "clone" else "Neural")
+        if not self._syncing:
+            self.voiceChanged.emit(self.current_voice())
+
+    def _on_std_changed(self, _idx: int) -> None:
+        if not self._syncing and self._active_engine == "edge":
+            self.voiceChanged.emit(self.current_voice())
+
+    def _on_clone_changed(self, _idx: int) -> None:
+        if not self._syncing and self._active_engine == "clone":
+            self.voiceChanged.emit(self.current_voice())
+
+    def _on_clone_list_clicked(self, item: QListWidgetItem) -> None:
+        pid = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if pid:
+            self.playCloneRefRequested.emit(pid)
 
     def _on_play_clone_ref(self) -> None:
         pid = str(self.clone_combo.currentData() or "")
@@ -312,20 +526,6 @@ class VoicePanel(Panel):
         pid = str(self.clone_combo.currentData() or "")
         if pid:
             self.deleteCloneRequested.emit(pid)
-
-    def _on_mode_changed(self, mode: str) -> None:
-        self._apply_mode_visibility(mode)
-        self.header.set_meta("Clone" if mode == "clone" else "Neural")
-        if not self._syncing:
-            self.voiceChanged.emit(self.current_voice())
-
-    def _on_std_changed(self, _idx: int) -> None:
-        if not self._syncing and self.mode_seg.value() == "edge":
-            self.voiceChanged.emit(self.current_voice())
-
-    def _on_clone_changed(self, _idx: int) -> None:
-        if not self._syncing and self.mode_seg.value() == "clone":
-            self.voiceChanged.emit(self.current_voice())
 
     def _on_tone_changed(self, tone: str) -> None:
         if not self._syncing:

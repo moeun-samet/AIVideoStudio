@@ -88,6 +88,10 @@ jobs:
           PYTHON: python
         run: ./packaging/build_windows.ps1
 
+      - name: Notice links answer (T-L6)
+        shell: pwsh
+        run: python packaging/check_notice_links.py build/licenses/notices.json
+
       - name: Silent install, smoke test, silent uninstall
         shell: pwsh
         run: |
@@ -156,7 +160,7 @@ jobs:
 
       # Apple Silicon builds bundle the Qt editor with our LGPL libmpv; build_macos.sh builds it
       # when this cache (shared with ci.yml) has none for the current pins and scripts.
-      - name: Restore libmpv build
+      - name: Restore native builds
         if: runner.arch == 'ARM64'
         uses: actions/cache@v4
         with:
@@ -186,6 +190,9 @@ jobs:
           if [[ -z "$MAC_CODESIGN_IDENTITY" ]]; then unset MAC_CODESIGN_IDENTITY; fi
           bash packaging/build_macos.sh
 
+      - name: Notice links answer (T-L6)
+        run: python packaging/check_notice_links.py build/licenses/notices.json
+
       - name: Install from DMG and smoke test
         run: |
           DMG="$(ls dist/AIVideoStudio-*.dmg)"
@@ -206,6 +213,12 @@ jobs:
             done
             grep -q '"libmpv"' "$RES/licenses/notices.json" || { echo "::error::libmpv not in notices"; exit 1; }
             echo "libmpv OK"
+            # our FFmpeg program replaces the imageio-ffmpeg binary (P1-1c)
+            [[ -x "$APPC/Frameworks/tools/ffmpeg" ]] || { echo "::error::Missing: tools/ffmpeg"; exit 1; }
+            "$APPC/Frameworks/tools/ffmpeg" -version | head -1 | grep -q "ffmpeg version n9.1" || { echo "::error::tools/ffmpeg is not n9.1"; exit 1; }
+            ! ls "$APPC"/Frameworks/imageio_ffmpeg/binaries/ffmpeg-* 2>/dev/null || { echo "::error::imageio ffmpeg still bundled"; exit 1; }
+            grep -q '"x264"' "$RES/licenses/notices.json" || { echo "::error::x264 not in notices"; exit 1; }
+            echo "FFmpeg program OK"
           fi
           ditto "$MNT/AI Video Studio.app" "$HOME/Applications/AI Video Studio.app"
           hdiutil detach "$MNT"
@@ -221,8 +234,30 @@ jobs:
           path: dist/AIVideoStudio-*.dmg
           if-no-files-found: error
 
+  # P1-1d: the complete source of the native code we ship (pinned sources at their commits,
+  # our patches and build scripts), published with every release. Built on PRs too, so a pin
+  # or script change that breaks it shows before a release.
+  sources:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Third-party source bundle
+        run: python packaging/make_source_bundle.py --version "${{ needs.version.outputs.version }}" --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-party-sources
+          path: dist/third-party-sources-*.tar.xz
+          if-no-files-found: error
+
   release:
-    needs: [version, windows, macos]
+    needs: [version, windows, macos, sources]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -236,7 +271,7 @@ jobs:
       - name: Checksums
         run: |
           cd artifacts
-          sha256sum AIVideoStudio-* > SHA256SUMS.txt
+          sha256sum AIVideoStudio-* third-party-sources-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release

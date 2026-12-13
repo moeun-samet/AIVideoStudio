@@ -69,16 +69,21 @@ def test_gate_rules():
 
 def test_pins_are_complete_and_patches_exist():
     data = pins.load()
-    assert list(data) == ["ffmpeg", "mpv", "libplacebo", "libass", "harfbuzz", "fribidi", "freetype"]
+    assert list(data) == ["ffmpeg", "mpv", "libplacebo", "libass", "harfbuzz", "fribidi", "freetype", "x264"]
     for name, pin in data.items():
-        assert pin["url"].startswith("https://") and pin["tag"], name
+        assert pin["url"].startswith("https://") and (pin.get("tag") or pin.get("version")), name
         assert len(pin["commit"]) == 40 and int(pin["commit"], 16) >= 0, name
-        assert pin["license"] in ("LGPL-2.1-or-later", "ISC", "MIT", "FTL"), name
+        allowed = ("GPL-2.0-or-later",) if name == "x264" else ("LGPL-2.1-or-later", "ISC", "MIT", "FTL")
+        assert pin["license"] in allowed, name      # GPL only for the separate FFmpeg program
     for patch in (THIRDPARTY / "patches").rglob("*.patch"):
         assert patch.parent.name in data and "\n---\n" in patch.read_text()      # described
     script = "\n".join(line for line in (THIRDPARTY / "macos" / "build_libmpv.sh").read_text().splitlines()
                        if not line.lstrip().startswith("#"))
     assert "-Dgpl=false" in script and "--enable-gpl" not in script and "--enable-nonfree" not in script
+    assert "x264" not in script                     # libmpv's FFmpeg never sees the GPL encoder
+    cli = "\n".join(line for line in (THIRDPARTY / "macos" / "build_ffmpeg_cli.sh").read_text().splitlines()
+                    if not line.lstrip().startswith("#"))
+    assert "--enable-gpl" in cli and "--enable-nonfree" not in cli and "--enable-libass" in cli
 
 
 def test_loader_looks_in_the_right_places(monkeypatch, tmp_path):

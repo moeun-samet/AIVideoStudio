@@ -34,6 +34,7 @@ import json
 import re
 import shutil
 import subprocess
+import os
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -393,9 +394,24 @@ def parse_ffmpeg_version(output: str) -> Dict[str, str]:
     return out
 
 
+def own_ffmpeg_cli() -> Optional[Path]:
+    """Our FFmpeg program, when this build bundles it (the spec's rule: AIVS_FFMPEG_CLI or the
+    default build output)."""
+    win = sys.platform == "win32"
+    exe = Path(os.environ.get("AIVS_FFMPEG_CLI") or
+               ROOT / "build" / ("thirdparty-windows/out/tools/ffmpeg.exe" if win
+                                 else "thirdparty-macos/out/tools/ffmpeg"))
+    return exe if exe.is_file() else None
+
+
 def probe_ffmpeg() -> Dict[str, str]:
-    import imageio_ffmpeg
-    exe = imageio_ffmpeg.get_ffmpeg_exe()
+    """The FFmpeg program the build bundles: ours, else the imageio-ffmpeg binary."""
+    own = own_ffmpeg_cli()
+    if own is not None:
+        exe = str(own)
+    else:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
     res = subprocess.run([exe, "-hide_banner", "-version"], capture_output=True, text=True,
                          timeout=30, encoding="utf-8", errors="replace")
     return parse_ffmpeg_version(res.stdout)
@@ -419,7 +435,8 @@ def pin_source_url(url: str, commit: str) -> str:
 
 def probe_pin(name: str, pins_path: Path = PINS) -> Dict[str, str]:
     pin = tomllib.loads(pins_path.read_text(encoding="utf-8"))[name]
-    return {"version": pin_version(pin["tag"]), "source_url": pin_source_url(pin["url"], pin["commit"])}
+    version = pin.get("version") or pin_version(pin["tag"])
+    return {"version": version, "source_url": pin_source_url(pin["url"], pin["commit"])}
 
 
 def bundles_libmpv() -> bool:
@@ -437,12 +454,20 @@ def bundles_libmpv() -> bool:
     return found is not None and not found.startswith(("/usr/", "/lib"))
 
 
+# manifest `bundled_if` names -> whether this build bundles the component
+CONDITIONS: Dict[str, Callable[[], bool]] = {
+    "libmpv": lambda: bundles_libmpv(),
+    "ffmpeg_cli": lambda: own_ffmpeg_cli() is not None,
+    "imageio_ffmpeg": lambda: own_ffmpeg_cli() is None,
+}
+
 PROBES: Dict[str, Callable[[], Dict[str, str]]] = {
     "python": probe_python,
     "openssl": probe_openssl,
     "tcl": probe_tcl,
     "pyinstaller": probe_pyinstaller,
     "ffmpeg": probe_ffmpeg,
+    "ffmpeg_own": lambda: {**probe_ffmpeg(), "source_url": probe_pin("ffmpeg")["source_url"]},
 }
 
 
@@ -450,11 +475,12 @@ PROBES: Dict[str, Callable[[], Dict[str, str]]] = {
 def manifest_components(manifest: dict, root: Path, probes: Dict[str, Callable],
                         problems: List[str], conditions: Optional[Dict[str, Callable]] = None) -> List[Component]:
     out = []
-    conditions = {"libmpv": bundles_libmpv} if conditions is None else conditions
+    conditions = {**CONDITIONS, **(conditions or {})}
     for entry in manifest.get("component", []):
         name = entry["name"]
-        if entry.get("bundled_if") and not conditions[entry["bundled_if"]]():
-            continue
+        when = entry.get("bundled_if")
+        if when and not any(conditions[w]() for w in ([when] if isinstance(when, str) else when)):
+            continue                     # bundled when any of the named parts is
         values = {k: entry.get(k, "") for k in ("version", "license", "source_url", "notes")}
         probe_name = entry.get("probe")
         if probe_name:

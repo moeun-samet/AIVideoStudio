@@ -48,6 +48,32 @@ notes = "Shipped with Python; used by the user interface (tkinter / CustomTkinte
 
 [[component]]
 name = "FFmpeg (program)"
+bundled_if = "ffmpeg_cli"
+probe = "ffmpeg_own"
+license = "GPL-2.0-or-later"
+kind = "program"
+homepage = "https://ffmpeg.org/"
+license_files = ["packaging/licenses/texts/GPL-2.0-only.txt", "packaging/licenses/texts/GPL-3.0-only.txt",
+                 "packaging/licenses/texts/FFmpeg-LICENSE.txt"]
+copyright = "Copyright (c) 2000-2026 the FFmpeg developers"
+allow_gpl = true
+notes = """Our own build (tools/ffmpeg), run as a separate process for export, proxies and probing; the app is not linked with it. GPL because it includes x264. Built from the pinned FFmpeg commit linked above with x264, libass, HarfBuzz, FriBidi and FreeType linked in statically (each listed here); its build configuration is printed below. The complete source, with the build scripts (packaging/thirdparty), is published with each release as third-party-sources-<version>.tar.xz."""
+
+[[component]]
+name = "x264"
+bundled_if = "ffmpeg_cli"
+probe = "pin:x264"
+license = "GPL-2.0-or-later"
+kind = "library"
+homepage = "https://www.videolan.org/developers/x264.html"
+license_files = ["packaging/licenses/texts/GPL-2.0-only.txt"]
+copyright = "Copyright (C) 2003-2025 x264 project"
+allow_gpl = true
+notes = "H.264 encoder, linked statically into the FFmpeg program only (not into the app)."
+
+[[component]]
+name = "FFmpeg (program)"
+bundled_if = "imageio_ffmpeg"
 probe = "ffmpeg"
 license = "GPL-2.0-or-later"
 kind = "program"
@@ -194,11 +220,11 @@ probe = "pin:fribidi"
 license = "LGPL-2.1-or-later"
 kind = "native-library"
 homepage = "https://github.com/fribidi/fribidi"
-bundled_if = "libmpv"
+bundled_if = ["libmpv", "ffmpeg_cli"]
 replaceable = "shared library"
 license_files = ["packaging/licenses/texts/LGPL-2.1-only.txt"]
 copyright = "Copyright (c) the GNU FriBidi authors"
-notes = "Bidirectional text for subtitles (used by libass). A shared library loaded at run time; you can replace it with your own build. Windows: the file in the app's _internal folder. macOS: the file in AI Video Studio.app/Contents/Frameworks, then re-sign the app ad hoc with codesign --force --deep -s - \"AI Video Studio.app\" (replacing a file breaks the signature)."
+notes = "Bidirectional text for subtitles (used by libass). Linked statically into the GPL FFmpeg program; in the preview a shared library loaded at run time; you can replace it with your own build. Windows: the file in the app's _internal folder. macOS: the file in AI Video Studio.app/Contents/Frameworks, then re-sign the app ad hoc with codesign --force --deep -s - \"AI Video Studio.app\" (replacing a file breaks the signature)."
 
 [[component]]
 name = "libass"
@@ -206,9 +232,9 @@ probe = "pin:libass"
 license = "ISC"
 kind = "native-library"
 homepage = "https://github.com/libass/libass"
-bundled_if = "libmpv"
+bundled_if = ["libmpv", "ffmpeg_cli"]
 license_files = ["packaging/licenses/texts/libass-COPYING.txt"]
-notes = "Subtitle rendering in the editor's preview."
+notes = "Subtitle rendering: in the editor's preview (shared library) and in export (linked into the FFmpeg program)."
 
 [[component]]
 name = "HarfBuzz"
@@ -216,9 +242,9 @@ probe = "pin:harfbuzz"
 license = "MIT-Modern-Variant"
 kind = "native-library"
 homepage = "https://harfbuzz.github.io/"
-bundled_if = "libmpv"
+bundled_if = ["libmpv", "ffmpeg_cli"]
 license_files = ["packaging/licenses/texts/HarfBuzz-COPYING.txt"]
-notes = "Text shaping for subtitles (Khmer clusters), used by libass."
+notes = "Text shaping for subtitles (Khmer clusters), used by libass in the preview and in the FFmpeg program."
 
 [[component]]
 name = "FreeType"
@@ -226,10 +252,10 @@ probe = "pin:freetype"
 license = "FTL"
 kind = "native-library"
 homepage = "https://freetype.org/"
-bundled_if = "libmpv"
+bundled_if = ["libmpv", "ffmpeg_cli"]
 license_files = ["packaging/licenses/texts/FreeType-LICENSE.txt", "packaging/licenses/texts/FreeType-FTL.txt"]
 copyright = "Portions of this software are copyright (c) 2026 The FreeType Project (https://freetype.org). All rights reserved."
-notes = "Font rendering for subtitles, used by libass. Used under the FreeType License (FTL)."
+notes = "Font rendering for subtitles, used by libass in the preview and in the FFmpeg program. Used under the FreeType License (FTL)."
 
 # ---------------------------------------------------------------- Python package overrides
 # Used only when a package's own metadata is wrong or too vague to classify. Read the

@@ -554,9 +554,17 @@ def collect(root: Path = ROOT, manifest_path: Path = MANIFEST, requirements=REQU
     overrides = {canonicalize_name(o["package"]): o for o in manifest.get("override", [])}
     comps = manifest_components(manifest, root, PROBES if probes is None else probes, problems, conditions)
     files = [requirements] if isinstance(requirements, Path) else list(requirements)
-    dists = walk_requirements([r for f in files if f.is_file() for r in _req_roots(f)], get_dist)
-    unused = sorted(set(overrides) - set(dists))
-    problems += [f"override for '{u}' matches no bundled package" for u in unused]
+    files = [f for f in files if f.is_file()]
+    per_file = [walk_requirements(_req_roots(f), get_dist) for f in files]
+    dists: Dict[str, object] = {}
+    for found in per_file:
+        dists.update(found)
+    # A requirements file with nothing installed is not part of this build (the Qt editor
+    # on a platform that does not ship it yet). Its overrides cannot match then, so a stale
+    # override is only reported when every file is installed.
+    if all(per_file):
+        unused = sorted(set(overrides) - set(dists))
+        problems += [f"override for '{u}' matches no bundled package" for u in unused]
     comps += package_components(dists, overrides)
     comps.sort(key=lambda c: (KIND_ORDER.get(c.kind, 9), c.name.lower()))
     problems += check_policy(comps, spec_py_modules(spec))

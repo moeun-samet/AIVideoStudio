@@ -311,3 +311,44 @@ def test_qt_packages_use_their_lgpl_option():
     assert by["PySide6_Essentials"].license == by["shiboken6"].license == "LGPL-3.0-only"
     assert by["PySide6_Essentials"].replaceable and "GNU LESSER GENERAL PUBLIC LICENSE" in by["PySide6_Essentials"].texts[0][1]
     assert by["python-mpv"].license == "LGPL-2.1-or-later" and "mpv" in mn.spec_py_modules(SPEC_FILE)
+
+
+class _FakeDist:
+    def __init__(self, name, requires=()):
+        self.metadata = _meta(Name=name, Version="1.0", License_Expression="MIT")
+        self.version = "1.0"
+        self.requires = list(requires)
+        self.files = []
+
+    def read_text(self, name):
+        return "MIT licence text" if name == "LICENSE" else None
+
+
+def _collect_with(tmp_path, installed, manifest):
+    base = tmp_path / "requirements.txt"
+    base.write_text("basepkg\n", encoding="utf-8")
+    qt = tmp_path / "requirements-qt.txt"
+    qt.write_text("qtpkg\n", encoding="utf-8")
+    man = tmp_path / "manifest.toml"
+    man.write_text(manifest, encoding="utf-8")
+
+    def get_dist(name):
+        if name not in installed:
+            raise mn.md.PackageNotFoundError(name)
+        return _FakeDist(name, installed[name])
+    return mn.collect(manifest_path=man, requirements=[base, qt], probes=FAKE_PROBES, get_dist=get_dist)
+
+
+QT_OVERRIDE = '[[override]]\npackage = "qtdep"\nlicense = "MIT"\nreason = "test"\n'
+
+
+def test_overrides_of_a_requirements_file_that_is_not_installed_are_not_stale(tmp_path):
+    report = _collect_with(tmp_path, {"basepkg": ()}, QT_OVERRIDE)
+    assert not [p for p in report.problems if "override" in p]
+
+
+def test_a_stale_override_is_reported_when_everything_is_installed(tmp_path):
+    report = _collect_with(tmp_path, {"basepkg": (), "qtpkg": ()}, QT_OVERRIDE)
+    assert "override for 'qtdep' matches no bundled package" in report.problems
+    report = _collect_with(tmp_path, {"basepkg": (), "qtpkg": ("qtdep",), "qtdep": ()}, QT_OVERRIDE)
+    assert not [p for p in report.problems if "override" in p]

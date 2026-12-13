@@ -58,3 +58,10 @@ url = "https://code.videolan.org/videolan/x264.git"
 commit = "b35605ace3ddf7c1a5d67a2eb553f034aef41d55"
 version = "0.165 (stable, b35605ac)"
 license = "GPL-2.0-or-later"
+
+# Windows only: the OS has no zlib. Linked statically into FreeType and the FFmpeg libraries.
+[zlib]
+url = "https://github.com/madler/zlib.git"
+tag = "v1.3.1"
+commit = "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf"
+license = "Zlib"

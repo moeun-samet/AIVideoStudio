@@ -69,11 +69,12 @@ def test_gate_rules():
 
 def test_pins_are_complete_and_patches_exist():
     data = pins.load()
-    assert list(data) == ["ffmpeg", "mpv", "libplacebo", "libass", "harfbuzz", "fribidi", "freetype", "x264"]
+    assert list(data) == ["ffmpeg", "mpv", "libplacebo", "libass", "harfbuzz", "fribidi", "freetype", "x264",
+                          "zlib"]
     for name, pin in data.items():
         assert pin["url"].startswith("https://") and (pin.get("tag") or pin.get("version")), name
         assert len(pin["commit"]) == 40 and int(pin["commit"], 16) >= 0, name
-        allowed = ("GPL-2.0-or-later",) if name == "x264" else ("LGPL-2.1-or-later", "ISC", "MIT", "FTL")
+        allowed = ("GPL-2.0-or-later",) if name == "x264" else ("LGPL-2.1-or-later", "ISC", "MIT", "FTL", "Zlib")
         assert pin["license"] in allowed, name      # GPL only for the separate FFmpeg program
     for patch in (THIRDPARTY / "patches").rglob("*.patch"):
         assert patch.parent.name in data and "\n---\n" in patch.read_text()      # described
@@ -153,3 +154,58 @@ def test_release_builds_bundle_libmpv_with_the_qt_editor():
     assert "rm -rf build dist" not in build                    # the libmpv build survives rebuilds
     release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "Frameworks/libmpv.2.dylib" in release and "Resources/mpv.py" in release
+
+
+def tiny_pe(imports, delay=(), pe32_plus=True):
+    """A minimal PE file whose import and delay-import tables name these DLLs."""
+    import struct
+    opt_size = 240 if pe32_plus else 224
+    sec_raw, sec_va = 0x400, 0x1000
+    body = bytearray(0x200)
+    names_at = 0x100
+    name_rva = {}
+    for n in list(imports) + list(delay):
+        name_rva[n] = sec_va + names_at
+        body[names_at:names_at + len(n) + 1] = n.encode() + b"\0"
+        names_at += len(n) + 1
+    o = 0
+    for n in imports:
+        struct.pack_into("<IIIII", body, o, 0, 0, 0, name_rva[n], 0)
+        o += 20
+    o += 20                                                   # terminator
+    delay_at = o
+    for n in delay:
+        struct.pack_into("<II", body, o, 1, name_rva[n])
+        o += 32
+    out = bytearray(sec_raw) + body
+    out[0:2] = b"MZ"
+    struct.pack_into("<I", out, 0x3C, 0x40)
+    out[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", out, 0x44, 0x8664, 1, 0, 0, 0, opt_size, 0x2022)
+    opt = 0x58
+    struct.pack_into("<H", out, opt, 0x20B if pe32_plus else 0x10B)
+    dirs = opt + (112 if pe32_plus else 96)
+    struct.pack_into("<II", out, dirs + 8, sec_va, 20 * (len(imports) + 1))
+    if delay:
+        struct.pack_into("<II", out, dirs + 8 * 13, sec_va + delay_at, 32 * (len(delay) + 1))
+    sec = opt + opt_size
+    out[sec:sec + 8] = b".idata\0\0"
+    struct.pack_into("<IIII", out, sec + 8, len(body), sec_va, len(body), sec_raw)
+    return bytes(out)
+
+
+def test_pe_imports_reads_imports_and_delay_imports():
+    data = tiny_pe(["avcodec-62.dll", "KERNEL32.dll"], delay=["d3d11.dll"])
+    assert check.pe_imports(data) == ["avcodec-62.dll", "KERNEL32.dll", "d3d11.dll"]
+    assert check.pe_imports(tiny_pe(["a.dll"], pe32_plus=False)) == ["a.dll"]
+    with pytest.raises(ValueError):
+        check.pe_imports(b"\x7fELF" + b"\0" * 100)
+
+
+def test_windows_dlls_may_import_ours_and_system_dlls_only(tmp_path):
+    system = tmp_path / "System32"
+    system.mkdir()
+    (system / "KERNEL32.dll").write_bytes(b"")
+    imports = ["avcodec-62.dll", "KERNEL32.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "libwinpthread-1.dll"]
+    assert check.windows_link_problems("libmpv-2.dll", imports, {"avcodec-62.dll"}, str(system)) == [
+        "libmpv-2.dll imports libwinpthread-1.dll, which is neither ours nor a Windows system DLL"]

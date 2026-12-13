@@ -8,7 +8,9 @@ Fails (exit 1) unless:
 - libmpv's configuration has gpl=false;
 - libmpv plays av://lavfi:testsrc=d=1 to the end with vo=null and ao=null;
 - on macOS every library links only to @rpath, /usr/lib or /System, and targets macOS 12 or
-  earlier.
+  earlier;
+- on Windows every DLL imports only DLLs of the same folder or Windows system DLLs (no
+  MinGW runtime or MSYS2 library that is not ours).
 With --cli it checks our FFmpeg program instead (P1-1c). It fails unless:
 - `-version` shows the pinned FFmpeg tag, --enable-gpl and libx264, and no --enable-nonfree
   (a nonfree build may not be distributed at all);
@@ -148,6 +150,78 @@ def check_cli(exe, report, pins_path=None):
     return problems
 
 
+def pe_imports(data: bytes):
+    """Names of the DLLs a PE file (DLL or EXE, 32 or 64 bit) imports, delay-loaded included."""
+    import struct
+    if data[:2] != b"MZ":
+        raise ValueError("not a PE file")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("not a PE file")
+    n_sections, opt_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    dirs = opt + (112 if magic == 0x20B else 96)
+    sections = []
+    for i in range(n_sections):
+        off = opt + opt_size + 40 * i
+        vsize, vaddr, rawsize, rawptr = struct.unpack_from("<IIII", data, off + 8)
+        sections.append((vaddr, max(vsize, rawsize), rawptr))
+
+    def at(rva):
+        for vaddr, size, rawptr in sections:
+            if vaddr <= rva < vaddr + size:
+                return rva - vaddr + rawptr
+        raise ValueError(f"RVA {rva:#x} outside the sections")
+
+    def cstr(rva):
+        o = at(rva)
+        return data[o:data.index(b"\0", o)].decode("ascii", "replace")
+
+    names = []
+    for index, size, name_at in ((1, 20, 12), (13, 32, 4)):          # imports, delay imports
+        rva = struct.unpack_from("<I", data, dirs + 8 * index)[0]
+        if not rva:
+            continue
+        o = at(rva)
+        while True:
+            entry = data[o:o + size]
+            if len(entry) < size or not any(entry):
+                break
+            name_rva = struct.unpack_from("<I", entry, name_at)[0]
+            if name_rva:
+                names.append(cstr(name_rva))
+            o += size
+    return names
+
+
+def windows_link_problems(name: str, imports, local, system_dir: str):
+    """A DLL may import DLLs of its own folder (local) and Windows system DLLs only."""
+    problems = []
+    for dep in imports:
+        low = dep.lower()
+        if low in local or low.startswith(("api-ms-win-", "ext-ms-")):
+            continue
+        if not os.path.isfile(os.path.join(system_dir, dep)):
+            problems.append(f"{name} imports {dep}, which is neither ours nor a Windows system DLL")
+    return problems
+
+
+def check_windows_links(lib_dir, report):
+    system_dir = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    dlls = sorted(glob.glob(os.path.join(lib_dir, "*.dll")))
+    local = {os.path.basename(p).lower() for p in dlls}
+    problems, links = [], {}
+    for path in dlls:
+        name = os.path.basename(path)
+        with open(path, "rb") as f:
+            imports = pe_imports(f.read())
+        links[name] = imports
+        problems += windows_link_problems(name, imports, local, system_dir)
+    report["links"] = links
+    return problems
+
+
 def find(lib_dir, *patterns):
     for pattern in patterns:
         hits = sorted(glob.glob(os.path.join(lib_dir, pattern)))
@@ -257,9 +331,13 @@ def main(argv):
                                 f"{r.get('khmer_lit_pixels', 0)}")
     lib_dir = os.path.abspath(argv[1])
     report = {"lib_dir": lib_dir}
+    if sys.platform == "win32":
+        os.add_dll_directory(lib_dir)          # the FFmpeg DLLs libmpv and avcodec load
     problems = check_ffmpeg(lib_dir, report)
     if sys.platform == "darwin":
         problems += check_macos_links(lib_dir, report)
+    elif sys.platform == "win32":
+        problems += check_windows_links(lib_dir, report)
     problems += check_mpv(lib_dir, report)
     return finish(argv, report, lambda r: problems,
                   lambda r: f"ffmpeg: {r.get('ffmpeg_license')} | mpv: {r.get('mpv_version', '?')} "

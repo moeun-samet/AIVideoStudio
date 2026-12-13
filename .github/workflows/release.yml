@@ -165,7 +165,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/thirdparty-macos/out
-          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', 'packaging/thirdparty/requirements-build.txt') }}
+          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', 'packaging/thirdparty/requirements-build.txt') }}
 
       - name: Import signing certificate into a temporary keychain
         if: env.MAC_CERT_P12_BASE64 != ''

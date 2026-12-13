@@ -57,7 +57,9 @@ meson_build mpv -Dlibmpv=true -Dcplayer=false -Dgpl=false -Dtests=false \
   -Dcoreaudio=enabled
 
 echo "== collect"
-# libmpv and what it loads from our prefix, each under its install name
+# libmpv and what it loads from our prefix, each under its install name. A partial run
+# (ONLY=...) over a prefix without libmpv must not wipe an earlier output.
+[ -e "$PREFIX/lib/libmpv.2.dylib" ] || { echo "error: $PREFIX/lib/libmpv.2.dylib missing; build mpv first" >&2; exit 1; }
 rm -rf "$OUT/lib" && mkdir -p "$OUT/lib"
 todo=(libmpv.2.dylib)
 while [ ${#todo[@]} -gt 0 ]; do

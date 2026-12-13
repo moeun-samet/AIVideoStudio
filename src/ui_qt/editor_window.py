@@ -240,6 +240,7 @@ class EditorWindow(QMainWindow):
         self.voice_panel.cloneCreated.connect(self._create_clone_voice)
         self.voice_panel.playAudioPathRequested.connect(self._play_audio_path)
         self.voice_panel.playCloneRefRequested.connect(self._play_clone_ref)
+        self.voice_panel.stopAudioRequested.connect(self._stop_audio_preview)
         self.voice_panel.deleteCloneRequested.connect(self._delete_clone_voice)
         self.voice_panel.generateRequested.connect(
             lambda: self._generate_script(self.ai_panel.current_goal(), self.ai_panel.current_tone())
@@ -269,7 +270,8 @@ class EditorWindow(QMainWindow):
         self.timeline.lanes.videoTrimmed.connect(self._on_timeline_video_trimmed)
         self.timeline.lanes.deleteSelectedRequested.connect(lambda: self._on_timeline_tool("delete"))
         self.timeline.lanes.contextActionRequested.connect(self._show_timeline_context_menu)
-        self._audio_preview = None
+        self._sound_player = None
+        self._sound_audio = None
         self._has_user_edits = False
         self._cancel_event: Optional[threading.Event] = None
         self._voxcpm_installer = None
@@ -1164,17 +1166,37 @@ class EditorWindow(QMainWindow):
                 except OSError:
                     pass
 
+    def _ensure_sound_player(self):
+        if self._sound_player is None:
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            self._sound_audio = QAudioOutput(self)
+            self._sound_audio.setVolume(1.0)
+            self._sound_player = QMediaPlayer(self)
+            self._sound_player.setAudioOutput(self._sound_audio)
+        return self._sound_player
+
+    def _stop_audio_preview(self) -> None:
+        if self._sound_player is not None:
+            try:
+                self._sound_player.stop()
+            except Exception:
+                pass
+        self.voice_panel.status_label.setText("បានឈប់ចាក់សំឡេង។")
+        self.voice_panel.builder_status.setText("បានឈប់ចាក់សំឡេង។")
+
     def _play_audio_path(self, path: str) -> None:
         if not path or not os.path.isfile(str(path)):
             self._message("error", "រកមិនឃើញឯកសារសំឡេងទេ។")
             return
         try:
-            from src.utils.audio_preview import AudioPreviewPlayer
-            if self._audio_preview is None:
-                self._audio_preview = AudioPreviewPlayer()
-            self._audio_preview.play(str(path))
-            self.voice_panel.status_label.setText(f"កំពុងចាក់សំឡេងដើម៖ {os.path.basename(path)}")
-            self.voice_panel.builder_status.setText(f"កំពុងចាក់សំឡេងដើម៖ {os.path.basename(path)}")
+            from PySide6.QtCore import QUrl
+            player = self._ensure_sound_player()
+            player.stop()
+            player.setSource(QUrl.fromLocalFile(os.path.abspath(str(path))))
+            player.play()
+            msg = f"▶ កំពុងចាក់សំឡេង៖ {os.path.basename(path)}"
+            self.voice_panel.status_label.setText(msg)
+            self.voice_panel.builder_status.setText(msg)
         except Exception as exc:
             self._message("error", f"ចាក់សំឡេងមិនបាន៖ {exc}")
 
@@ -1260,13 +1282,8 @@ class EditorWindow(QMainWindow):
             if (self.doc.project.ui.get("avatar") or {}).get("enabled"):
                 self.preview.set_avatar_talking(True)
                 self._avatar_demo_timer.start(4200)
-            try:
-                from src.utils.audio_preview import AudioPreviewPlayer
-                if self._audio_preview is None:
-                    self._audio_preview = AudioPreviewPlayer()
-                self._audio_preview.play(out_path)
-            except Exception as exc:
-                self.voice_panel.set_preview_busy(False, f"ចាក់សំឡេងមិនបាន៖ {exc}")
+            self._play_audio_path(out_path)
+            self.voice_panel.set_preview_busy(False, f"▶ កំពុងចាក់សំឡេងគំរូ {label} ({tag})...")
 
         def on_error(exc: Exception):
             self._cancel_event = None
@@ -1489,6 +1506,11 @@ class EditorWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self._cancel_active_task()
         self._cancel_voxcpm_install()
+        if self._sound_player is not None:
+            try:
+                self._sound_player.stop()
+            except Exception:
+                pass
         self.shortcuts.remove()
         self.indexer.cancel_all()
         if self.player is not None:

@@ -46,10 +46,24 @@ def test_ai_panel_has_all_narration_tones_and_goal_chips(qtbot, tmp_path):
     assert win.project_inspector.goal_edit.text() == "បង្រៀនប្រើប្រាស់កម្មវិធីថ្មី"
 
 
-def test_voice_panel_updates_default_voice_speed_and_inspector(qtbot, tmp_path):
+def test_voice_panel_updates_default_voice_speed_and_inspector(qtbot, tmp_path, monkeypatch):
+    from src.core import voice_manager as vm_mod
+    monkeypatch.setattr(
+        vm_mod.voice_manager,
+        "add_voice",
+        lambda name, source_file_path, gender="ប្រុស (Male)", prompt_text="": {
+            "id": "voice_mock_1", "name": name, "file_path": source_file_path, "gender": gender, "duration": "1.0s"
+        },
+    )
     win = _make_window(qtbot, tmp_path)
     vp = win.voice_panel
     assert vp.header.title.text() == "សំឡេង (Voice)"
+
+    # All 6 Video Goal quick chips exist inside VoicePanel & sync Goal + Tone
+    assert len(vp.goal_chip_buttons) == 6
+    vp.goal_chip_buttons[2].click()  # សម្រាយរឿង
+    assert "សម្រាយសាច់រឿង" in win.doc.project.generation.get("goal", "")
+    assert "សម្រាយរឿង" in win.doc.project.generation.get("tone", "")
 
     # Switch standard voice from piseth -> sreymom
     idx = vp.std_combo.findData("sreymom")

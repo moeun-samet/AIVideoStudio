@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QLineEdit,
     QListWidget,
@@ -28,6 +29,7 @@ from src.core.timeline import Project
 from src.core.voice_manager import voice_manager
 from src.ui_qt import widgets as W
 from src.ui_qt.khmer_text import KhmerTextEdit
+from src.ui_qt.panels.ai import GOAL_CHIPS, _CHIP_QSS
 from src.ui_qt.panels.base import Panel
 from src.ui_qt.theme import fonts, tokens
 from src.utils.script_utils import get_tone_preset
@@ -69,6 +71,7 @@ class VoicePanel(Panel):
     cloneCreated = Signal(str, str, str, str)    # (name, src_path, gender, prompt_text)
     playAudioPathRequested = Signal(str)         # play any local audio file (original sample)
     playCloneRefRequested = Signal(str)          # play saved clone's original audio by voice_id
+    stopAudioRequested = Signal()                # stop currently playing audio sample
     deleteCloneRequested = Signal(str)           # delete saved clone by voice_id
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -226,9 +229,26 @@ class VoicePanel(Panel):
         self.speed_slider.valueChanged.connect(self._on_speed_changed)
         lay.addWidget(self.speed_slider)
 
-        # Video Goal (synced with AI tab)
+        # Video Goal + 6 clickable Video Type quick chips (synced with AI tab)
         lay.addWidget(W.divider(False))
-        lay.addWidget(W.label("គោលបំណងនៃវីដេអូ (Video Goal)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        lay.addWidget(W.label("គោលបំណងនៃវីដេអូ (ចុចរើសប្រភេទវីដេអូ)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+
+        chip_grid = QGridLayout()
+        chip_grid.setContentsMargins(0, 0, 0, 0)
+        chip_grid.setSpacing(5)
+        self.goal_chip_buttons: List[QPushButton] = []
+        for idx, (label_text, prompt_text, tone_name) in enumerate(GOAL_CHIPS):
+            btn = QPushButton(label_text)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 500))
+            btn.setStyleSheet(_CHIP_QSS)
+            btn.clicked.connect(
+                lambda _checked=False, p=prompt_text, t=tone_name: self._apply_goal_chip(p, t)
+            )
+            chip_grid.addWidget(btn, idx // 2, idx % 2)
+            self.goal_chip_buttons.append(btn)
+        lay.addLayout(chip_grid)
+
         self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
         self.goal_edit.setPlaceholderText("សរសេរគោលបំណងវីដេអូ ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានច្បាស់ និងមិនងាយខុស...")
         self.goal_edit.setMinimumHeight(68)
@@ -314,7 +334,15 @@ class VoicePanel(Panel):
         lay.addWidget(self.builder_status)
 
         lay.addWidget(W.divider(False))
-        lay.addWidget(W.label("សំឡេង Clone ដែលមានស្រាប់ (ចុចដើម្បីស្តាប់ដើម)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        cl_hdr = QHBoxLayout()
+        cl_hdr.setContentsMargins(0, 0, 0, 0)
+        cl_hdr.addWidget(W.label("សំឡេង Clone ដែលមានស្រាប់ (ចុចដើម្បីស្តាប់)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        cl_hdr.addStretch(1)
+        self.stop_clone_btn = W.ghost_button("⏹ ឈប់", height=24)
+        self.stop_clone_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stop_clone_btn.clicked.connect(self.stopAudioRequested)
+        cl_hdr.addWidget(self.stop_clone_btn)
+        lay.addLayout(cl_hdr)
         self.clone_list = QListWidget()
         self.clone_list.setMaximumHeight(110)
         self.clone_list.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"]))
@@ -534,6 +562,13 @@ class VoicePanel(Panel):
     def _on_goal_edited(self, text: str) -> None:
         if not self._syncing:
             self.goalChanged.emit(text)
+
+    def _apply_goal_chip(self, prompt_text: str, tone_name: str) -> None:
+        self.goal_edit.set_text(prompt_text)
+        self.goalChanged.emit(prompt_text)
+        idx = self.tone_combo.findText(tone_name)
+        if idx >= 0:
+            self.tone_combo.setCurrentIndex(idx)
 
     def _on_speed_changed(self, val: int) -> None:
         spd = round(val / 100.0, 2)

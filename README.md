@@ -1,177 +1,91 @@
-# AI Video Studio - Enterprise Khmer Voiceover & Video Pipeline
+# AI Video Studio (`AIVideoStudio`) — Khmer AI Screen-Recording & Voiceover Studio
 
-កម្មវិធី Desktop (Python GUI) កម្រិតអាជីព (Enterprise Grade) រចនាបថ **ខ្មៅប្រផេះ (Dark Slate / Charcoal `#0f0f11` & `#1b1b1f`)** **គ្មាន Emoji (No Emojis)** ដោយប្រើ **Geometric Vector Icons & Refined Typography** សម្រាប់ដំណើរការបង្កើតវីដេអូបង្រៀន (Tutorial/Education) ឬវីដេអូផ្សព្វផ្សាយដោយស្វ័យប្រវត្តិតាមរយៈ **Gemini API** និង **VoCPM (Khmer TTS: ពិសិដ្ឋ / ស្រីមុំ)**។
+កម្មវិធី **AI Video Studio** (PySide6 Desktop Application) សម្រាប់វិភាគវីដេអូអេក្រង់ និងវីដេអូទូទៅ បង្កើតស្គ្រីបជាភាសាខ្មែរតាមគោលដៅ និងម៉ោងកំណត់ច្បាស់លាស់ រួមជាមួយសំឡេង **Microsoft Edge Neural TTS ខ្មែរ** (ឬ **VoxCPM Voice Cloning**) និង Timeline Editor សម្រាប់កាត់ត និង Export ជា MP4។
+
+> **សម្រាប់ Developer & AI Agent:** សូមអាន [`PROJECT_STATE.md`](./PROJECT_STATE.md) មុនគេដើម្បីដឹងពីស្ថានភាពគម្រោង និងសន្សំសំចៃ AI Token ព្រមទាំងអនុវត្ត Skill [`.agents/skills/aivs-project-context/SKILL.md`](./.agents/skills/aivs-project-context/SKILL.md)។ រាល់ការកែប្រែគម្រោង **ត្រូវតែ Update [`PROJECT_STATE.md`](./PROJECT_STATE.md)** មុនបិទការងារជានិច្ច។
 
 ---
 
-### រចនាសម្ព័ន្ធ Project (Clean Architecture & Folder Structure)
+## មុខងារសំខាន់ៗ (Core Features)
 
-```
-AIVideoStudio/
-│
-├── main.py                     # Entry point ចម្បង (+ `--smoke-test`)
-├── run.bat                     # ចុចបើកកម្មវិធីភ្លាមៗលើ Windows (ពី source)
-├── requirements.txt            # Python Dependencies របស់កម្មវិធី
-├── requirements-build.txt      # PyInstaller / pytest សម្រាប់ Build
-│
-├── assets/
-│   ├── icons/                  # Vector-like PNG Icons + app.ico / app_logo.png
-│   ├── fonts/                  # Font ខ្មែរ (Khmer OS Battambang, Kantumruy Pro)
-│   └── voices/                 # សំឡេងគំរូដែលភ្ជាប់មកជាមួយកម្មវិធី
-│
+1. **Universal Smart Prompt + Explicit Timestamp Engine (`2-Stage Pipeline`):**
+   - **Stage 1 (`src/utils/prompt_planner.py`):** ជួសជុលពាក្យខុសអក្ខរាវិរុទ្ធ (Typos), លុបកំណត់ត្រាដែល Paste ស្ទួនៗគ្នា, រៀបលំដាប់ការនិយាយ (Tutorial, Storytelling, Review, Sharing, News, Comedy ។ល។) និងចាប់យក **ម៉ោង/វិនាទីកំណត់** (`00:00 - 00:18`, លេខខ្មែរ `០០:១០ ដល់ ០០:២៥`, `វិនាទីទី 40`) ដើម្បីចាក់សោ (`pinned: True`) ឱ្យ AI និយាយតាមពេលវេលាជាក់ស្តែងភ្លាមៗ។
+   - **Stage 2 (`src/utils/script_utils.py` + Groq / Gemini Vision):** វិភាគរូបភាពពីវីដេអូ (OCR + Visual Scene Detection) រួមផ្សំជាមួយគម្រោងជំហាន Stage 1 និង **3-Layer Zero-Thai Guard** ធានាស្គ្រីបភាសាខ្មែរស្អាត ១០០% គ្មានអក្សរថៃ ឬអក្សរបរទេសលាយឡំ។
+   - **Preview Plan Card (`AiPanel`):** អនុញ្ញាតឱ្យមើល និងកែសម្រួលជំហានគម្រោងមុននឹងបង្កើតស្គ្រីបពេញ។
+
+2. **សំឡេងខ្មែរធម្មជាតិ និង Voice Cloning (`src/services/vocpm_service.py`):**
+   - **Microsoft Edge Neural TTS (លំនាំដើម):** `km-KH-PisethNeural` (ប្រុស) និង `km-KH-SreymomNeural` (ស្រី) ប្រើ WebSocket Pool ល្បឿនលឿន (គ្មានការលាយសំឡេង Google Translate) និង Preview Sample បានភ្លាមៗ។
+   - **VoxCPM Voice Cloning (Optional Add-on):** គាំទ្រការ Clone សំឡេងផ្ទាល់ខ្លួន និងទាញយក Model ពីក្នុងទំព័រ **Settings**។
+
+3. **Studio Timeline Editor & Full-Page Settings (`src/ui_qt/`):**
+   - **Media Library & Interactive Timeline:** បង្ហាញ Preview វីដេអូ, Waveform, Subtitles Track, Voice Track, Cute Talking Mascot, Dual/Split Clipping, Text Overlays និង Ducking សំឡេងដើម។
+   - **Full-Page Settings (`SettingsPanel`):** គ្រប់គ្រង API Keys (Groq & Gemini), លៃតម្រូវពណ៌ Theme ផ្ទាល់ខ្លួន (Custom UI Colors), សម្អាតទិន្នន័យបណ្តោះអាសន្ន (`storage_cleaner.py`) និងដំឡើង VoxCPM។
+   - **Wheel Scroll Guard:** ការពារការ Scroll Mouse លើ UI Panel កុំឱ្យរំកិលតម្លៃ Slider ឬ Speed ដោយអចេតនា។
+   - **Export ឆ្លាតវៃ (`studio_export.py` & `export_jobs.py`):** រក្សាឈ្មោះឯកសារដើម (`<source_name>_ai.mp4`), Burn Subtitles (`subtitle_renderer.py`), Animate Mascot តាមកម្រិតសំឡេង និងល្បឿន Export លឿនជាមួយ Progress Bar %។
+
+4. **UI/UX Design Reference (Figma):**
+   - រចនាបថពេញលេញលើ Figma (3 Pages: Design Tokens, Editor Workspace, Panels & Flows):
+     https://www.figma.com/design/qEisCm82McaTdayC5Ed1fk
+
+---
+
+## រចនាសម្ព័ន្ធគម្រោង (Architecture)
+
+```text
+suport/
+├── main.py                              # Entrypoint ចម្បង (PySide6 Qt Studio)
+├── run.bat                              # Script សម្រាប់ Run កម្មវិធីលើ Windows
+├── build_exe.py / setup_installer.iss   # បង្កើត .exe និង Windows Installer
+├── PROJECT_STATE.md                     # ឯកសារតាមដានស្ថានភាពគម្រោង (Token-Saver Ledger)
+├── AGENTS.md / GEMINI.md                # ច្បាប់សម្រាប់ AI Agent & Handoff Protocol
+├── .agents/skills/aivs-project-context/ # Skill សម្រាប់រក្សាទុក Context និង Update State
 ├── src/
-│   ├── __version__.py          # លេខកំណែ, Bundle ID, Publisher (កន្លែងតែមួយ)
-│   ├── smoke_test.py           # ការត្រួតពិនិត្យខ្លួនឯង (Headless self-check)
-│   ├── core/
-│   │   ├── paths.py            # ទីតាំង Folder ទាំងអស់ (User data, Logs, Cache, Assets)
-│   │   ├── config.py           # Configuration Management (config.json)
-│   │   ├── constants.py        # Default Settings, Endpoints, Voice Metadata
-│   │   ├── logger.py           # Structured Logging (app.log)
-│   │   ├── project_manager.py  # Project Library
-│   │   └── voice_manager.py    # Voice Profiles
+│   ├── core/config.py                   # រក្សាទុក Config ក្នុង %LOCALAPPDATA%\AIVideoStudio\
+│   ├── utils/
+│   │   ├── prompt_planner.py            # Stage 1 Smart Prompt + Explicit Timestamp Pinning
+│   │   ├── script_utils.py              # Stage 2 Prompt Builder + 3-Layer Zero-Thai Guard
+│   │   └── ffmpeg_utils.py / file_utils.py # FFmpeg duration/probe & file utilities
 │   ├── services/
-│   │   ├── gemini_service.py   # Upload Video -> Gemini Analysis -> Khmer Script
-│   │   ├── vocpm_service.py    # VoxCPM Voice Clone Client
-│   │   ├── voxcpm_engine_installer.py  # ដំឡើង/លុប ម៉ាស៊ីន Voice Clone ពី Settings
-│   │   └── video_processor.py  # FFmpeg Audio Ducking & Video Muxing Pipeline
-│   ├── ui/                     # Theme, Icons, Main Window, Tabs (components/)
-│   └── utils/
-│       ├── platform_utils.py   # ភាពខុសគ្នារវាង Windows / macOS / Linux
-│       ├── ffmpeg_utils.py     # FFmpeg Probing & Binary Locator
-│       └── file_utils.py       # Formatters, Sanitizers, Helpers
-│
-├── VoxCPM/                     # Source របស់ម៉ាស៊ីន Voice Clone + voxcpm_worker.py
-├── packaging/                  # Build Scripts: PyInstaller spec, Inno Setup, macOS sign/DMG
-├── .github/workflows/          # CI (Tests) និង Release (Installer Windows + macOS)
-├── tests/                      # Unit Tests (pytest)
-├── docs/BUILDING.md            # ការណែនាំលម្អិតពី Build / Release (English)
-└── legacy/, scripts/legacy/    # Build Scripts ចាស់ (រក្សាទុកសម្រាប់ជាឯកសារយោងប៉ុណ្ណោះ)
+│   │   ├── groq_service.py              # Groq Vision OCR + Timed Khmer Script Generator
+│   │   ├── gemini_service.py            # Gemini Vision + Script Fallback
+│   │   ├── vocpm_service.py             # Edge Neural TTS WS Pool & VoxCPM Daemon
+│   │   ├── media_indexer.py             # Waveform, Thumbnails & Safe Windows File Replace
+│   │   ├── studio_export.py             # MP4 Render, Subtitle Burn & Mascot Overlay Mix
+│   │   └── storage_cleaner.py           # Cache & Temp Render Cleanup
+│   └── ui_qt/
+│       ├── app.py / editor_window.py    # PySide6 Studio Shell, Timeline & Dock Navigation
+│       ├── wheel_guard.py / widgets.py  # Custom Widgets, WheelScrollGuard & Theme Engine
+│       └── panels/                      # Media, AI, Voice, Edit, Export, Full-Page Settings
+└── tests/                               # Pytest Unit & Headless Qt UI Verification Suite
 ```
 
 ---
 
-### ដំណើរការការងារ (Workflow Pipeline)
+## របៀបដំណើរការ និង Test (Quick Start & Testing)
 
-```
-[ជ្រើសរើស Video + បញ្ចូល Goal] 
-          │
-          ▼
-[Gemini 2.5 Video Analysis] ────► វិភាគសកម្មភាពលើអេក្រង់វីដេអូ រួចសរសេរ Script ខ្មែរតាម Timecode
-          │
-          ▼
-[Script Review & Editor] ────────► អ្នកប្រើប្រាស់អាចពិនិត្យ ឬកែសម្រួលអក្សរខ្មែរមុននឹងផលិតសំឡេង
-          │
-          ▼
-[VoCPM Khmer TTS API] ──────────► បម្លែង Script ទៅជាសំឡេង ពិសិដ្ឋ (ប្រុស) ឬ ស្រីមុំ (ស្រី)
-          │
-          ▼
-[FFmpeg Audio Ducking & Muxing] ─► បន្ថយសំឡេងដើម (Ducking) និងបញ្ចូលសំឡេងអត្ថាធិប្បាយទៅក្នុងវីដេអូ
-          │
-          ▼
-[Output Video សម្រេច] ────────────► ទទួលបាន Video ដែលមានសំឡេងអត្ថាធិប្បាយយ៉ាងពិរោះ និងត្រឹមត្រូវ!
-```
-
----
-
-### ការដំឡើងកម្មវិធី (Install)
-
-ទាញយក Installer ពីទំព័រ [Releases](https://github.com/moeun-samet/AIVideoStudio/releases)៖
-
-- **Windows 10/11 (x64):** `AIVideoStudio-Setup-<version>-x64.exe` → ចុច Next រហូតដល់ចប់ (មិនត្រូវការសិទ្ធិ Admin)។ កម្មវិធីនឹងមាននៅក្នុង Start Menu។
-- **macOS (Apple Silicon):** បើក `AIVideoStudio-<version>-arm64.dmg` → អូស **AI Video Studio** ចូលទៅក្នុង **Applications**។
-  - បើ macOS ប្រាប់ថា "cannot be opened" (Build មិនទាន់មាន Developer ID)៖ ចុច Right-click លើកម្មវិធី → **Open** ម្តងដំបូង។
-
----
-
-### ដំណើរការពី Source (Run from Source)
-
-ត្រូវការ **Python 3.12**។
-
-**Windows**
+### 1. ដំណើរការកម្មវិធី (Run Application)
 ```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python main.py        # ឬចុច double-click លើ run.bat
+.\run.bat
+```
+ឬ Run ដោយផ្ទាល់តាម Python:
+```powershell
+python main.py
 ```
 
-**macOS**
-```bash
-python3.12 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python main.py
+### 2. ដំណើរការ Automated Tests (Windows PowerShell 5.1)
+```powershell
+$env:QT_QPA_PLATFORM="offscreen"; python -m pytest tests/test_qt_ai_voice_panels.py tests/test_qt_shell.py tests/test_qt_app.py tests/test_qt_theme.py tests/test_core_timecode.py tests/test_studio_export.py tests/test_tts_engine.py -q
 ```
 
-ត្រួតពិនិត្យ៖ `python -m pytest -q` (Unit Tests) និង `python main.py --smoke-test` (ពិនិត្យខ្លួនឯងដោយមិនបើកផ្ទាំង, បង្ហាញលទ្ធផលជា JSON)។
+### 3. Build Windows Executable & Installer
+```powershell
+python build_exe.py
+```
+ឯកសារ Setup (`AIVideoStudio_Setup.exe`) ត្រូវបានបង្កើតតាម `setup_installer.iss` (ត្រូវ Build ពេលត្រូវការ Deploy)។
 
 ---
 
-### បង្កើត Installer (Build)
+## សុវត្ថិភាព និងទីតាំងរក្សាទុកទិន្នន័យ (Security & Local Storage)
 
-| ប្រព័ន្ធ | Command | លទ្ធផល |
-|---|---|---|
-| Windows (ត្រូវការ [Inno Setup 6](https://jrsoftware.org/isdl.php)) | `powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1` | `dist\AIVideoStudio-Setup-<version>-x64.exe` |
-| macOS (ត្រូវការ Xcode Command Line Tools) | `bash packaging/build_macos.sh` | `dist/AIVideoStudio-<version>-arm64.dmg` |
-
-Script ទាំងពីរនឹង៖
-- រត់ Tests;
-- Build ដោយ PyInstaller;
-- ពិនិត្យថាមិនមាន `config.json` ឬ API Key ជាប់ក្នុង Build;
-- សាកល្បងកម្មវិធីដែលបាន Build;
-- បង្កើត Installer។
-
-ព័ត៌មានលម្អិត (Signing, Notarization, Environment Variables)៖ សូមមើល [docs/BUILDING.md](docs/BUILDING.md)។
-
-### ការចេញផ្សាយ (Release)
-
-1. ប្តូរលេខកំណែ `__version__` ក្នុង `src/__version__.py` រួច Commit។
-2. បង្កើត Tag ហើយ Push៖ `git tag v1.0.1 && git push origin v1.0.1`
-3. GitHub Actions (`release.yml`) នឹង Build និងសាកល្បងដំឡើង Installer ទាំង Windows និង macOS ដោយស្វ័យប្រវត្តិ។ បន្ទាប់មក វាបង្កើត GitHub Release ដែលមាន Installer ទាំងពីរ និង `SHA256SUMS.txt`។
-
-**Code Signing (ស្រេចចិត្ត)៖**
-- បន្ថែម Secrets ក្នុង GitHub → Settings → Secrets and variables → Actions៖
-  - **macOS:** `MAC_CERT_P12_BASE64`, `MAC_CERT_PASSWORD`, `MAC_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`
-  - **Windows:** `WIN_CERT_PFX_BASE64` និង `WIN_CERT_PASSWORD` (ឬ `WIN_SIGN_CMD`)
-- បើគ្មាន Secrets ទាំងនេះ Build នៅតែដំណើរការ ប៉ុន្តែគ្មាន Signature។
-
----
-
-### ទីតាំងទិន្នន័យអ្នកប្រើ (Where User Data Lives)
-
-កម្មវិធីមិនសរសេរអ្វីចូលក្នុង Folder កម្មវិធីទេ។ ការកំណត់ API Keys, Voice Profiles, សំឡេង Clone និង Projects ត្រូវបានរក្សាទុកនៅ៖
-
-| | Windows | macOS |
-|---|---|---|
-| ការកំណត់ & ទិន្នន័យ | `%LOCALAPPDATA%\AIVideoStudio\` | `~/Library/Application Support/AIVideoStudio/` |
-| Logs | `%LOCALAPPDATA%\AIVideoStudio\Logs\` | `~/Library/Logs/AIVideoStudio/` |
-| Cache | `%LOCALAPPDATA%\AIVideoStudio\Cache\` | `~/Library/Caches/AIVideoStudio/` |
-| វីដេអូដែលនាំចេញ (ប្តូរបានក្នុង Settings) | `Videos\AI Video Studio` | `~/Movies/AI Video Studio` |
-
-- **ការផ្ទេរពីកំណែចាស់:** នៅពេលបើកលើកដំបូង កម្មវិធីនឹង **ចម្លង** (មិនមែនផ្លាស់ទី) `config.json`, `voice_profiles.json` និង `data/projects.json` ពី Folder ចាស់មកទីតាំងថ្មីដោយស្វ័យប្រវត្តិ។
-- **Portable Mode:** ដាក់ឯកសារទទេឈ្មោះ `portable.flag` នៅក្បែរកម្មវិធី (ឬកំណត់ `AIVS_PORTABLE=1`)។ ពេលនោះ ទិន្នន័យទាំងអស់នឹងនៅក្បែរកម្មវិធីដូចកំណែចាស់។
-
-**កំណត់កម្មវិធីឡើងវិញ (Reset):**
-1. បិទកម្មវិធី។
-2. លុប Folder ទិន្នន័យខាងលើ៖
-   - **Windows:** `%LOCALAPPDATA%\AIVideoStudio`
-   - **macOS:** `~/Library/Application Support/AIVideoStudio`, `~/Library/Caches/AIVideoStudio` និង `~/Library/Logs/AIVideoStudio`
-3. បើកកម្មវិធីម្តងទៀត។ វីដេអូដែលបាននាំចេញរួច មិនត្រូវបានលុបទេ។
-
----
-
-### ម៉ាស៊ីន Voice Clone (VoxCPM, ស្រេចចិត្ត)
-
-Installer មិនរួមបញ្ចូល PyTorch ទេ ដើម្បីឱ្យ Installer តូច។
-
-**របៀបដំឡើង:**
-1. ទៅកាន់ **Settings → សំឡេង & ល្បឿន → ម៉ាស៊ីន Voice Clone**។
-2. ចុច **ដំឡើង Voice Clone Engine**។
-3. កម្មវិធីនឹងដំឡើង Python ឯកជន និង PyTorch ដោយស្វ័យប្រវត្តិ៖
-   - **Windows:** ប្រើ CUDA បើមាន NVIDIA GPU
-   - **macOS:** ប្រើ GPU របស់ Apple Silicon (MPS)
-   - បើគ្មាន GPU ទេ វាប្រើ CPU
-
-**ទំហំ:**
-- ប្រហែល 1.4 GB នៅលើ Mac (Windows ជាមួយ CUDA ធំជាងនេះ)។
-- លើកដំបូងដែលប្រើ Voice Clone កម្មវិធីនឹងទាញយក Model (~2.5 GB) បន្ថែម។
-
-**របៀបលុប:** ចុច **លុប Engine ចេញ** ដើម្បីលុបតែម៉ាស៊ីន Voice Clone ប៉ុណ្ណោះ។ សំឡេង និងការកំណត់របស់អ្នកមិនត្រូវបានលុបទេ។
+- **API Keys & User Settings** (`config.json`, `voice_profiles.json`) ត្រូវរក្សាទុកក្នុង `%LOCALAPPDATA%\AIVideoStudio\` ដោយស្វ័យប្រវត្តិ និងត្រូវបាន **Gitignore** ទាំងស្រុង — **ហាម Commit API Key ចូល Repository ជាដាច់ខាត**។
+- **Projects & Temp Cache** ក៏រក្សាទុកក្នុង AppData ដើម្បីរក្សាថតកូដឱ្យស្អាត និងអាចលុបសម្អាតពីក្នុង **Settings → Storage Cleaner**។

@@ -1,0 +1,83 @@
+# AI Video Studio (`AIVideoStudio`) — Project State Ledger
+
+> **Token-Saver Rule for AI Agents & Developers:** Read this file FIRST (~5 KB) instead of scanning the entire repository.
+> **Mandatory Update Rule:** BEFORE finishing ANY task (even a small fix, even if the user did not ask or said not to touch extra files), you MUST update the **Last Updated**, **Done / Current Milestones**, and **Session Log** sections below with what you changed, tested, and committed.
+
+---
+
+## 1. Snapshot (Current Progress)
+
+- **Project Name:** AI Video Studio (Khmer AI Screen-Recording Voiceover & Studio Editor)
+- **Active Architecture:** PySide6 Qt Timeline Editor (`src/ui_qt/`) — legacy CustomTkinter (`src/ui/`) is deprecated
+- **Primary Branches:** `develop` (active work) & `main` (merged production baseline) — **NEVER delete remote branches**
+- **Figma UI/UX Source of Truth:** https://www.figma.com/design/qEisCm82McaTdayC5Ed1fk (3 pages: Design Tokens, Editor Workspace, Panels & Flows)
+- **Default TTS Engine:** Microsoft Edge Neural TTS (`km-KH-SreymomNeural`, `km-KH-PisethNeural`) via `src/services/vocpm_service.py`
+- **Optional Voice Cloning:** Local VoxCPM daemon (`VoxCPM/` + Setting panel installer)
+
+---
+
+## 2. Fast Module Map (`Where Everything Lives`)
+
+| Path | Responsibility |
+| :--- | :--- |
+| `main.py` | App entrypoint; launches PySide6 Qt Studio (`src/ui_qt/app.py`) |
+| `src/core/config.py` | Persistent user config (`%LOCALAPPDATA%\AIVideoStudio\config.json` — gitignored) |
+| `src/utils/prompt_planner.py` | **Stage 1 Smart Prompt**: typo repair, dedup, Khmer/ASCII explicit timestamp cue extraction (`extract_explicit_timestamp_cues`), and multi-genre sequence planning |
+| `src/utils/script_utils.py` | **Stage 2 Script Builder & Guard**: multi-genre Khmer prompts, explicit timestamp pin enforcement, 3-layer Zero-Thai/Foreign-script sanitizer (`_FOREIGN_SCRIPT_RE`, `sanitize_khmer_only`) |
+| `src/services/groq_service.py` | Groq Vision + LLM screen OCR & timed script generation (uses `prompt_planner` + `script_utils`) |
+| `src/services/gemini_service.py` | Gemini Vision + LLM script generation fallback |
+| `src/services/vocpm_service.py` | Edge Neural TTS (`edge-tts` WS + async pool) & VoxCPM daemon bridge (no Google Translate audio mixing) |
+| `src/services/media_indexer.py` | FFmpeg clip probing, thumbnails, waveform peaks (`_safe_replace` Windows retry) |
+| `src/services/studio_export.py` | Final MP4 rendering (`export_jobs.py`), subtitle burn-in (`subtitle_renderer.py`), cute mascot sync, ducked audio mix (`narration_mixer.py`) |
+| `src/services/storage_cleaner.py` | Cleanup cache/temp renders (`%LOCALAPPDATA%\AIVideoStudio\`) |
+| `src/ui_qt/editor_window.py` | Main Qt Editor shell, timeline playback, dockable panels, Full-Page Settings navigation, Smart Prompt preview, export naming (`<source_stem>_ai.mp4`) |
+| `src/ui_qt/panels/ai.py` | Goal & Video Purpose presets, Smart Prompt toggle + Preview Plan card, AI script controls |
+| `src/ui_qt/panels/voice.py` | Khmer Neural voice selector, speed slider, Clone tab & sample preview |
+| `src/ui_qt/panels/settings.py` | Full-Page Settings view: API keys (Groq/Gemini), custom UI theme colors, storage cleaner, VoxCPM installer |
+| `src/ui_qt/wheel_guard.py` & `widgets.py` | Shared Qt controls + global `WheelScrollGuard` (blocks accidental slider/combo wheel changes) |
+| `tests/` | Automated PySide6 + unit tests (`QT_QPA_PLATFORM=offscreen`) |
+
+---
+
+## 3. Non-Negotiable Code & UI Invariants
+
+1. **Zero Emojis in UI Code:** `src/ui_qt/` and `src/ui/` must contain **zero Unicode emojis**. Use vector icons / Qt styles (`tests/` checks this).
+2. **Qt Mnemonic Escaping:** Always write `&&` in `QPushButton`, `QCheckBox`, or segmented control labels when displaying literal `&`.
+3. **Zero Foreign Script Leakage (Zero-Thai Guard):** Generated Khmer scripts/subtitles MUST pass `sanitize_khmer_only` with zero Thai (`\u0e00-\u0e7f`), Lao, or stray non-Khmer CJK characters.
+4. **Universal Prompt & Timestamp Compliance:** Any prompt type (Tutorial, Sharing, Storytelling, Review, News, Comedy, etc.) + explicit time windows (`00:00 - 00:15`, Khmer numerals `០-៩`, `នាទី X ដល់ Y`, `វិនាទីទី X`) must be extracted by `extract_explicit_timestamp_cues()` (`pinned=True`) and strictly followed by Stage 2 script generation.
+5. **Pure Edge Neural TTS:** Never silently mix Google Translate fallback audio into `km-KH-SreymomNeural` / `km-KH-PisethNeural` outputs.
+6. **Wheel Safety:** Wrap interactive sliders/spinboxes/combos in `WheelScrollGuard` so scrolling panels never changes values accidentally.
+7. **Windows / Security Hygiene:** Shell here is PowerShell 5.1 (use `;`, NOT `&&`). Never commit `%LOCALAPPDATA%\AIVideoStudio\config.json`, API keys, or `*.exe` installers.
+
+---
+
+## 4. Standard Commands (Windows PowerShell 5.1)
+
+```powershell
+# Run app locally
+.\run.bat
+
+# Run fast core test suite
+$env:QT_QPA_PLATFORM="offscreen"; python -m pytest tests/test_qt_ai_voice_panels.py tests/test_qt_shell.py tests/test_qt_app.py tests/test_qt_theme.py tests/test_core_timecode.py tests/test_studio_export.py tests/test_tts_engine.py -q
+
+# Build EXE / Installer (only when user requests deployment)
+python build_exe.py
+```
+
+---
+
+## 5. Session Log (Append-Only — Add Newest Entry at Top)
+
+### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
+- **Completed:**
+  - Added deterministic explicit timestamp cue extractor (`extract_explicit_timestamp_cues`) supporting ASCII & Khmer numerals (`០-៩`), ranges (`00:00 - 00:15`, `នាទី X ដល់ Y`), single anchors (`វិនាទីទី X`, `at HH:MM:SS`), and smooth gap filling across any video genre in `src/utils/prompt_planner.py`.
+  - Updated `src/utils/script_utils.py` (`build_khmer_script_prompts`) to inject `EXPLICIT TIMESTAMP COMMANDS ACTIVE` pinned constraints when timestamp pins are present.
+  - Added unit tests in `tests/test_qt_ai_voice_panels.py` (`test_explicit_timestamp_and_multi_genre_prompt_cues`), verified live timestamped Khmer script generation on `dbfree.mp4` (`HAS_TIMESTAMP_PINS: True`, `SEGMENTS_COUNT: 10`, `FOREIGN: []`), checked zero UI emojis (`EMOJI_HITS: []`), and passed `226 passed` across Qt UI, Timecode, Export, and TTS tests.
+  - Created persistent AI handoff system (`PROJECT_STATE.md`, `AGENTS.md`, `GEMINI.md`, `.agents/skills/aivs-project-context/SKILL.md`) and updated `README.md`.
+  - Merged `develop` -> `main` cleanly.
+- **Next Suggested Focus (when user asks):** Build & deploy updated Windows installer (`AIVideoStudio_Setup.exe`) once user confirms release testing, or expand interactive timeline trim/multi-clip editing per Figma design.
+
+### Earlier Verified Milestones (Already on `develop`)
+- `aa5910f`: Implemented 2-Stage Smart Prompt Planner (typo repair, deduplication, sequence preview card in `AiPanel.smart_card`) + verified live on `dbfree.mp4`.
+- Figma UI/UX complete (`qEisCm82McaTdayC5Ed1fk` — 3 pages, 854 nodes).
+- `cd1d1ef`: Goal-first script structure + static-screen explanation windows, 3-layer zero-Thai guard, `<source>_ai.mp4` export stem, global `WheelScrollGuard`, full-page `SettingsPanel`, Edge TTS websocket resilience, `media_indexer` safe Windows file replace.

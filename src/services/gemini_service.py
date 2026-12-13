@@ -13,7 +13,13 @@ from google.genai import types
 from src.utils.platform_utils import no_window_flags
 from src.core.logger import app_logger
 from src.core.exceptions import GeminiServiceError, ConfigurationError
-from src.utils.script_utils import build_khmer_script_prompts, polish_script_data
+from src.utils.script_utils import (
+    build_khmer_purity_repair_prompt,
+    build_khmer_script_prompts,
+    find_foreign_script_chars,
+    polish_script_data,
+    script_has_foreign_chars,
+)
 
 class GeminiVideoAnalyzer:
     """Service to upload video to Gemini, analyze content, and generate Khmer voiceover scripts."""
@@ -31,6 +37,9 @@ class GeminiVideoAnalyzer:
         user_goal: str,
         tone: str = "បង្រៀន / អប់រំ (Educational & Step-by-Step)",
         voice_gender: str = "neutral",
+        speech_speed: float = 1.0,
+        smart_prompt: bool = True,
+        plan_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         progress_cb: Optional[Callable[[str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None
     ) -> Dict[str, Any]:
@@ -118,7 +127,19 @@ class GeminiVideoAnalyzer:
             if cancel_check and cancel_check():
                 raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
 
-            notify("វីដេអូរួចរាល់! Gemini កំពុងយល់សកម្មភាព និងរៀបរៀង Script តាមទម្រង់សំឡេង...")
+            notify("វីដេអូរួចរាល់! កំពុងរៀបចំលំដាប់ Prompt និងសាច់រឿងតាមទម្រង់សំឡេង...")
+
+            prompt_plan: Optional[Dict[str, Any]] = None
+            if smart_prompt and user_goal.strip():
+                from src.utils.prompt_planner import plan_smart_prompt
+                prompt_plan = plan_smart_prompt(
+                    raw_goal=user_goal,
+                    video_duration_sec=v_dur,
+                    tone=tone,
+                    gemini_api_key=self.api_key,
+                )
+                if plan_cb and prompt_plan:
+                    plan_cb(prompt_plan)
 
             system_instruction, prompt = build_khmer_script_prompts(
                 user_goal=user_goal,
@@ -126,14 +147,17 @@ class GeminiVideoAnalyzer:
                 tone=tone,
                 voice_gender=voice_gender,
                 has_video=True,
+                speech_speed=speech_speed,
+                prompt_plan=prompt_plan,
             )
 
             # Use proven low-latency Flash models first (skip high-503 candidates unless needed)
             priority_models = [
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+                "gemini-2.5-flash-lite",
                 "gemini-3.5-flash",
-                "gemini-3.5-flash-lite",
                 self.model_name,
-                "gemini-3.6-flash",
             ]
             candidate_gemini_models = []
             for pm in priority_models:
@@ -183,7 +207,50 @@ class GeminiVideoAnalyzer:
                     cleaned = re.sub(r"^```(?:json)?\s*", "", raw_text, flags=re.MULTILINE)
                     cleaned = re.sub(r"\s*```$", "", cleaned, flags=re.MULTILINE)
                     parsed = json.loads(cleaned)
-                return polish_script_data(parsed, v_dur)
+
+                # Layer 2 Khmer-purity auto-repair if any Thai/foreign glyphs slipped in
+                if isinstance(parsed, dict) and script_has_foreign_chars(parsed):
+                    bad_map: Dict[str, str] = {}
+                    for k in ("title", "summary"):
+                        if isinstance(parsed.get(k), str) and find_foreign_script_chars(parsed[k]):
+                            bad_map[k] = parsed[k]
+                    segs = parsed.get("segments") or []
+                    for idx, seg in enumerate(segs):
+                        if isinstance(seg, dict) and find_foreign_script_chars(seg.get("text", "")):
+                            bad_map[f"seg_{idx}"] = str(seg.get("text", ""))
+                    if bad_map:
+                        app_logger.warning(f"Detected Thai/foreign script in {len(bad_map)} Gemini fields; running Khmer-purity repair...")
+                        notify("កំពុងត្រួតពិនិត្យ និងកែអក្សរខ្មែរសុទ្ធ ១០០% (គ្មានអក្សរថៃ)...")
+                        sys_r, usr_r = build_khmer_purity_repair_prompt(bad_map)
+                        try:
+                            rep_resp = self.client.models.generate_content(
+                                model=model_id,
+                                contents=[usr_r],
+                                config=types.GenerateContentConfig(
+                                    system_instruction=sys_r,
+                                    response_mime_type="application/json",
+                                    temperature=0.2,
+                                ),
+                            )
+                            rt = (rep_resp.text or "").strip()
+                            rt = re.sub(r"^```(?:json)?\s*", "", rt, flags=re.MULTILINE)
+                            rt = re.sub(r"\s*```$", "", rt, flags=re.MULTILINE)
+                            fixed = json.loads(rt)
+                            if isinstance(fixed, dict):
+                                for k in ("title", "summary"):
+                                    if isinstance(fixed.get(k), str) and fixed[k].strip():
+                                        parsed[k] = fixed[k].strip()
+                                for idx, seg in enumerate(segs):
+                                    fk = f"seg_{idx}"
+                                    if isinstance(fixed.get(fk), str) and fixed[fk].strip():
+                                        seg["text"] = fixed[fk].strip()
+                        except Exception as rep_err:
+                            app_logger.debug(f"Gemini Khmer-purity repair note: {rep_err}")
+
+                out = polish_script_data(parsed, v_dur)
+                if prompt_plan:
+                    out["prompt_plan"] = prompt_plan
+                return out
 
             for current_model in candidate_gemini_models:
                 if cancel_check and cancel_check():

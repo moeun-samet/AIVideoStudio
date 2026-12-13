@@ -33,19 +33,24 @@ class KhmerTextEdit(QTextEdit):
     def __init__(self, text: str = "", parent: Optional[QWidget] = None,
                  px: int = tokens.TYPE_SIZE["inspector"]):
         super().__init__(parent)
+        self._px = px
         self.setObjectName("KhmerTextEdit")
         self.setFont(fonts.km_font(px))
         self.setTabChangesFocus(True)
         self.setAcceptRichText(False)          # pasted HTML arrives as plain text
         self.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         # the app stylesheet sets a 13 px font on text inputs; the size must come from QSS too
+        self.retheme()
+        self.document().contentsChanged.connect(self._on_change)
+        self.set_text(text)
+
+    def retheme(self) -> None:
+        px = self._px
         self.setStyleSheet(
             f"#KhmerTextEdit {{ background: {C('bg.input')}; color: {C('text.primary')}; font-size: {px}px;"
             f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
             f" padding: 8px 10px; selection-background-color: {C('accent.soft.bg')}; }}"
             f"#KhmerTextEdit:focus {{ border-color: {C('accent')}; }}")
-        self.document().contentsChanged.connect(self._on_change)
-        self.set_text(text)
 
     def set_text(self, text: str) -> None:
         """Replace the content without emitting `edited`; the undo history starts again."""

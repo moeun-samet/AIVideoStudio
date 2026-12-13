@@ -114,14 +114,28 @@ class TimelineView(QGraphicsView):
         self.setScene(QGraphicsScene(self))
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.MinimalViewportUpdate)
         self.setBackgroundBrush(qcolor("bg.timeline"))
         self.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        self.setMouseTracking(False)
+        self.setMouseTracking(True)
         self.setAccessibleName("Timeline")
         self.dragging = False
+        self._drag_mode = ""          # "scrub" | "move" | "trim_l" | "trim_r"
+        self._drag_item: Optional[I.ClipItem] = None
+        self._drag_start_x = 0.0
+        self._drag_orig_x0 = 0.0
+        self._drag_orig_x1 = 0.0
+        self._moved_far = False
+
+    def _hit_clip(self, scene_pt: QPointF) -> Optional[I.ClipItem]:
+        for it in reversed(self.area.clip_items):
+            if isinstance(it, I.OverflowTailItem):
+                continue
+            if it.rect().contains(scene_pt):
+                return it
+        return None
 
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
         painter.fillRect(rect, qcolor("bg.timeline"))
@@ -141,7 +155,52 @@ class TimelineView(QGraphicsView):
             painter.restore()
 
     def mousePressEvent(self, e) -> None:
-        if e.button() == Qt.MouseButton.LeftButton and not self.area.model.empty:
+        if self.area.model.empty:
+            return super().mousePressEvent(e)
+        scene_pt = self.mapToScene(e.position().toPoint())
+        hit = self._hit_clip(scene_pt)
+        if e.button() == Qt.MouseButton.RightButton:
+            if hit is not None:
+                self.area.select_clip(hit.kind, hit.clip_key)
+            self.area.seek_to_view_x(e.position().x())
+            self.area.contextActionRequested.emit(
+                hit.kind if hit else "",
+                hit.clip_key if hit else "",
+                self.mapToGlobal(e.position().toPoint()),
+            )
+            e.accept()
+            return
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_x = scene_pt.x()
+            self._moved_far = False
+            if hit is not None:
+                self.area.select_clip(hit.kind, hit.clip_key)
+                r = hit.rect()
+                edge_pad = 7.0
+                if hit.kind == "video" and r.width() > 24 and abs(scene_pt.x() - r.left()) <= edge_pad:
+                    self._drag_mode = "trim_l"
+                    self._drag_item = hit
+                    self._drag_orig_x0, self._drag_orig_x1 = hit.x0, hit.x1
+                    self.setCursor(Qt.CursorShape.SizeHorCursor)
+                    e.accept()
+                    return
+                if hit.kind == "video" and r.width() > 24 and abs(scene_pt.x() - r.right()) <= edge_pad:
+                    self._drag_mode = "trim_r"
+                    self._drag_item = hit
+                    self._drag_orig_x0, self._drag_orig_x1 = hit.x0, hit.x1
+                    self.setCursor(Qt.CursorShape.SizeHorCursor)
+                    e.accept()
+                    return
+                if hit.kind in ("video", "voice"):
+                    self._drag_mode = "move"
+                    self._drag_item = hit
+                    self._drag_orig_x0, self._drag_orig_x1 = hit.x0, hit.x1
+                    self.area.seek_to_view_x(e.position().x())
+                    e.accept()
+                    return
+            else:
+                self.area.select_clip("", "")
+            self._drag_mode = "scrub"
             self.dragging = True
             self.area.seek_to_view_x(e.position().x())
             e.accept()
@@ -149,16 +208,75 @@ class TimelineView(QGraphicsView):
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e) -> None:
-        if self.dragging:
+        scene_pt = self.mapToScene(e.position().toPoint())
+        if self._drag_mode == "scrub" and self.dragging:
             self.area.seek_to_view_x(e.position().x())
             return
+        if self._drag_mode in ("move", "trim_l", "trim_r") and self._drag_item is not None:
+            dx = scene_pt.x() - self._drag_start_x
+            if abs(dx) > 4.0:
+                self._moved_far = True
+            if self._moved_far:
+                if self._drag_mode == "move":
+                    nx0 = max(0.0, self._drag_orig_x0 + dx)
+                    w = self._drag_orig_x1 - self._drag_orig_x0
+                    self._drag_item.place(nx0, nx0 + w)
+                    self._drag_item.update()
+                elif self._drag_mode == "trim_l":
+                    nx0 = max(0.0, min(self._drag_orig_x1 - 12.0, self._drag_orig_x0 + dx))
+                    self._drag_item.place(nx0, self._drag_orig_x1)
+                    self._drag_item.update()
+                elif self._drag_mode == "trim_r":
+                    nx1 = max(self._drag_orig_x0 + 12.0, self._drag_orig_x1 + dx)
+                    self._drag_item.place(self._drag_orig_x0, nx1)
+                    self._drag_item.update()
+            return
+        # Hover cursor feedback for trim handles on video clips
+        if not self.area.model.empty:
+            hit = self._hit_clip(scene_pt)
+            if hit is not None and hit.kind == "video" and hit.rect().width() > 24:
+                r = hit.rect()
+                if abs(scene_pt.x() - r.left()) <= 7.0 or abs(scene_pt.x() - r.right()) <= 7.0:
+                    self.setCursor(Qt.CursorShape.SizeHorCursor)
+                    return
+            self.setCursor(Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e) -> None:
-        if self.dragging:
+        if self._drag_mode == "scrub" and self.dragging:
             self.dragging = False
+            self._drag_mode = ""
             self.area.scrubEnded.emit(self.area.playhead_us)
+            return super().mouseReleaseEvent(e)
+        if self._drag_mode in ("move", "trim_l", "trim_r") and self._drag_item is not None:
+            mode = self._drag_mode
+            item = self._drag_item
+            moved = self._moved_far
+            self._drag_mode = ""
+            self._drag_item = None
+            self._moved_far = False
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            if moved:
+                if mode == "move":
+                    new_start_us = scale.us_for(item.x0, self.area.pps)
+                    self.area.clipMoved.emit(item.kind, item.clip_key, max(0, new_start_us))
+                elif mode == "trim_l":
+                    delta_us = scale.us_for(item.x0, self.area.pps) - scale.us_for(self._drag_orig_x0, self.area.pps)
+                    self.area.videoTrimmed.emit(item.clip_key, "in", delta_us)
+                elif mode == "trim_r":
+                    delta_us = scale.us_for(item.x1, self.area.pps) - scale.us_for(self._drag_orig_x1, self.area.pps)
+                    self.area.videoTrimmed.emit(item.clip_key, "out", delta_us)
+            else:
+                self.area.scrubEnded.emit(self.area.playhead_us)
+            return
         super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not self.area.model.empty:
+            self.area.deleteSelectedRequested.emit()
+            e.accept()
+            return
+        super().keyPressEvent(e)
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
@@ -179,15 +297,23 @@ class TimelineView(QGraphicsView):
 
 class TimelineArea(QWidget):
     """Ruler + lanes. `pps` is the zoom in pixels per second."""
-    seekRequested = Signal(int)       # µs, after the playhead moved here
-    scrubEnded = Signal(int)          # µs, the mouse released after a click or drag seek
-    zoomChanged = Signal(float)       # pixels per second
+    seekRequested = Signal(int)                # µs, after the playhead moved here
+    scrubEnded = Signal(int)                   # µs, the mouse released after a click or drag seek
+    zoomChanged = Signal(float)                # pixels per second
+    selectionChanged = Signal(str, str)        # (kind, clip_or_seg_id)
+    clipMoved = Signal(str, str, int)          # (kind, clip_id, new_start_us)
+    videoTrimmed = Signal(str, str, int)       # (clip_id, "in"|"out", delta_us)
+    deleteSelectedRequested = Signal()
+    contextActionRequested = Signal(str, str, object)  # (kind, clip_id, global_QPoint)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.model = model.build(None)
         self.assets = None              # media_assets.MediaAssets: thumbnails and waveforms
         self.media: dict = {}
+        self._orig_muted = False
+        self.selected_kind = ""
+        self.selected_id = ""
         self.pps = scale.pps_for_slider(40)
         self.playhead_us = 0
         self._fitted_once = False
@@ -203,6 +329,14 @@ class TimelineArea(QWidget):
         self.clip_items: List[I.ClipItem] = []
         self.view.horizontalScrollBar().valueChanged.connect(lambda _v: self.ruler.update())
         self.setMinimumWidth(200)
+
+    def select_clip(self, kind: str, clip_key: str) -> None:
+        self.selected_kind = kind
+        self.selected_id = clip_key
+        for it in self.clip_items:
+            it.selected_flag = bool(kind and it.kind == kind and it.clip_key == clip_key)
+            it.update()
+        self.selectionChanged.emit(kind, clip_key)
 
     # ------------------------------------------------------------------ coordinates
     @property
@@ -226,6 +360,7 @@ class TimelineArea(QWidget):
         was_empty = self.model.empty
         self.model = model.build(p)
         self.media = {m.id: m for m in p.media} if p is not None else {}
+        self._orig_muted = bool(p.timeline.track("orig_audio").muted) if p is not None else False
         if self.model.empty:
             self._fitted_once = False
         elif was_empty or not self._fitted_once:
@@ -246,20 +381,30 @@ class TimelineArea(QWidget):
         dy, dh = ROWS["video"]
         oy, oh = ROWS["orig_audio"]
         for s in m.sub:
-            self._add(I.SubClipItem(sy, sh, s), s.start_us, s.end_us)
+            it = self._add(I.SubClipItem(sy, sh, s), s.start_us, s.end_us)
+            it.kind, it.clip_key = "sub", s.segment
+            it.selected_flag = (self.selected_kind == "sub" and self.selected_id == s.segment)
         for v in m.voice:
-            self._add(I.VoiceClipItem(vy, vh, v), v.start_us, v.end_us)
+            it = self._add(I.VoiceClipItem(vy, vh, v), v.start_us, v.end_us)
+            it.kind, it.clip_key = "voice", v.clip_id
+            it.selected_flag = (self.selected_kind == "voice" and self.selected_id == v.clip_id)
             if v.tail_end_us is not None:
                 self._add(I.OverflowTailItem(vy, vh, v), v.end_us, v.tail_end_us).setZValue(1)
         for i, c in enumerate(m.video):
             item = self._add(I.VideoClipItem(dy, dh, c, sprite=self._asset("sprite", c.media)), c.start_us, c.end_us)
+            item.kind, item.clip_key = "video", c.clip_id
+            item.selected_flag = (self.selected_kind == "video" and self.selected_id == c.clip_id)
             # touching video clips keep a 2 px gap between them, as in the design
             item.trim = (1 if i and m.video[i - 1].end_us == c.start_us else 0,
                          1 if i + 1 < len(m.video) and m.video[i + 1].start_us == c.end_us else 0)
         for i, (a, b) in enumerate(m.orig):
             pieces = [I.WavePiece(c.start_us, c.end_us, c.src_in_us, self._asset("peaks", c.media))
                       for c in m.video if a <= c.start_us and c.end_us <= b]
-            self._add(I.OrigAudioItem(oy, oh, m.orig_label, show_label=(i == 0), pieces=pieces), a, b)
+            oi = self._add(
+                I.OrigAudioItem(oy, oh, m.orig_label, show_label=(i == 0), pieces=pieces, muted=self._orig_muted),
+                a, b,
+            )
+            oi.selected_flag = (self.selected_kind == "orig_audio")
         self._relayout()
 
     def _asset(self, kind: str, media_id: str):

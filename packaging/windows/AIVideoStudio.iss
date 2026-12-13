@@ -57,7 +57,7 @@ OutputBaseFilename=AIVideoStudio-Setup-{#AppVersion}-x64
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [InstallDelete]
 ; Upgrades: clear the previous PyInstaller runtime so removed libraries don't linger.

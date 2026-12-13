@@ -16,6 +16,7 @@ No Tk or Qt here: both UIs and the services use this module, and pytest tests it
 from __future__ import annotations
 
 import copy
+import os
 import secrets
 import time
 import unicodedata
@@ -1029,3 +1030,377 @@ def import_media(p: Project, media: Media) -> Project:
     aspect = (q.settings.get("canvas") or {}).get("aspect", "original")
     q.settings["canvas"] = canvas_for(aspect, primary_media(q))
     return check(q)
+
+
+def switch_active_media(p: Project, media_id: str, reset_script: bool = True) -> Project:
+    """Switch the active video track on the timeline to an existing media item.
+    When `reset_script` is True, clears stale scripts, subtitles, voice clips, takes, and
+    last export path so the new video starts completely fresh (undoable via Ctrl+Z)."""
+    _editable(p, "video")
+    q = p.copy()
+    m = q.media_by_id(media_id)
+    if m.status != "ok" or m.duration_us <= 0:
+        raise TimelineError(f"media {media_id!r} cannot be placed on the timeline")
+    q.timeline.video.clips = [
+        VideoClip(id=q.next_id("video_clip"), media=m.id, src_in_us=0, src_out_us=m.duration_us, start_us=0)
+    ]
+    q.timeline.markers = []
+    q.timeline.in_us = None
+    q.timeline.out_us = None
+    if reset_script:
+        q.segments = []
+        q.timeline.voice.clips = []
+        q.timeline.sub.clips = []
+        q.takes = {}
+        q.export.pop("last_output", None)
+    else:
+        resolve_anchors(q)
+    aspect = (q.settings.get("canvas") or {}).get("aspect", "original")
+    q.settings["canvas"] = canvas_for(aspect, m)
+    return check(q)
+
+
+def replace_primary_media(p: Project, media: Media, reset_script: bool = True) -> Project:
+    """Import (or reuse by path) `media` and immediately switch the active timeline video to it."""
+    _editable(p, "video")
+    q = p.copy()
+    m = copy.deepcopy(media)
+    if m.status != "ok" or m.duration_us <= 0:
+        raise TimelineError("វីដេអូថ្មីនេះមិនអាចអានបានទេ។")
+    norm_new = os.path.normcase(os.path.abspath(m.path)) if m.path else ""
+    existing = None
+    if norm_new:
+        for item in q.media:
+            if item.path and os.path.normcase(os.path.abspath(item.path)) == norm_new and item.status == "ok":
+                existing = item
+                break
+    if existing is not None:
+        target_id = existing.id
+    else:
+        m.id = q.next_id("media")
+        q.media.append(m)
+        target_id = m.id
+    return switch_active_media(q, target_id, reset_script=reset_script)
+
+
+def remove_media(p: Project, media_id: str) -> Project:
+    """Remove an inactive media file from the project's media bin."""
+    q = p.copy()
+    q.media_by_id(media_id)
+    if any(c.media == media_id for c in q.timeline.video.clips):
+        raise TimelineError("មិនអាចលុបវីដេអូដែលកំពុងប្រើលើ Timeline បានទេ! សូមប្តូរទៅវីដេអូផ្សេងជាមុនសិន។")
+    q.media = [m for m in q.media if m.id != media_id]
+    for s in q.segments:
+        if s.anchor and s.anchor.media == media_id:
+            s.anchor = None
+    return check(q)
+
+
+def set_generation_settings(
+    p: Project,
+    goal: Optional[str] = None,
+    tone: Optional[str] = None,
+) -> Project:
+    """Update AI script generation metadata (video goal & narration tone)."""
+    q = p.copy()
+    if goal is not None:
+        q.generation["goal"] = unicodedata.normalize("NFC", str(goal))
+    if tone is not None:
+        q.generation["tone"] = str(tone)
+    return q
+
+
+def set_default_voice(
+    p: Project,
+    voice: Optional[Dict[str, Any]] = None,
+    speed: Optional[float] = None,
+    pitch: Optional[str] = None,
+) -> Project:
+    """Update project default voice, speaking speed, and/or pitch."""
+    q = p.copy()
+    if voice is not None:
+        q.settings["default_voice"] = copy.deepcopy(voice)
+    if speed is not None:
+        q.settings["default_speed"] = round(max(0.65, min(1.80, float(speed))), 2)
+    if pitch is not None:
+        q.settings["default_pitch"] = str(pitch)
+    return q
+
+
+def apply_generated_script(
+    p: Project,
+    items: List[Dict[str, Any]],
+    goal: str = "",
+    tone: str = "",
+) -> Project:
+    """Replace script segments + draft voice/subtitle clips from AI-generated [{time, text}]."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    if goal:
+        q.generation["goal"] = unicodedata.normalize("NFC", goal)
+    if tone:
+        q.generation["tone"] = tone
+
+    q.segments = []
+    q.timeline.voice.clips = []
+    q.timeline.sub.clips = []
+
+    parsed: List[Tuple[int, Optional[int], str]] = []
+    for item in items:
+        text = unicodedata.normalize("NFC", str(item.get("text") or "").strip())
+        if not text:
+            continue
+        raw_t = item.get("start_us")
+        if raw_t is not None:
+            t_us = max(0, int(raw_t))
+        else:
+            raw_str = str(item.get("start") or item.get("time") or "00:00").strip()
+            t_us = tc.parse_or(raw_str, 0)
+        end_us: Optional[int] = None
+        if item.get("end_us") is not None:
+            end_us = max(0, int(item["end_us"]))
+        elif item.get("end"):
+            end_us = tc.parse(str(item["end"]).strip())
+        parsed.append((t_us, end_us, text))
+
+    parsed.sort(key=lambda row: row[0])
+    total_len = timeline_length(q)
+
+    # If every segment parsed to 0 (no timestamps provided), spread evenly across the video
+    if len(parsed) > 1 and all(row[0] == 0 for row in parsed):
+        span = total_len if total_len > 0 else len(parsed) * 4_000_000
+        step = max(1_000_000, span // len(parsed))
+        parsed = [(i * step, (i + 1) * step, row[2]) for i, row in enumerate(parsed)]
+
+    for idx, (start_us, parsed_end_us, text) in enumerate(parsed):
+        seg_id = q.next_id("segment")
+        hit = timeline_to_source(q, start_us)
+        if hit is not None:
+            clip, media_id, src = hit
+            anchor = Anchor(media=media_id, src_us=src, clip=clip.id)
+            anchor_mode = "video"
+        else:
+            anchor = None
+            anchor_mode = "free"
+
+        q.segments.append(Segment(id=seg_id, text=text, anchor=anchor))
+        vc_id = q.next_id("voice_clip")
+        q.timeline.voice.clips.append(
+            VoiceClip(id=vc_id, segment=seg_id, start_us=start_us, anchor_mode=anchor_mode)
+        )
+
+        # Use explicit end time if valid, else up to next segment (or +4s / end of video)
+        if parsed_end_us is not None and parsed_end_us > start_us:
+            end_us = parsed_end_us
+        elif idx + 1 < len(parsed) and parsed[idx + 1][0] > start_us:
+            end_us = parsed[idx + 1][0]
+        elif total_len > start_us:
+            end_us = min(total_len, start_us + 4_000_000)
+        else:
+            end_us = start_us + 3_000_000
+        if end_us <= start_us:
+            end_us = start_us + 1_000_000
+
+        sc_id = q.next_id("subtitle_clip")
+        q.timeline.sub.clips.append(
+            SubtitleClip(id=sc_id, segment=seg_id, start_us=start_us, end_us=end_us, linked=True)
+        )
+
+    return check(q)
+
+
+def add_segment(p: Project, text: str = "", start_us: int = 0, dur_us: int = 3_000_000) -> Project:
+    """Append a new script segment with linked voice and subtitle clips."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    start_us = max(0, int(start_us))
+    dur_us = max(500_000, int(dur_us))
+    seg_id = q.next_id("segment")
+    hit = timeline_to_source(q, start_us)
+    if hit is not None:
+        clip, media_id, src = hit
+        anchor = Anchor(media=media_id, src_us=src, clip=clip.id)
+        anchor_mode = "video"
+    else:
+        anchor = None
+        anchor_mode = "free"
+    q.segments.append(Segment(id=seg_id, text=text, anchor=anchor))
+    q.timeline.voice.clips.append(
+        VoiceClip(id=q.next_id("voice_clip"), segment=seg_id, start_us=start_us, anchor_mode=anchor_mode)
+    )
+    q.timeline.sub.clips.append(
+        SubtitleClip(id=q.next_id("subtitle_clip"), segment=seg_id, start_us=start_us,
+                     end_us=start_us + dur_us, linked=True)
+    )
+    return check(q)
+
+
+def update_segment_text(p: Project, segment_id: str, text: str) -> Project:
+    """Edit a segment's Khmer narration text (NFC-normalized)."""
+    q = p.copy()
+    seg = q.segment_by_id(segment_id)
+    seg.text = unicodedata.normalize("NFC", text or "")
+    return check(q)
+
+
+def delete_segment(p: Project, segment_id: str) -> Project:
+    """Remove a segment and its linked voice & subtitle clips."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    q.segment_by_id(segment_id)  # validate existence
+    q.segments = [s for s in q.segments if s.id != segment_id]
+    q.timeline.voice.clips = [c for c in q.timeline.voice.clips if c.segment != segment_id]
+    q.timeline.sub.clips = [c for c in q.timeline.sub.clips if c.segment != segment_id]
+    return check(q)
+
+
+def set_subtitle_style(p: Project, **updates: Any) -> Project:
+    """Update project.subtitle_styles keys (enabled, color, font_size, position, box, karaoke)."""
+    q = p.copy()
+    q.subtitle_styles.update(copy.deepcopy(updates))
+    return q
+
+
+def set_orig_audio(p: Project, muted: Optional[bool] = None, gain: Optional[float] = None) -> Project:
+    """Mute/unmute or adjust original video audio track gain (0.0 .. 1.0)."""
+    q = p.copy()
+    track = q.timeline.track("orig_audio")
+    if muted is not None:
+        track.muted = bool(muted)
+    if gain is not None:
+        track.gain = round(max(0.0, min(1.0, float(gain))), 2)
+    return check(q)
+
+
+def set_track_flags(
+    p: Project,
+    track_id: str,
+    locked: Optional[bool] = None,
+    muted: Optional[bool] = None,
+    hidden: Optional[bool] = None,
+) -> Project:
+    """Toggle lock / mute / hide flags on any timeline track (sub, voice, video, orig_audio)."""
+    q = p.copy()
+    track = q.timeline.track(track_id)
+    if locked is not None:
+        track.locked = bool(locked)
+    if muted is not None:
+        track.muted = bool(muted)
+    if hidden is not None:
+        track.hidden = bool(hidden)
+    return check(q)
+
+
+def default_video_edits() -> Dict[str, Any]:
+    return {
+        "filter": "none",
+        "brightness": 0,
+        "contrast": 0,
+        "saturation": 0,
+        "zoom": 100,
+        "rotate": 0,
+        "flip_h": False,
+        "speed": 1.0,
+        "fade_in": False,
+        "fade_out": False,
+    }
+
+
+def set_video_edits(p: Project, **updates: Any) -> Project:
+    """Update live video color grading / transform / speed settings stored in project.ui['video_edits']."""
+    q = p.copy()
+    cur = default_video_edits()
+    cur.update(copy.deepcopy(q.ui.get("video_edits") or {}))
+    cur.update(copy.deepcopy(updates))
+    q.ui["video_edits"] = cur
+    return q
+
+
+def add_video_overlay(
+    p: Project,
+    text: str,
+    style: str = "headline",
+    color: str = "#FFFFFF",
+    bg: str = "rgba(15,15,22,0.72)",
+    font_size: int = 32,
+    x: float = 0.5,
+    y: float = 0.22,
+) -> Project:
+    """Add a draggable text/badge overlay placed on the video canvas at normalized (x, y)."""
+    q = p.copy()
+    overlays = list(copy.deepcopy(q.ui.get("video_overlays") or []))
+    oid = f"ov_{len(overlays) + 1}_{secrets.token_hex(2)}"
+    overlays.append({
+        "id": oid,
+        "text": unicodedata.normalize("NFC", str(text or "អក្សរថ្មី")),
+        "style": str(style),
+        "color": str(color),
+        "bg": str(bg),
+        "font_size": max(14, min(72, int(font_size))),
+        "x": round(max(0.05, min(0.95, float(x))), 4),
+        "y": round(max(0.05, min(0.95, float(y))), 4),
+    })
+    q.ui["video_overlays"] = overlays
+    return q
+
+
+def update_video_overlay(p: Project, overlay_id: str, **updates: Any) -> Project:
+    """Update position (x, y), text, color, or font_size of a video canvas overlay."""
+    q = p.copy()
+    overlays = list(copy.deepcopy(q.ui.get("video_overlays") or []))
+    for ov in overlays:
+        if ov.get("id") == overlay_id:
+            if "text" in updates:
+                ov["text"] = unicodedata.normalize("NFC", str(updates["text"] or ""))
+            if "x" in updates:
+                ov["x"] = round(max(0.05, min(0.95, float(updates["x"]))), 4)
+            if "y" in updates:
+                ov["y"] = round(max(0.05, min(0.95, float(updates["y"]))), 4)
+            if "color" in updates:
+                ov["color"] = str(updates["color"])
+            if "bg" in updates:
+                ov["bg"] = str(updates["bg"])
+            if "font_size" in updates:
+                ov["font_size"] = max(14, min(72, int(updates["font_size"])))
+            break
+    q.ui["video_overlays"] = overlays
+    return q
+
+
+def delete_video_overlay(p: Project, overlay_id: str) -> Project:
+    """Remove a text/badge overlay from the video canvas."""
+    q = p.copy()
+    overlays = [ov for ov in (q.ui.get("video_overlays") or []) if ov.get("id") != overlay_id]
+    q.ui["video_overlays"] = copy.deepcopy(overlays)
+    return q
+
+
+def default_avatar() -> Dict[str, Any]:
+    return {
+        "enabled": False,
+        "character": "piseth_cute",
+        "shape": "card",        # "card" | "circle"
+        "size": 150,            # 90 .. 240 px reference on 720p canvas
+        "x": 0.84,
+        "y": 0.74,
+        "mic_glow": True,
+    }
+
+
+def set_avatar(p: Project, **updates: Any) -> Project:
+    """Update cute talking studio avatar configuration in project.ui['avatar']."""
+    q = p.copy()
+    cur = default_avatar()
+    cur.update(copy.deepcopy(q.ui.get("avatar") or {}))
+    for k, v in updates.items():
+        if k in ("x", "y"):
+            cur[k] = round(max(0.08, min(0.92, float(v))), 4)
+        elif k == "size":
+            cur[k] = max(60, min(280, int(v)))
+        else:
+            cur[k] = copy.deepcopy(v)
+    q.ui["avatar"] = cur
+    return q

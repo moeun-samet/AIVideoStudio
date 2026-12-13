@@ -10,7 +10,8 @@ HEADLESS = ("offscreen", "minimal")
 
 def create(parent=None) -> Tuple[Optional[object], Optional[object], str]:
     """(controller, view, problem). Headless platforms have no OpenGL: no player, no problem
-    to report. A libmpv that cannot be loaded gives the banner text."""
+    to report. Prefers libmpv when available, and falls back to native QtMultimedia so
+    preview playback works out of the box on Windows."""
     if QGuiApplication.platformName() in HEADLESS:
         return None, None, ""
     from src.ui_qt.player.controller import PlayerController, create_mpv
@@ -18,7 +19,14 @@ def create(parent=None) -> Tuple[Optional[object], Optional[object], str]:
     from src.utils.libmpv import LibmpvMissing
     try:
         mpv = create_mpv()
+        controller = PlayerController(mpv, parent)
+        return controller, MpvView(mpv), ""
     except (LibmpvMissing, OSError):
+        pass
+    try:
+        from src.ui_qt.player.qt_player import QtPlayerController, QtVideoView
+        view = QtVideoView()
+        controller = QtPlayerController(view, parent)
+        return controller, view, ""
+    except Exception:
         return None, None, MISSING_TEXT
-    controller = PlayerController(mpv, parent)
-    return controller, MpvView(mpv), ""

@@ -5,6 +5,8 @@ name: CI
 # On macOS the job also builds our LGPL libmpv and our GPL FFmpeg program (packaging/thirdparty;
 # cached until the pins, scripts or patches change), runs their gates, and runs the tests and
 # the smoke test against them: the player code on our libmpv, export and test media on our FFmpeg.
+# On Windows it builds both in MSYS2 UCRT64 the same way (P1-1b, P1-1c) and runs the gates,
+# the tests and the smoke test against them.
 
 on:
   pull_request:
@@ -44,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/thirdparty-macos/out
-          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', 'packaging/thirdparty/requirements-build.txt') }}
+          key: libmpv-macos-arm64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/macos/**', 'packaging/thirdparty/patches/**', '!packaging/thirdparty/patches/libvpl/**', 'packaging/thirdparty/requirements-build.txt') }}
 
       - name: Build libmpv and the FFmpeg program (macOS)
         if: runner.os == 'macOS' && steps.libmpv-cache.outputs.cache-hit != 'true'
@@ -62,6 +64,80 @@ jobs:
           cat build/thirdparty-macos/out/ffmpeg-build-info.txt
           FF="$PWD/build/thirdparty-macos/out/tools/ffmpeg"
           { echo "AIVS_LIBMPV_DIR=$PWD/build/thirdparty-macos/out/lib"
+            echo "AIVS_FFMPEG=$FF"; echo "AIVS_TEST_FFMPEG=$FF"; } >> "$GITHUB_ENV"
+
+      # Two caches, each saved as soon as its build passes, so a failure in one build does not
+      # throw the other away.
+      - name: Restore libmpv (Windows)
+        if: runner.os == 'Windows'
+        id: win-libmpv
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/thirdparty-windows/out/bin
+            build/thirdparty-windows/out/build-info.txt
+          key: libmpv-windows-x64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/windows/common.sh', 'packaging/thirdparty/windows/build_libmpv.sh', 'packaging/thirdparty/patches/**', '!packaging/thirdparty/patches/libvpl/**') }}
+
+      - name: Restore the FFmpeg program (Windows)
+        if: runner.os == 'Windows'
+        id: win-cli
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/thirdparty-windows/out/tools
+            build/thirdparty-windows/out/ffmpeg-build-info.txt
+          key: ffmpeg-cli-windows-x64-${{ hashFiles('packaging/thirdparty/pins.toml', 'packaging/thirdparty/pins.py', 'packaging/thirdparty/common.sh', 'packaging/thirdparty/windows/common.sh', 'packaging/thirdparty/windows/build_ffmpeg_cli.sh', 'packaging/thirdparty/patches/**') }}
+
+      - name: MSYS2 UCRT64 (Windows, cache miss)
+        if: runner.os == 'Windows' && (steps.win-libmpv.outputs.cache-hit != 'true' || steps.win-cli.outputs.cache-hit != 'true')
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            git make diffutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-cmake
+
+      - name: Build libmpv (Windows)
+        if: runner.os == 'Windows' && steps.win-libmpv.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: PYTHON=python bash packaging/thirdparty/windows/build_libmpv.sh build/thirdparty-windows
+
+      - name: Save libmpv (Windows)
+        if: runner.os == 'Windows' && steps.win-libmpv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/thirdparty-windows/out/bin
+            build/thirdparty-windows/out/build-info.txt
+          key: ${{ steps.win-libmpv.outputs.cache-primary-key }}
+
+      - name: Build the FFmpeg program (Windows)
+        if: runner.os == 'Windows' && steps.win-cli.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: PYTHON=python bash packaging/thirdparty/windows/build_ffmpeg_cli.sh build/thirdparty-windows
+
+      - name: Save the FFmpeg program (Windows)
+        if: runner.os == 'Windows' && steps.win-cli.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/thirdparty-windows/out/tools
+            build/thirdparty-windows/out/ffmpeg-build-info.txt
+          key: ${{ steps.win-cli.outputs.cache-primary-key }}
+
+      - name: Licence gates (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python packaging/thirdparty/check_native.py build/thirdparty-windows/out/bin --json libmpv-check.json
+          cat build/thirdparty-windows/out/build-info.txt
+          python packaging/thirdparty/check_native.py --cli build/thirdparty-windows/out/tools/ffmpeg.exe
+          cat build/thirdparty-windows/out/ffmpeg-build-info.txt
+          FF="$(cygpath -w "$PWD/build/thirdparty-windows/out/tools/ffmpeg.exe")"
+          { echo "AIVS_LIBMPV_DIR=$(cygpath -w "$PWD/build/thirdparty-windows/out/bin")"
             echo "AIVS_FFMPEG=$FF"; echo "AIVS_TEST_FFMPEG=$FF"; } >> "$GITHUB_ENV"
 
       - name: Unit tests

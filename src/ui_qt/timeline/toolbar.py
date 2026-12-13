@@ -57,24 +57,23 @@ class TimelineToolbar(QFrame):
         lay.addSpacing(12)
         zoom = QHBoxLayout()
         zoom.setSpacing(8)
-        out_icon, in_icon = QLabel(), QLabel()
-        out_icon.setPixmap(icons.pixmap("zoom_out", C("text.secondary"), 14))
-        in_icon.setPixmap(icons.pixmap("zoom_in", C("text.secondary"), 14))
+        self.out_icon, self.in_icon = QLabel(), QLabel()
+        self.out_icon.setPixmap(icons.pixmap("zoom_out", C("text.secondary"), 14))
+        self.in_icon.setPixmap(icons.pixmap("zoom_in", C("text.secondary"), 14))
         self.zoom = QSlider(Qt.Orientation.Horizontal)
         self.zoom.setFixedWidth(120)
         self.zoom.setRange(0, 100)
         self.zoom.setValue(40)
         self.zoom.setAccessibleName("Timeline zoom")
         self.zoom.valueChanged.connect(self.zoomChanged)
-        zoom.addWidget(out_icon)
+        zoom.addWidget(self.out_icon)
         zoom.addWidget(self.zoom)
-        zoom.addWidget(in_icon)
+        zoom.addWidget(self.in_icon)
         lay.addLayout(zoom)
         lay.addStretch(1)
-        self.status = QLabel("")
-        self.status.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
-        self.status.setStyleSheet(f"color: {C('status.stale.fg')};")
-        lay.addWidget(self.status)
+        self.status = W.elided_label("", tokens.TYPE_SIZE["body"], 400, "status.stale.fg")
+        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self.status, 1)
         lay.addSpacing(10)
         self.generate_all = W.primary_button("ផលិតទាំងអស់ (Generate all)", height=28)
         self.generate_all.setStyleSheet("QPushButton { min-height: 28px; max-height: 28px; padding: 0 10px; }")
@@ -88,4 +87,19 @@ class TimelineToolbar(QFrame):
             b.setEnabled(on)
 
     def set_status(self, text: str) -> None:
-        self.status.setText(text)
+        self.status.set_full_text(text)
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#TimelineToolbar {{ background: {C('bg.surface')}; border: none;"
+                           f" border-bottom: 1px solid {C('border.default')}; }}")
+        self.snap.setIcon(icons.icon("snap", C("accent.soft.fg"), 14))
+        self.snap.setStyleSheet(
+            f"QPushButton {{ min-height: 28px; max-height: 28px; padding: 0 10px; border-radius:"
+            f" {tokens.RADIUS['control']}px; border: 1px solid {C('border.default')}; background: transparent;"
+            f" color: {C('text.icon')}; }}"
+            f"QPushButton:checked {{ border-color: {C('accent')}; background: {C('accent.soft.bg')};"
+            f" color: {C('accent.soft.fg')}; }}"
+        )
+        self.out_icon.setPixmap(icons.pixmap("zoom_out", C("text.secondary"), 14))
+        self.in_icon.setPixmap(icons.pixmap("zoom_in", C("text.secondary"), 14))
+        self.status.setStyleSheet(f"color: {C('status.stale.fg')}; background: transparent;")

@@ -58,6 +58,8 @@ class NarrationExportSettings:
     hw_accel: str = "auto"               # auto | cpu
     fonts_dir: str = ""
     ffmpeg: str = "ffmpeg"
+    extra_vf: Optional[str] = None       # optional video edits filter chain (filter/brightness/rotate/zoom/fade)
+    overlay_png: Optional[str] = None    # optional full-res RGBA PNG of Custom Text/Badge overlays
 
 
 @dataclass
@@ -100,11 +102,26 @@ def plan_export(s: NarrationExportSettings, has_audio: bool) -> ExportPlan:
             post_vf.append("scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2")
             notes.append("កែសម្រួលទំហំវីដេអូទៅ 720p HD...")
 
+    if s.extra_vf:
+        post_vf.append(s.extra_vf)
+
     if s.ass_path and os.path.exists(s.ass_path):
         post_vf.append(f"ass='{_ffmpeg_path(s.ass_path)}':fontsdir='{_ffmpeg_path(s.fonts_dir)}':shaping=complex")
         notes.append("បានភ្ជាប់ Subtitle អក្សរខ្មែរ (Kantumruy Pro + Complex Shaping)...")
 
-    if post_vf:
+    has_overlay_png = bool(s.overlay_png and os.path.exists(s.overlay_png))
+    if post_vf and has_overlay_png:
+        src_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
+        parts.append(f"{src_tag}{','.join(post_vf)}[vpre]")
+        parts.append("[vpre][2:v]overlay=0:0:format=auto[vout]")
+        v_map, needs_reencode = "[vout]", True
+        notes.append("បានភ្ជាប់អក្សរ និងស្លាកកាត់តលើវីដេអូ...")
+    elif has_overlay_png:
+        src_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
+        parts.append(f"{src_tag}[2:v]overlay=0:0:format=auto[vout]")
+        v_map, needs_reencode = "[vout]", True
+        notes.append("បានភ្ជាប់អក្សរ និងស្លាកកាត់តលើវីដេអូ...")
+    elif post_vf:
         src_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
         parts.append(f"{src_tag}{','.join(post_vf)}[vout]")
         v_map, needs_reencode = "[vout]", True
@@ -133,7 +150,10 @@ def build_argv(s: NarrationExportSettings, plan: ExportPlan, v_codec_args: List[
             parts.append("[bg][narr]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
     else:
         parts.append(f"{narr_chain}[aout]")
-    return [s.ffmpeg, "-y", "-i", s.video_path, "-i", s.narration_path,
+    inputs = ["-i", s.video_path, "-i", s.narration_path]
+    if s.overlay_png and os.path.exists(s.overlay_png):
+        inputs += ["-i", s.overlay_png]
+    return [s.ffmpeg, "-y", *inputs,
             "-filter_complex", ";".join(parts), "-map", plan.v_map, "-map", "[aout]",
             *v_codec_args,
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(Path(s.output_path))]

@@ -53,6 +53,9 @@ class ClipItem(QGraphicsItem):
         self.data_ = data
         self.row_y, self.row_h = row_y, row_h
         self.x0 = self.x1 = 0.0
+        self.selected_flag = False
+        self.kind = ""
+        self.clip_key = ""
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemUsesExtendedStyleOption, False)
 
     def place(self, x0: float, x1: float) -> None:
@@ -68,6 +71,9 @@ class ClipItem(QGraphicsItem):
 
     def box(self, painter: QPainter, bg: str, border: str, width: float = 1.0,
             radii=(RADIUS, RADIUS, RADIUS, RADIUS)) -> QRectF:
+        if self.selected_flag:
+            border = C("selection")
+            width = 2.0
         r = self.rect().adjusted(width / 2, width / 2, -width / 2, -width / 2)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(QPen(qcolor(border), width))
@@ -252,10 +258,13 @@ class OrigAudioItem(ClipItem):
     label chip "សំឡេងដើម · Duck 15%" (12 px on rgba(15,15,17,0.85), 8 px from the left)."""
     inset = 4
 
-    def __init__(self, row_y: float, row_h: float, label: str, show_label: bool, pieces=()):
+    def __init__(self, row_y: float, row_h: float, label: str, show_label: bool, pieces=(), muted: bool = False):
         super().__init__(row_y, row_h, None)
         self.label, self.show_label = label, show_label
         self.pieces = tuple(pieces)
+        self.muted = bool(muted)
+        self.kind = "orig_audio"
+        self.clip_key = "orig_audio"
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemUsesExtendedStyleOption, True)
 
     def wave_lines(self, exposed: QRectF):
@@ -281,13 +290,16 @@ class OrigAudioItem(ClipItem):
         return out
 
     def paint(self, painter: QPainter, opt, _w=None) -> None:
-        r = self.box(painter, C("orig.lane.bg"), C("orig.lane.border"))
+        bg_tok = C("bg.active") if self.muted else C("orig.lane.bg")
+        bd_tok = C("danger.border") if self.muted else C("orig.lane.border")
+        r = self.box(painter, bg_tok, bd_tok)
         exposed = opt.exposedRect if opt is not None else self.boundingRect()
         lines = self.wave_lines(exposed)
         if lines:
             cy = r.center().y()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            painter.setPen(QPen(qcolor("orig.lane.wave"), 1))
+            wave_col = QColor("#6B6B76") if self.muted else qcolor("orig.lane.wave")
+            painter.setPen(QPen(wave_col, 1))
             painter.drawLines([QLineF(x, cy - h, x, cy + h) for x, h in lines])
         if not self.show_label or r.width() < 40:
             return
@@ -297,10 +309,10 @@ class OrigAudioItem(ClipItem):
         chip = QRectF(r.left() + 8, r.center().y() - fm.height() / 2, fm.horizontalAdvance(text) + 12, fm.height())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(QColor(15, 15, 17, round(0.85 * 255))))
+        painter.setBrush(QBrush(QColor(58, 21, 21, 225) if self.muted else QColor(15, 15, 17, round(0.85 * 255))))
         painter.drawRoundedRect(chip, tokens.RADIUS["chip"], tokens.RADIUS["chip"])
         painter.setFont(font)
-        painter.setPen(qcolor("text.primary"))
+        painter.setPen(qcolor("danger.fg") if self.muted else qcolor("text.primary"))
         painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, text)
 
 

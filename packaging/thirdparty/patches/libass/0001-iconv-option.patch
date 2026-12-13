@@ -1,0 +1,32 @@
+libass: an option to build without iconv
+
+libass links iconv whenever meson finds one, with no way to turn that off.
+In MSYS2 that is the toolchain's libiconv-2.dll (LGPL), which is not built
+from our pins. We only give libass UTF-8 subtitles, so the Windows builds
+pass -Diconv=disabled. The default stays auto, so other builds are unchanged.
+---
+diff --git a/meson.build b/meson.build
+index 91a0435..78da331 100644
+--- a/meson.build
++++ b/meson.build
+@@ -87,7 +87,7 @@ endif
+ 
+ deps += cc.find_library('m', required: false)
+ 
+-iconv_dep = dependency('iconv', required: false)
++iconv_dep = dependency('iconv', required: get_option('iconv'))
+ if iconv_dep.found()
+     deps += iconv_dep
+     conf.set('CONFIG_ICONV', 1)
+diff --git a/meson_options.txt b/meson_options.txt
+index ff560da..99c578b 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -12,6 +12,7 @@ option('directwrite', type: 'feature', description: 'DirectWrite support (win32
+ option('coretext', type: 'feature', description: 'Core Text support (Apple only)')
+ option('asm', type: 'feature', description: 'ASM support (better performance)')
+ option('libunibreak', type: 'feature', description: 'libunibreak support')
++option('iconv', type: 'feature', description: 'iconv support (charset conversion of non-UTF-8 subtitles)')
+ 
+ option('require-system-font-provider', type: 'boolean', value: true,
+        description: 'disallow compilation if no system font provider was found')

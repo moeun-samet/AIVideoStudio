@@ -5,10 +5,13 @@ preview / inspector). Splitter sizes and the selected rail panel are kept in
 editor_prefs.json.
 """
 import os
-from typing import Optional
+import sys
+import tempfile
+import threading
+from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QGuiApplication
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QSplitter,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -16,29 +19,38 @@ from src.__version__ import APP_NAME
 from src.core import timecode, timeline
 from src.ui_qt import indexing
 from src.ui_qt import player as player_pkg
+from src.ui_qt.bridge import call_async
 from src.ui_qt.document import NEW_TITLE, VIDEO_EXTENSIONS, EditorDocument
 from src.ui_qt.indexing import IndexController
 from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
+from src.ui_qt.panels.ai import AiPanel
 from src.ui_qt.panels.base import PlaceholderPanel
+from src.ui_qt.panels.edit_video import EditVideoPanel
+from src.ui_qt.panels.export import ExportPanel
 from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
+from src.ui_qt.panels.script import ScriptPanel
+from src.ui_qt.panels.settings import SettingsPanel
+from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
 from src.ui_qt.dialogs.about import AboutDialog
 from src.ui_qt.dialogs.shortcuts_overlay import ABOUT_LINK, ShortcutsOverlay
+from src.ui_qt import widgets as W
 from src.ui_qt.preview_panel import PreviewPanel
-from src.ui_qt.theme import tokens
+from src.ui_qt.theme import qss, tokens
 from src.ui_qt.timeline.panel import TimelinePanel
 from src.ui_qt.topbar import TopBar
+from src.ui_qt.wheel_guard import install_wheel_guard
 
 C = tokens.color
 L = tokens.LAYOUT
 
-EDITOR_LABEL = "Editor (Beta)"
-DEFAULT_H_SIZES = [L["left.w"], 1440 - L["rail.w"] - L["left.w"] - L["inspector.w"], L["inspector.w"]]
-DEFAULT_V_SIZES = [900 - L["topbar.h"] - L["timeline.h"], L["timeline.h"]]
+EDITOR_LABEL = "Studio"
+DEFAULT_H_SIZES = [336, 1440 - L["rail.w"] - 336, 0]
+DEFAULT_V_SIZES = [900 - L["topbar.h"] - (L["timeline.h"] + 28), L["timeline.h"] + 28]
 LATER_TEXT = "ផ្ទាំងនេះនឹងមានក្នុងកំណែ Editor បន្ទាប់។ សូមប្រើ Studio សម្រាប់ពេលនេះ។"
 EXPORT_LATER = "ការនាំចេញពី Editor ថ្មីនឹងមកដល់ក្នុងកំណែបន្ទាប់។ សូមប្រើ Studio ដើម្បីនាំចេញ។"
 VIDEO_FILTER = "វីដេអូ (" + " ".join(f"*{e}" for e in VIDEO_EXTENSIONS) + ")"
@@ -46,7 +58,131 @@ VIDEO_FILTER = "វីដេអូ (" + " ".join(f"*{e}" for e in VIDEO_EXTENSIO
 
 def window_title(project_title: str) -> str:
     name = project_title.strip() if project_title else ""
-    return f"{name} - {APP_NAME} {EDITOR_LABEL}" if name else f"{APP_NAME} {EDITOR_LABEL}"
+    return f"{name} - {APP_NAME}" if name else APP_NAME
+
+
+def _hex_to_colorref(hex_color: str) -> int:
+    s = str(hex_color or "#1B1B1F").strip().lstrip("#")
+    if len(s) != 6:
+        s = "1B1B1F"
+    r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
+def _apply_window_branding(win: QMainWindow) -> None:
+    """Set custom AI Video Studio logo icon + Windows 11 titlebar colour matching bg.surface."""
+    from src.core.constants import ASSETS_DIR
+    icon = QIcon()
+    for fname in ("app.ico", "app_logo.png"):
+        fpath = ASSETS_DIR / "icons" / fname
+        if fpath.is_file():
+            icon.addFile(str(fpath))
+    if not icon.isNull():
+        win.setWindowIcon(icon)
+        app = QGuiApplication.instance()
+        if app is not None:
+            app.setWindowIcon(icon)
+    if sys.platform == "win32" and QGuiApplication.platformName() not in ("offscreen", "minimal"):
+        try:
+            import ctypes
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIVideoStudio.Editor.1")
+            except Exception:
+                pass
+            hwnd = int(win.winId())
+            if hwnd:
+                dwm = ctypes.windll.dwmapi
+                val_dark = ctypes.c_int(0 if tokens.is_light_theme() else 1)
+                dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val_dark), ctypes.sizeof(val_dark))
+                val_cap = ctypes.c_int(_hex_to_colorref(C("bg.surface")))
+                dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(val_cap), ctypes.sizeof(val_cap))
+                val_txt = ctypes.c_int(_hex_to_colorref(C("text.primary")))
+                dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(val_txt), ctypes.sizeof(val_txt))
+        except Exception:
+            pass
+
+
+def _prepare_export_fonts_dir() -> str:
+    """Build a cached fonts directory for FFmpeg/libass containing only static crisp fonts
+    (excluding KantumruyPro-Regular.ttf whose Variable Font default master is Thin-100,
+    which caused libass to render un-bolded Khmer words ultra-thin/distorted)."""
+    import shutil
+    from src.core.constants import APP_CACHE_DIR, ASSETS_DIR
+    src_dir = ASSETS_DIR / "fonts"
+    out_dir = APP_CACHE_DIR / "export_fonts"
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        static_files = (
+            "KantumruyPro-Bold.ttf",
+            "Hanuman-Regular.ttf",
+            "Hanuman-Bold.ttf",
+            "Inter-Regular.ttf",
+            "Inter-Bold.ttf",
+            "KhmerOSBattambang.ttf",
+        )
+        for name in static_files:
+            s = src_dir / name
+            d = out_dir / name
+            if s.is_file() and (not d.is_file() or d.stat().st_size != s.stat().st_size):
+                shutil.copy2(s, d)
+        # Ensure variable font is never left inside export_fonts
+        var_f = out_dir / "KantumruyPro-Regular.ttf"
+        if var_f.exists():
+            try:
+                var_f.unlink()
+            except OSError:
+                pass
+        return str(out_dir)
+    except Exception:
+        return str(src_dir)
+
+
+def _safe_filename(name: str, fallback: str = "AIVideo_Export") -> str:
+    """Sanitize a Windows/macOS filename while keeping ALL Khmer letters, vowels & coeng intact."""
+    import re
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", str(name or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned or fallback
+
+
+def default_export_stem(project: timeline.Project, out_dir: Optional[str] = None, ext: str = ".mp4") -> str:
+    """Derive default export filename stem from the original imported video's name with a tiny
+    clean suffix (e.g. `dbfree.mp4` -> `dbfree_ai.mp4`, auto-numbering if already present).
+    Falls back to the project title only when no source video path exists."""
+    primary = timeline.primary_media(project)
+    base_stem = ""
+    if primary is not None and primary.path:
+        raw_stem = os.path.splitext(os.path.basename(primary.path))[0]
+        base_stem = _safe_filename(raw_stem, fallback="")
+    if base_stem:
+        stem = base_stem if base_stem.lower().endswith(("_ai", "-ai")) else f"{base_stem}_ai"
+    else:
+        stem = _safe_filename(project.title or "AIVideo_Export")
+    if out_dir and ext:
+        cand = stem
+        idx = 2
+        while os.path.exists(os.path.join(str(out_dir), f"{cand}{ext}")):
+            cand = f"{stem}_{idx}"
+            idx += 1
+        return cand
+    return stem
+
+
+def _notify_windows_shell_file(path: str) -> None:
+    """Tell Windows Explorer to immediately refresh the file icon & generate a video thumbnail."""
+    if sys.platform != "win32" or not path:
+        return
+    try:
+        import ctypes
+        SHCNE_UPDATEITEM = 0x00002000
+        SHCNE_UPDATEDIR = 0x00001000
+        SHCNF_PATHW = 0x0005
+        abs_p = os.path.abspath(path)
+        shell32 = ctypes.windll.shell32
+        shell32.SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, ctypes.c_wchar_p(abs_p), None)
+        shell32.SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, ctypes.c_wchar_p(os.path.dirname(abs_p)), None)
+    except Exception:
+        pass
 
 
 def _sizes(value, count: int, default):
@@ -56,15 +192,25 @@ def _sizes(value, count: int, default):
 
 
 class EditorWindow(QMainWindow):
+    _processProgress = Signal(int, str)
+    _promptPlanReady = Signal(object)
+    _voxProgress = Signal(float, str)
+
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
                  player=None, player_view=None, parent=None):
         super().__init__(parent)
+        install_wheel_guard()
         self.session = session
         if config is None:
             from src.core.config import config_manager
             config = config_manager.config
+        self.config = config
         self.prefs = prefs if prefs is not None else EditorPrefs()
+        saved_theme = self.prefs.get("ui_theme")
+        if isinstance(saved_theme, dict) and saved_theme:
+            tokens.apply_custom_theme(saved_theme)
+            qss.refresh_app_theme()
         self.doc = document or EditorDocument(session, config, parent=self)
         self.assets = MediaAssets(self.project_dir)
         self.indexer = indexer or IndexController(self.doc, enabled=indexing.AUTO_INDEX, parent=self)
@@ -72,6 +218,7 @@ class EditorWindow(QMainWindow):
         self.setMinimumSize(1100, 700)
 
         central = QWidget()
+        self.central = central
         central.setObjectName("EditorRoot")
         central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
         root = QVBoxLayout(central)
@@ -101,7 +248,22 @@ class EditorWindow(QMainWindow):
         self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
         self.left.setMinimumWidth(L["min.left.w"])
         self.media_panel = MediaPanel()
-        self.panels = {"media": self.media_panel}
+        self.script_panel = ScriptPanel()
+        self.ai_panel = AiPanel()
+        self.voice_panel = VoicePanel()
+        self.edit_video_panel = EditVideoPanel()
+        self.subtitle_panel = self.edit_video_panel.subtitle_panel
+        self.export_panel = ExportPanel()
+        self.settings_panel = SettingsPanel(config=self.config)
+        self.panels = {
+            "media": self.media_panel,
+            "script": self.script_panel,
+            "ai": self.ai_panel,
+            "voice": self.voice_panel,
+            "edit": self.edit_video_panel,
+            "export": self.export_panel,
+            "settings": self.settings_panel,
+        }
         for key, _icon, _text, _name, title in TABS:
             if key not in self.panels:
                 self.panels[key] = PlaceholderPanel(title, LATER_TEXT)
@@ -116,10 +278,11 @@ class EditorWindow(QMainWindow):
         self.inspector_stack = QStackedWidget()
         self.inspector_stack.setObjectName("Inspector")
         self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
-        self.inspector_stack.setMinimumWidth(L["min.inspector.w"])
+        self.inspector_stack.setMinimumWidth(0)
         self.project_inspector = ProjectInspector()
         self.inspector_stack.addWidget(self.project_inspector)
         self.h_split.addWidget(self.inspector_stack)
+        self.inspector_stack.hide()  # Wide preview 2-column layout (no redundant right inspector)
         for i, stretch in enumerate((0, 1, 0)):
             self.h_split.setStretchFactor(i, stretch)
         work_lay.addWidget(self.h_split, 1)
@@ -136,12 +299,24 @@ class EditorWindow(QMainWindow):
         self.setStyleSheet(f"QSplitter::handle {{ background: {C('border.default')}; }}"
                            f"QSplitter::handle:hover {{ background: {C('accent')}; }}")
 
-        self.h_split.setSizes(_sizes(self.prefs.get("h_split"), 3, DEFAULT_H_SIZES))
-        self.v_split.setSizes(_sizes(self.prefs.get("v_split"), 2, DEFAULT_V_SIZES))
+        saved_h = _sizes(self.prefs.get("h_split"), 3, DEFAULT_H_SIZES)
+        if saved_h[0] < 300:
+            saved_h = [336, max(400, sum(saved_h) - 336), 0]
+        saved_v = _sizes(self.prefs.get("v_split"), 2, DEFAULT_V_SIZES)
+        self._saved_h_sizes = list(saved_h)
+        self._saved_v_sizes = list(saved_v)
+        self._in_settings_page = False
+        self._last_editor_panel = "media"
+        self.h_split.setSizes(saved_h)
+        self.v_split.setSizes(saved_v)
         self._prefs_timer = QTimer(self)
         self._prefs_timer.setSingleShot(True)
         self._prefs_timer.setInterval(500)
         self._prefs_timer.timeout.connect(self.save_prefs)
+        self._prefetch_timer = QTimer(self)
+        self._prefetch_timer.setSingleShot(True)
+        self._prefetch_timer.setInterval(450)
+        self._prefetch_timer.timeout.connect(self._start_edge_tts_prefetch)
         self.h_split.splitterMoved.connect(lambda *_: self._prefs_timer.start())
         self.v_split.splitterMoved.connect(lambda *_: self._prefs_timer.start())
 
@@ -158,8 +333,99 @@ class EditorWindow(QMainWindow):
         self.topbar.projectsRequested.connect(self.close)
         self.topbar.exportRequested.connect(self._export)
         self.media_panel.importRequested.connect(self.browse_import)
+        self.media_panel.replaceRequested.connect(self.browse_replace_video)
+        self.media_panel.useMediaRequested.connect(self._switch_active_media)
+        self.media_panel.removeMediaRequested.connect(self._remove_media)
+        self.script_panel.segmentSelected.connect(lambda _sid, us: self.seek(us))
+        self.script_panel.segmentTextChanged.connect(self._edit_segment_text)
+        self.script_panel.addSegmentRequested.connect(self._add_segment)
+        self.script_panel.deleteSegmentRequested.connect(self._delete_segment)
+        self.script_panel.previewSegmentRequested.connect(self._preview_segment)
+        self.ai_panel.goalChanged.connect(self._set_goal)
+        self.ai_panel.toneChanged.connect(self._set_tone)
+        self.ai_panel.previewPlanRequested.connect(self._preview_smart_prompt)
+        self.ai_panel.generateRequested.connect(self._generate_script)
+        self.ai_panel.cancelRequested.connect(self._cancel_active_task)
+        self.voice_panel.voiceChanged.connect(self._set_voice)
+        self.voice_panel.speedChanged.connect(self._set_speed)
+        self.voice_panel.toneChanged.connect(self._set_tone)
+        self.voice_panel.goalChanged.connect(self._set_goal)
+        self.voice_panel.previewRequested.connect(self._preview_voice)
+        self.voice_panel.cloneCreated.connect(self._create_clone_voice)
+        self.voice_panel.playAudioPathRequested.connect(self._play_audio_path)
+        self.voice_panel.playCloneRefRequested.connect(self._play_clone_ref)
+        self.voice_panel.stopAudioRequested.connect(self._stop_audio_preview)
+        self.voice_panel.deleteCloneRequested.connect(self._delete_clone_voice)
+        self.voice_panel.generateRequested.connect(
+            lambda: self._generate_script(self.ai_panel.current_goal(), self.ai_panel.current_tone())
+        )
+        self.project_inspector.goalChanged.connect(self._set_goal)
+        self.edit_video_panel.overlayAdded.connect(self._add_video_overlay)
+        self.edit_video_panel.overlayEdited.connect(self._edit_video_overlay)
+        self.edit_video_panel.overlayDeleted.connect(self._delete_video_overlay)
+        self.edit_video_panel.videoEditsChanged.connect(self._set_video_edits)
+        self.edit_video_panel.avatarChanged.connect(self._set_avatar)
+        self.edit_video_panel.testAvatarTalkRequested.connect(self._test_avatar_talk)
+        self.edit_video_panel.timelineAction.connect(self._on_timeline_tool)
+        self.edit_video_panel.subtitleStyleChanged.connect(self._set_subtitle_style)
+        self.edit_video_panel.exportSrtRequested.connect(self._export_srt)
+        self.edit_video_panel.splitSubtitleRequested.connect(self._split_subtitle_at_playhead)
+        self.edit_video_panel.deleteSubtitleRequested.connect(self._delete_subtitle_at_playhead)
+        self.export_panel.aspectChanged.connect(self._set_aspect)
+        self.export_panel.origAudioChanged.connect(self._set_orig_audio)
+        self.export_panel.voiceQuickChosen.connect(self._on_export_voice_quick_chosen)
+        self.export_panel.exportRequested.connect(self._export)
+        self.export_panel.cancelRequested.connect(self._cancel_active_task)
+        self.settings_panel.backToEditorRequested.connect(self._exit_settings_page)
+        self.settings_panel.keysSaved.connect(self._save_api_keys)
+        self.settings_panel.installVoxcpmRequested.connect(self._install_voxcpm)
+        self.settings_panel.cancelVoxcpmRequested.connect(self._cancel_voxcpm_install)
+        self.settings_panel.uninstallVoxcpmRequested.connect(self._uninstall_voxcpm)
+        self.settings_panel.themeChanged.connect(lambda cfg: self._apply_ui_theme(cfg, persist=True))
+        self.settings_panel.themePreviewed.connect(lambda cfg: self._apply_ui_theme(cfg, persist=False))
+        self.settings_panel.themeResetRequested.connect(self._reset_ui_theme)
+        self.settings_panel.storageRefreshRequested.connect(self._refresh_storage_report)
+        self.settings_panel.storageClearRequested.connect(self._clear_storage_data)
+        self.settings_panel.autoCleanToggled.connect(self._set_auto_clean_temp)
+        self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
+        self.timeline.headers.flagToggled.connect(self._on_track_flag_toggled)
+        self.timeline.lanes.clipMoved.connect(self._on_timeline_clip_moved)
+        self.timeline.lanes.videoTrimmed.connect(self._on_timeline_video_trimmed)
+        self.timeline.lanes.deleteSelectedRequested.connect(lambda: self._on_timeline_tool("delete"))
+        self.timeline.lanes.contextActionRequested.connect(self._show_timeline_context_menu)
+        self._sound_player = None
+        self._sound_audio = None
+        self._last_preview_wav: Optional[str] = None
+        self._sound_end_timer = QTimer(self)
+        self._sound_end_timer.setSingleShot(True)
+        self._sound_end_timer.timeout.connect(self._on_sound_finished)
+        self._has_user_edits = False
+        self._cancel_event: Optional[threading.Event] = None
+        self._prefetch_cancel: Optional[threading.Event] = None
+        self._voxcpm_installer = None
+        self._avatar_demo_timer = QTimer(self)
+        self._avatar_demo_timer.setSingleShot(True)
+        self._avatar_demo_timer.timeout.connect(lambda: self.preview.set_avatar_talking(False))
+        self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
+        self._promptPlanReady.connect(self.ai_panel.set_smart_plan, Qt.ConnectionType.QueuedConnection)
+        self._voxProgress.connect(self._on_vox_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
+        self.preview.replaceVideoRequested.connect(self.browse_replace_video)
         self.preview.filesDropped.connect(self.doc.import_paths)
+        self.preview.seekRequested.connect(self.seek)
+        self.preview.videoItemDropped.connect(self._on_video_item_dropped)
+        self.preview.overlaySelected.connect(self.edit_video_panel.select_overlay_by_id)
+        self.preview.overlayMoved.connect(self._move_video_overlay)
+        self.preview.overlayResized.connect(self._resize_video_overlay)
+        self.preview.overlayDeleted.connect(self._delete_video_overlay)
+        self.preview.avatarMoved.connect(self._move_avatar)
+        self.preview.avatarResized.connect(lambda sz: self._set_avatar({"size": sz}))
+        self.preview.avatarClosed.connect(lambda: self._set_avatar({"enabled": False}))
+        self.preview.cancelProcessingRequested.connect(self._cancel_active_task)
+        self.timeline.fx_bar.editTabRequested.connect(self._open_edit_subtab)
+        self.timeline.fx_bar.avatarRemoved.connect(lambda: self._set_avatar({"enabled": False}))
+        self.timeline.fx_bar.overlayRemoved.connect(self._delete_video_overlay)
+        self.timeline.fx_bar.editsResetRequested.connect(lambda: self._set_video_edits(timeline.default_video_edits()))
         self.timeline.lanes.seekRequested.connect(self._seeked)
         self.timeline.lanes.scrubEnded.connect(self._scrub_ended)
         self._init_player(player, player_view)
@@ -170,12 +436,79 @@ class EditorWindow(QMainWindow):
         self._build_menu()
         self.shortcuts = ShortcutManager(self, blocked=self.overlay.isVisible)
         self._bind_shortcuts()
-        self.doc.changed.connect(lambda _e: self.refresh())
+        self.doc.changed.connect(self._on_doc_changed)
         self.doc.saveStateChanged.connect(self.topbar.set_save_state)
         self.doc.message.connect(self._message)
         self.indexer.progressChanged.connect(self.media_panel.update_row)
+        self._restore_user_defaults()
+        _apply_window_branding(self)
         self.refresh()
         self.indexer.schedule()             # an opened project may still need its derived files
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            if bool((self.config or {}).get("auto_clean_temp", True)):
+                from src.services.storage_cleaner import auto_clean_stale_temp
+                call_async(lambda: auto_clean_stale_temp(24.0), lambda _n: None, lambda _e: None)
+
+    def _on_doc_changed(self, _event: str) -> None:
+        self._has_user_edits = True
+        self._prefs_timer.start()
+        self.refresh()
+
+    def _restore_user_defaults(self) -> None:
+        """Restore the user's previously chosen Editor settings (Voice, Tone, Goal, Avatar,
+        Subtitles, Aspect Ratio, Original Audio, Export Quality) on fresh projects."""
+        saved = self.prefs.get("user_defaults")
+        if not isinstance(saved, dict) or not saved:
+            return
+        if saved.get("export_quality"):
+            self.export_panel.set_quality(str(saved["export_quality"]))
+        p = self.doc.project
+        if self.doc.persisted or p.media or p.segments:
+            return
+        q = p.copy()
+        if isinstance(saved.get("default_voice"), dict):
+            q.settings["default_voice"] = dict(saved["default_voice"])
+        if saved.get("default_speed") is not None:
+            q.settings["default_speed"] = float(saved["default_speed"])
+        if saved.get("default_pitch"):
+            q.settings["default_pitch"] = str(saved["default_pitch"])
+        if saved.get("aspect") in timeline.ASPECTS:
+            q.settings["canvas"] = timeline.canvas_for(str(saved["aspect"]), None)
+        if saved.get("tone"):
+            q.generation["tone"] = str(saved["tone"])
+        if saved.get("goal"):
+            q.generation["goal"] = str(saved["goal"])
+        if isinstance(saved.get("subtitle_styles"), dict):
+            q.subtitle_styles.update(saved["subtitle_styles"])
+        if isinstance(saved.get("avatar"), dict):
+            q.ui["avatar"] = dict(saved["avatar"])
+        if isinstance(saved.get("video_edits"), dict):
+            q.ui["video_edits"] = dict(saved["video_edits"])
+        orig = saved.get("orig_audio")
+        if isinstance(orig, dict):
+            tr = q.timeline.track("orig_audio")
+            if "muted" in orig:
+                tr.muted = bool(orig["muted"])
+            if "gain" in orig:
+                tr.gain = float(orig["gain"])
+        self.doc.stack.apply_system(q)
+
+    def _collect_user_defaults(self) -> Dict[str, Any]:
+        p = self.doc.project
+        orig = p.timeline.track("orig_audio")
+        return {
+            "default_voice": dict(p.settings.get("default_voice") or {}),
+            "default_speed": float(p.settings.get("default_speed", 1.0) or 1.0),
+            "default_pitch": str(p.settings.get("default_pitch") or "+0Hz"),
+            "aspect": str((p.settings.get("canvas") or {}).get("aspect", "original")),
+            "tone": str((p.generation or {}).get("tone") or ""),
+            "goal": str((p.generation or {}).get("goal") or ""),
+            "subtitle_styles": dict(p.subtitle_styles or {}),
+            "avatar": dict(p.ui.get("avatar") or {}),
+            "video_edits": dict(p.ui.get("video_edits") or {}),
+            "orig_audio": {"muted": bool(orig.muted), "gain": float(orig.gain)},
+            "export_quality": self.export_panel.current_quality(),
+        }
 
     # model -> widgets -----------------------------------------------------
     def refresh(self) -> None:
@@ -185,14 +518,34 @@ class EditorWindow(QMainWindow):
         s = self.doc.stack
         self.topbar.set_undo_state(s.can_undo, s.can_redo, s.undo_label, s.redo_label)
         canvas = p.settings.get("canvas") or {}
-        self.topbar.aspect.set_value(canvas.get("aspect", "original"))
+        aspect = str(canvas.get("aspect", "original"))
+        self.topbar.aspect.set_value(aspect)
         self.topbar.export.setEnabled(self.doc.has_media)
         self.media_panel.update_project(p, self.assets, self.indexer.state)
+        self.script_panel.update_project(p)
+        self.ai_panel.update_project(p)
+        self.voice_panel.update_project(p)
+        self.edit_video_panel.update_project(p)
+        self.export_panel.update_project(p)
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
+        self.preview.set_overlays(list(p.ui.get("video_overlays") or []))
+        self.preview.set_avatar(dict(p.ui.get("avatar") or {}))
+        v_edits = p.ui.get("video_edits") or {}
+        if self.player_view is not None and hasattr(self.player_view, "set_video_edits"):
+            self.player_view.set_video_edits(v_edits)
+        if self.player_view is not None and hasattr(self.player_view, "set_aspect_mode"):
+            self.player_view.set_aspect_mode(aspect)
+        if self.player is not None and hasattr(self.player, "set_playback_rate"):
+            self.player.set_playback_rate(float(v_edits.get("speed", 1.0) or 1.0))
+        orig_tr = p.timeline.track("orig_audio")
+        if self.player is not None and hasattr(self.player, "set_muted"):
+            self.player.set_muted(bool(orig_tr.muted))
+        if self.player is not None and hasattr(self.player, "set_volume"):
+            self.player.set_volume(float(orig_tr.gain))
         self.timeline.set_project(p)
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
-        self.preview.transport.set_time(self.timeline.lanes.playhead_us, length)
+        self.preview.set_time(self.timeline.lanes.playhead_us, length)
         self.preview.transport.set_enabled(self.doc.has_media, can_play=self.player is not None)
         self._update_player_source()
 
@@ -250,7 +603,7 @@ class EditorWindow(QMainWindow):
         self.preview.show_problem(problem)
         if player is not None:
             player.positionChanged.connect(self._player_moved)
-            player.playingChanged.connect(self.preview.transport.set_playing)
+            player.playingChanged.connect(self._on_playing_changed)
         self.preview.transport.playRequested.connect(self.play_pause)
         self.preview.transport.stepRequested.connect(self.step_frames)
 
@@ -270,24 +623,35 @@ class EditorWindow(QMainWindow):
         if self.player is not None and self.doc.has_media:
             self.player.play_pause()
 
+    def _on_playing_changed(self, playing: bool) -> None:
+        self.preview.transport.set_playing(playing)
+        if not playing and not self._avatar_demo_timer.isActive():
+            self.preview.set_avatar_talking(False)
+
     def _player_moved(self, us: int) -> None:
         """Playback moves the playhead, except while the user drags it."""
         lanes = self.timeline.lanes
         if lanes.scrubbing:
             return
         lanes.set_playhead(us, ensure_visible=True)
-        self.preview.transport.set_time(lanes.playhead_us, lanes.model.length_us)
+        self.preview.set_time(lanes.playhead_us, lanes.model.length_us)
+        # Animate Cute Studio Avatar mouth whenever playhead passes through a spoken segment
+        p = self.doc.project
+        if (p.ui.get("avatar") or {}).get("enabled") and not self._avatar_demo_timer.isActive():
+            subs = p.timeline.sub.clips
+            speaking = any(sc.start_us <= us <= sc.end_us for sc in subs) if subs else True
+            self.preview.set_avatar_talking(speaking)
 
     def seek(self, us: int) -> None:
         lanes = self.timeline.lanes
         lanes.set_playhead(us, ensure_visible=True)
-        self.preview.transport.set_time(lanes.playhead_us, lanes.model.length_us)
+        self.preview.set_time(lanes.playhead_us, lanes.model.length_us)
         if self.player is not None:
             self.player.seek(lanes.playhead_us, exact=True)
 
     def _seeked(self, us: int) -> None:
         """A click or drag on the timeline: keyframe seeks while dragging, exact on release."""
-        self.preview.transport.set_time(us, self.timeline.lanes.model.length_us)
+        self.preview.set_time(us, self.timeline.lanes.model.length_us)
         if self.player is not None:
             self.player.seek(us, exact=not self.timeline.lanes.scrubbing)
 
@@ -308,7 +672,37 @@ class EditorWindow(QMainWindow):
         self.seek(timecode.frame_to_us(max(0, frame), num, den))
 
     # actions ---------------------------------------------------------------
+    def _exit_settings_page(self) -> None:
+        target = self._last_editor_panel if self._last_editor_panel in self.panels and self._last_editor_panel != "settings" else "media"
+        self.rail.select(target, emit=False)
+        self.show_panel(target)
+
     def show_panel(self, key: str, save: bool = True) -> None:
+        if key == "settings":
+            if not self._in_settings_page:
+                if self.preview.isVisible():
+                    hs = self.h_split.sizes()
+                    if len(hs) == 3 and hs[0] >= 240:
+                        self._saved_h_sizes = list(hs)
+                if self.timeline.isVisible():
+                    vs = self.v_split.sizes()
+                    if len(vs) == 2 and vs[0] > 0 and vs[1] > 0:
+                        self._saved_v_sizes = list(vs)
+                self._in_settings_page = True
+                self.preview.hide()
+                self.timeline.hide()
+            self.left.setCurrentWidget(self.settings_panel)
+            if self.settings_panel.nav_stack.currentIndex() == 2:
+                self._refresh_storage_report()
+            return
+
+        self._last_editor_panel = key
+        if self._in_settings_page:
+            self._in_settings_page = False
+            self.preview.show()
+            self.timeline.show()
+            self.h_split.setSizes(self._saved_h_sizes)
+            self.v_split.setSizes(self._saved_v_sizes)
         self.left.setCurrentWidget(self.panels[key])
         if save:
             self.prefs.set("rail", key)
@@ -324,26 +718,1519 @@ class EditorWindow(QMainWindow):
     def _set_aspect(self, aspect: str) -> None:
         self.doc.do(timeline.set_aspect, aspect, label=f"Aspect {aspect}")
 
+    def _set_goal(self, goal: str) -> None:
+        self.doc.do(
+            timeline.set_generation_settings,
+            goal=goal,
+            label="កែគោលបំណងវីដេអូ (Goal)",
+            coalesce_key="generation.goal",
+        )
+
+    def _set_tone(self, tone: str) -> None:
+        from src.utils.script_utils import get_tone_preset
+        preset = get_tone_preset(tone)
+        self.doc.do(
+            timeline.set_generation_settings,
+            tone=tone,
+            label="ប្តូរទម្រង់សំឡេង (Tone)",
+            coalesce_key="generation.tone",
+        )
+        self.doc.do(
+            timeline.set_default_voice,
+            pitch=str(preset.get("pitch") or "+0Hz"),
+            label="ប្តូរទម្រង់សំឡេង (Pitch)",
+            coalesce_key="settings.pitch",
+        )
+        if self.doc.project.segments:
+            self._schedule_edge_tts_prefetch()
+
+    def _set_voice(self, voice: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.set_default_voice,
+            voice=voice,
+            label="ប្តូរសំឡេង (Voice)",
+            coalesce_key="settings.voice",
+        )
+        if (voice or {}).get("engine") == "edge" and self.doc.project.segments:
+            self._start_edge_tts_prefetch()
+
+    def _on_export_voice_quick_chosen(self, key: str) -> None:
+        if key in ("piseth", "sreymom"):
+            self.voice_panel._switch_to_tab("edge")
+            idx = self.voice_panel.std_combo.findData(key)
+            if idx >= 0:
+                self.voice_panel.std_combo.setCurrentIndex(idx)
+            label = "ពិសិដ្ឋ" if key == "piseth" else "ស្រីមុំ"
+            gender = "male" if key == "piseth" else "female"
+            self._set_voice({"engine": "edge", "voice_id": key, "label": label, "gender": gender})
+        elif key == "clone":
+            if self.voice_panel._clone_profiles:
+                self.voice_panel._switch_to_tab("clone")
+                self._set_voice(self.voice_panel.current_voice())
+            else:
+                self.rail.select("voice")
+                self.show_panel("voice")
+                self.voice_panel._switch_to_tab("add_clone")
+
+    def _schedule_edge_tts_prefetch(self) -> None:
+        """Debounced trigger for Edge Neural TTS prefetch after speed/tone/script edits."""
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        v_info = self.doc.project.settings.get("default_voice") or {}
+        if v_info.get("engine") in ("clone", "voxcpm") or not self.doc.project.segments:
+            return
+        self._prefetch_timer.start()
+
+    def _start_edge_tts_prefetch(self) -> None:
+        """Silently warm Standard Edge Neural TTS directly into BOTH project_dir/audio/<hash>.wav
+        and global tts_cache across 3 lanes so clicking Export hits cached 48kHz takes in ~0.005s."""
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        p = self.doc.project
+        v_info = p.settings.get("default_voice") or {}
+        if v_info.get("engine") in ("clone", "voxcpm"):
+            return
+        texts = [str(s.text or "").strip() for s in p.segments if str(s.text or "").strip()]
+        if not texts:
+            return
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
+        stop_ev = threading.Event()
+        self._prefetch_cancel = stop_ev
+        vid = "sreymom" if str(v_info.get("voice_id") or "") == "sreymom" else "piseth"
+        speed = float(p.settings.get("default_speed", 1.0) or 1.0)
+        pitch = str(p.settings.get("default_pitch") or "+0Hz")
+        project_dir = self.session.store.project_dir(p.id)
+
+        def _bg():
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                from src.core.takes import TakeSpec
+                from src.services.tts_engine import TakeRequest, TtsEngine
+
+                engine = TtsEngine()
+
+                def _one(txt: str):
+                    if stop_ev.is_set():
+                        return
+                    spec = TakeSpec(engine="edge", voice_id=vid, text=txt, speed=speed, pitch=pitch)
+                    try:
+                        engine.render(TakeRequest(spec), project_dir, cancelled=stop_ev.is_set)
+                    except Exception:
+                        pass
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    for _ in pool.map(_one, texts):
+                        if stop_ev.is_set():
+                            break
+            except Exception:
+                pass
+
+        threading.Thread(target=_bg, name="edge-tts-prefetch", daemon=True).start()
+
+    def _set_speed(self, speed: float) -> None:
+        self.doc.do(
+            timeline.set_default_voice,
+            speed=speed,
+            label="កែល្បឿនសំឡេង (Speed)",
+            coalesce_key="settings.speed",
+        )
+        if self.doc.project.segments:
+            self._schedule_edge_tts_prefetch()
+
+    def _preview_smart_prompt(self, goal: str, tone: str) -> None:
+        p = self.doc.project
+        goal_clean = (goal or str((p.generation or {}).get("goal") or "")).strip()
+        if not goal_clean:
+            self._show_dialog(
+                QMessageBox.Icon.Information,
+                "ពិនិត្យលំដាប់ Prompt",
+                "សូមសរសេរគោលបំណងនៃវីដេអូជាមុនសិន រួចចុច «ពិនិត្យលំដាប់»។",
+            )
+            self.ai_panel.goal_edit.setFocus()
+            return
+        duration_sec = max(10.0, timeline.timeline_length(p) / 1_000_000.0) if p.media else 30.0
+        cfg = self.config if isinstance(self.config, dict) else {}
+        self.ai_panel.preview_plan_btn.setEnabled(False)
+        self.ai_panel.status_label.setText("កំពុងវិភាគ កែអក្ខរាវិរុទ្ធ និងរៀបលំដាប់ Prompt...")
+
+        def work():
+            from src.utils.prompt_planner import plan_smart_prompt
+            return plan_smart_prompt(
+                raw_goal=goal_clean,
+                video_duration_sec=duration_sec,
+                tone=tone,
+                groq_api_key=str(cfg.get("groq_api_key") or "").strip(),
+                gemini_api_key=str(cfg.get("gemini_api_key") or "").strip(),
+            )
+
+        def on_done(plan):
+            self.ai_panel.preview_plan_btn.setEnabled(True)
+            self.ai_panel.set_smart_plan(plan)
+            self.ai_panel.status_label.setText("រៀបលំដាប់ Prompt រួចរាល់ — សូមពិនិត្យជំហានខាងលើ រួចចុច Generate!")
+
+        def on_err(exc: Exception):
+            self.ai_panel.preview_plan_btn.setEnabled(True)
+            self.ai_panel.status_label.setText(f"វិភាគ Prompt មិនបាន៖ {exc}")
+
+        call_async(work, on_done, on_err)
+
+    def _generate_script(self, goal: str, tone: str) -> None:
+        p = self.doc.project
+        goal_clean = (goal or str((p.generation or {}).get("goal") or "")).strip()
+        if not goal_clean:
+            self._show_dialog(
+                QMessageBox.Icon.Information,
+                "គោលបំណងនៃវីដេអូ (Video Goal)",
+                "សូមបញ្ចូល «គោលបំណងនៃវីដេអូ» ជាមុនសិន ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានត្រឹមត្រូវ និងមិនងាយខុស!",
+            )
+            self.rail.select("ai")
+            self.show_panel("ai")
+            self.ai_panel.goal_edit.setFocus()
+            return
+        primary = timeline.primary_media(p)
+        video_path = primary.path if (primary and primary.path and os.path.isfile(primary.path)) else ""
+        duration_sec = max(10.0, timeline.timeline_length(p) / 1_000_000.0) if p.media else 30.0
+        topic = goal_clean
+
+        self._cancel_event = threading.Event()
+        cancel_ev = self._cancel_event
+        # Pause any unstarted background prefetch so Export gets 100% of Edge lanes (finished takes stay cached!)
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
+        self.ai_panel.set_busy(True, "AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...")
+        self.voice_panel.generate_btn.setEnabled(False)
+        self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai", percent=8, creep_cap=88)
+        cfg = self.config if isinstance(self.config, dict) else {}
+
+        smart_enabled = self.ai_panel.is_smart_prompt_enabled()
+        if not smart_enabled:
+            self.ai_panel.clear_smart_plan()
+
+        def work():
+            gemini_key = str(cfg.get("gemini_api_key") or "").strip()
+            groq_key = str(cfg.get("groq_api_key") or "").strip()
+            v_info = p.settings.get("default_voice") or {}
+            speech_speed = float(p.settings.get("default_speed", 1.0) or 1.0)
+            vid = str(v_info.get("voice_id") or "piseth")
+            saved_g = str(v_info.get("gender") or "")
+            if saved_g in ("male", "female"):
+                gender = saved_g
+            else:
+                gender = "male" if vid == "piseth" else ("female" if vid == "sreymom" else "neutral")
+            last_err: Optional[Exception] = None
+            ai_step = [15]
+
+            def emit_ai_msg(m: str) -> None:
+                ai_step[0] = min(84, ai_step[0] + 14)
+                self._processProgress.emit(ai_step[0], str(m))
+
+            def emit_plan(plan_obj: Dict[str, Any]) -> None:
+                self._promptPlanReady.emit(plan_obj)
+
+            if video_path and gemini_key and not cancel_ev.is_set():
+                try:
+                    self._processProgress.emit(16, "Gemini AI កំពុងវិភាគសាច់រឿងវីដេអូ...")
+                    from src.services.gemini_service import GeminiVideoAnalyzer
+                    analyzer = GeminiVideoAnalyzer(api_key=gemini_key)
+                    data = analyzer.analyze_and_generate(
+                        video_path=video_path,
+                        user_goal=topic,
+                        tone=tone,
+                        voice_gender=gender,
+                        speech_speed=speech_speed,
+                        smart_prompt=smart_enabled,
+                        plan_cb=emit_plan,
+                        progress_cb=emit_ai_msg,
+                        cancel_check=cancel_ev.is_set,
+                    )
+                    items = data.get("segments", []) if isinstance(data, dict) else (data or [])
+                    if items:
+                        self._processProgress.emit(96, "កំពុងរៀបចំស្គ្រីបចូល Timeline...")
+                        return items
+                except InterruptedError:
+                    raise
+                except Exception as exc:
+                    last_err = exc
+
+            if groq_key and not cancel_ev.is_set():
+                self._processProgress.emit(24, "Groq AI កំពុងអានរូបភាពវីដេអូ និងរៀបរៀង Script...")
+                from src.services.groq_service import GroqScriptGenerator
+                gen = GroqScriptGenerator(api_key=groq_key)
+                data = gen.generate_script(
+                    user_goal=topic,
+                    video_duration_sec=duration_sec,
+                    tone=tone,
+                    voice_gender=gender,
+                    video_path=video_path or None,
+                    speech_speed=speech_speed,
+                    smart_prompt=smart_enabled,
+                    plan_cb=emit_plan,
+                    progress_cb=emit_ai_msg,
+                    cancel_check=cancel_ev.is_set,
+                )
+                items = data.get("segments", []) if isinstance(data, dict) else (data or [])
+                if items:
+                    self._processProgress.emit(96, "កំពុងរៀបចំស្គ្រីបចូល Timeline...")
+                    return items
+
+            if cancel_ev.is_set():
+                raise InterruptedError("បានបោះបង់ការបង្កើតស្គ្រីប (Cancelled)")
+            if last_err is not None:
+                raise last_err
+            raise RuntimeError("សូមបញ្ចូល Groq ឬ Gemini API Key ក្នុងផ្ទាំង «កំណត់ (Settings)» ជាមុនសិន។")
+
+        def on_done(items):
+            self._cancel_event = None
+            self.preview.stop_processing()
+            self.voice_panel.generate_btn.setEnabled(True)
+            if cancel_ev.is_set():
+                self.ai_panel.set_busy(False, "បានបោះបង់ការបង្កើតស្គ្រីប។")
+                return
+            self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបជោគជ័យ៖ {len(items)} ឃ្លា។")
+            self.doc.do(
+                timeline.apply_generated_script,
+                items,
+                goal=goal_clean,
+                tone=tone,
+                label="បង្កើតស្គ្រីប AI (Generate Script)",
+            )
+            self._start_edge_tts_prefetch()
+
+        def on_error(exc: Exception):
+            self._cancel_event = None
+            self.preview.stop_processing()
+            self.voice_panel.generate_btn.setEnabled(True)
+            if isinstance(exc, InterruptedError) or cancel_ev.is_set():
+                self.ai_panel.set_busy(False, "បានបោះបង់ការបង្កើតស្គ្រីប។")
+                return
+            self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបមិនបាន៖ {exc}")
+            self._message("error", str(exc))
+
+        call_async(work, on_done, on_error)
+
+    def _cancel_active_task(self) -> None:
+        if self._cancel_event is not None:
+            self._cancel_event.set()
+            self.preview.frame.scan_overlay.cancel_btn.setEnabled(False)
+            self.preview.frame.scan_overlay.cancel_btn.setText("កំពុងបោះបង់...")
+            self.preview.update_processing("កំពុងបោះបង់ដំណើរការ (Cancelling)...")
+            self.ai_panel.status_label.setText("កំពុងបោះបង់ដំណើរការ...")
+            self.export_panel.status_label.setText("កំពុងបោះបង់ដំណើរការ...")
+
+    def _on_process_progress(self, pct: int, msg: str) -> None:
+        p_val = pct if pct >= 0 else None
+        cap = min(96, pct + 10) if (pct is not None and pct >= 0) else None
+        self.preview.update_processing(msg, percent=p_val, creep_cap=cap)
+        self.ai_panel.set_progress(pct, msg)
+        self.export_panel.set_progress(pct, msg)
+
+    # timeline editing tools (Select / Split / Delete / Ripple / Track flags / Drag / Trim / Context)
+    def _on_track_flag_toggled(self, track_id: str, flag: str, checked: bool) -> None:
+        kw = {}
+        if flag == "lock":
+            kw["locked"] = checked
+            lbl = f"{'ចាក់សោ' if checked else 'ដោះសោ'}ជួរ {track_id}"
+        elif flag == "mute":
+            kw["muted"] = checked
+            lbl = f"{'បិទ' if checked else 'បើក'}សំឡេង {track_id}"
+        elif flag == "eye":
+            kw["hidden"] = checked
+            lbl = f"{'លាក់' if checked else 'បង្ហាញ'}ជួរ {track_id}"
+        else:
+            return
+        self.doc.do(timeline.set_track_flags, track_id, label=lbl, **kw)
+        if track_id == "orig_audio" and flag == "mute":
+            self.timeline.toolbar.set_status("បានបិទសំឡេងដើមវីដេអូ (Muted)" if checked else "បានបើកសំឡេងដើមវីដេអូឡើងវិញ")
+        elif track_id == "sub" and flag == "eye":
+            self._set_subtitle_style({"enabled": not checked})
+
+    def _on_timeline_clip_moved(self, kind: str, clip_id: str, new_start_us: int) -> None:
+        if self.timeline.toolbar.snap.isChecked():
+            # Magnetic snap to playhead within 180ms
+            ph = self.timeline.lanes.playhead_us
+            if abs(new_start_us - ph) < 180_000:
+                new_start_us = ph
+        if kind == "video":
+            self.doc.do(timeline.move_video, clip_id, new_start_us, label="ផ្លាស់ទីឃ្លីបវីដេអូ (Move Clip)")
+        elif kind == "voice":
+            self.doc.do(timeline.move_voice, clip_id, new_start_us, label="ផ្លាស់ទីឃ្លាសំឡេង (Move Voice)")
+        else:
+            self.refresh()
+
+    def _on_timeline_video_trimmed(self, clip_id: str, edge: str, delta_us: int) -> None:
+        p = self.doc.project
+        try:
+            _, c = p.clip_by_id(clip_id)
+        except timeline.TimelineError:
+            self.refresh()
+            return
+        if edge == "in":
+            ok = self.doc.do(
+                timeline.trim_video,
+                clip_id,
+                src_in_us=max(0, c.src_in_us + delta_us),
+                label="កាត់ក្បាលវីដេអូ (Trim In)",
+            )
+        else:
+            ok = self.doc.do(
+                timeline.trim_video,
+                clip_id,
+                src_out_us=max(c.src_in_us + 100_000, c.src_out_us + delta_us),
+                label="កាត់ចុងវីដេអូ (Trim Out)",
+            )
+        if not ok:
+            self.refresh()
+
+    def _show_timeline_context_menu(self, kind: str, clip_id: str, global_pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        from src.ui_qt.theme import fonts as _fonts
+
+        p = self.doc.project
+        orig = p.timeline.track("orig_audio")
+        menu = QMenu(self)
+        menu.setFont(_fonts.ui_font(tokens.TYPE_SIZE["body"]))
+
+        if kind == "orig_audio":
+            if orig.muted:
+                menu.addAction("បើកសំឡេងដើមវីដេអូឡើងវិញ (Unmute)", lambda: self._set_orig_audio(False, max(0.15, orig.gain)))
+            else:
+                menu.addAction("បិទ / លុបសំឡេងដើមវីដេអូ (Mute / Remove)", lambda: self._set_orig_audio(True, orig.gain))
+            menu.addSeparator()
+            menu.addAction("សំឡេងដើម 15% (Duck)", lambda: self._set_orig_audio(False, 0.15))
+            menu.addAction("សំឡេងដើម 50%", lambda: self._set_orig_audio(False, 0.50))
+            menu.addAction("សំឡេងដើម 100%", lambda: self._set_orig_audio(False, 1.00))
+        elif kind == "video":
+            menu.addAction("បំបែកវីដេអូត្រង់នេះ (Split)", lambda: self._on_timeline_tool("split"))
+            menu.addAction("លុបឃ្លីបវីដេអូ (Delete)", lambda: self._on_timeline_tool("delete"))
+            menu.addAction("លុប និងបង្រួមចន្លោះ (Ripple Delete)", lambda: self._on_timeline_tool("ripple"))
+            menu.addSeparator()
+            if orig.muted:
+                menu.addAction("បើកសំឡេងដើមវីដេអូ (Unmute Original Audio)", lambda: self._set_orig_audio(False, max(0.15, orig.gain)))
+            else:
+                menu.addAction("បិទ / លុបសំឡេងដើមវីដេអូ (Mute Original Audio)", lambda: self._set_orig_audio(True, orig.gain))
+        elif kind in ("voice", "sub"):
+            menu.addAction("កែអត្ថបទឃ្លានេះ (Edit Script)", lambda: (self.rail.select("script"), self.show_panel("script")))
+            menu.addAction("បំបែកអក្សររត់ (Split Subtitle)", self._split_subtitle_at_playhead)
+            menu.addAction("លុបឃ្លានេះ (Delete Segment)", lambda: self._on_timeline_tool("delete"))
+        else:
+            menu.addAction("បំបែកវីដេអូត្រង់នេះ (Split)", lambda: self._on_timeline_tool("split"))
+            menu.addAction("+ បន្ថែមចន្លោះខ្មៅ 1s (Insert Gap)", lambda: self._on_timeline_tool("gap"))
+            menu.addAction(
+                "បើកសំឡេងដើមវិញ" if orig.muted else "បិទ / លុបសំឡេងដើម (Mute Original Audio)",
+                lambda: self._set_orig_audio(not orig.muted, orig.gain),
+            )
+        menu.exec(global_pos)
+
+    def _on_timeline_tool(self, tool: str) -> None:
+        p = self.doc.project
+        t_us = self.timeline.lanes.playhead_us
+        sel_kind = self.timeline.lanes.selected_kind
+        sel_id = self.timeline.lanes.selected_id
+        if tool == "select":
+            self.timeline.toolbar.set_status("ជ្រើសរើស · ចុច/អូសឃ្លីបលើ Timeline ឬចុចស្ដាំ (Right-Click)")
+            return
+        if tool == "split":
+            ok = self.doc.do(timeline.split_video, t_us, label="បំបែកវីដេអូ (Split)")
+            if ok:
+                self.timeline.toolbar.set_status(f"បានបំបែកវីដេអូត្រង់ {timecode.format_cc(t_us)}")
+            return
+        if tool == "gap":
+            ok = self.doc.do(timeline.insert_gap, t_us, 1_000_000, label="បន្ថែមចន្លោះខ្មៅ (Insert 1s Gap)")
+            if ok:
+                self.timeline.toolbar.set_status("បានបន្ថែមចន្លោះខ្មៅ 1 វិនាទី")
+            return
+        if tool in ("delete", "ripple"):
+            # Respect whatever the user selected on the Timeline (Original Audio, Voice, Sub, or Video!)
+            if sel_kind == "orig_audio":
+                orig = p.timeline.track("orig_audio")
+                self._set_orig_audio(True, orig.gain)
+                self.timeline.lanes.select_clip("", "")
+                self.timeline.toolbar.set_status("បានបិទ / លុបសំឡេងដើមវីដេអូ (Ctrl+Z ដើម្បីត្រឡប់វិញ)")
+                return
+            if sel_kind == "sub" and sel_id:
+                self.doc.do(timeline.delete_segment, sel_id, label="លុបឃ្លាស្គ្រីប (Delete Segment)")
+                self.timeline.lanes.select_clip("", "")
+                return
+            if sel_kind == "voice" and sel_id:
+                vc = next((c for c in p.timeline.voice.clips if c.id == sel_id), None)
+                if vc is not None:
+                    self.doc.do(timeline.delete_segment, vc.segment, label="លុបឃ្លាសំឡេង (Delete Voice)")
+                    self.timeline.lanes.select_clip("", "")
+                    return
+            clip = None
+            if sel_kind == "video" and sel_id:
+                clip = next((c for c in p.timeline.video.clips if c.id == sel_id), None)
+            if clip is None:
+                clip = timeline.clip_at(p, t_us)
+            if clip is None:
+                self._message("error", "គ្មានឃ្លីបវីដេអូនៅត្រង់ទីតាំង Playhead ទេ។")
+                return
+            is_ripple = tool == "ripple"
+            lbl = "លុប និងបង្រួមចន្លោះ (Ripple Delete)" if is_ripple else "លុបឃ្លីបវីដេអូ (Delete)"
+            ok = self.doc.do(timeline.delete_video_clip, clip.id, ripple=is_ripple, label=lbl)
+            if ok:
+                self.timeline.lanes.select_clip("", "")
+                self.timeline.toolbar.set_status("បានលុបឃ្លីបវីដេអូរួចរាល់")
+
+    # interactive video editing (drag-to-video overlays, avatar & color/transform)
+    def _on_video_item_dropped(self, payload: Dict[str, Any], nx: float, ny: float) -> None:
+        kind = payload.get("kind")
+        if kind == "filter":
+            self._set_video_edits({"filter": str(payload.get("filter") or "none")})
+            self.timeline.toolbar.set_status(f"បានប្រើពណ៌៖ {payload.get('title') or payload.get('filter')}")
+        elif kind == "avatar":
+            self._set_avatar({"enabled": True, "character": str(payload.get("character") or "piseth_cute"), "x": nx, "y": ny})
+            self._test_avatar_talk()
+            self.timeline.toolbar.set_status(f"បានដាក់តុក្កតា Studio៖ {payload.get('title') or 'Avatar'}")
+        elif kind == "overlay":
+            item = dict(payload)
+            item["x"] = nx
+            item["y"] = ny
+            self._add_video_overlay(item)
+
+    def _set_avatar(self, updates: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.set_avatar,
+            label="កែតុក្កតា Studio Avatar",
+            coalesce_key="video.avatar",
+            **updates,
+        )
+
+    def _move_avatar(self, nx: float, ny: float) -> None:
+        self._set_avatar({"x": nx, "y": ny})
+
+    def _test_avatar_talk(self) -> None:
+        if not (self.doc.project.ui.get("avatar") or {}).get("enabled"):
+            self._set_avatar({"enabled": True})
+        self.preview.set_avatar_talking(True)
+        self._avatar_demo_timer.start(3500)
+
+    def _split_subtitle_at_playhead(self) -> None:
+        p = self.doc.project
+        t_us = self.timeline.lanes.playhead_us
+        hit_sc = next((sc for sc in p.timeline.sub.clips if sc.start_us < t_us < sc.end_us), None)
+        if hit_sc is None:
+            # If playhead sits on the edge of a subtitle clip, split cleanly at its midpoint
+            hit_sc = next((sc for sc in p.timeline.sub.clips if sc.start_us <= t_us <= sc.end_us), None)
+            if hit_sc is None:
+                self._message("error", "សូមដាក់បន្ទាត់ក្រហម Playhead លើឃ្លាអក្សររត់ដែលចង់បំបែក។")
+                return
+            t_us = (hit_sc.start_us + hit_sc.end_us) // 2
+        try:
+            seg = p.segment_by_id(hit_sc.segment)
+        except timeline.TimelineError:
+            return
+        words = seg.text.split()
+        if len(words) >= 2:
+            mid = len(words) // 2
+            left_txt, right_txt = " ".join(words[:mid]), " ".join(words[mid:])
+        else:
+            half = max(1, len(seg.text) // 2)
+            left_txt, right_txt = seg.text[:half], seg.text[half:] or seg.text
+        dur_right = max(1_000_000, hit_sc.end_us - t_us)
+        with self.doc.stack.macro("បំបែកអក្សររត់ (Split Subtitle)"):
+            self.doc.do(timeline.update_segment_text, seg.id, left_txt, label="បំបែកអក្សររត់")
+            self.doc.do(timeline.add_segment, text=right_txt, start_us=t_us, dur_us=dur_right, label="បំបែកអក្សររត់")
+
+    def _delete_subtitle_at_playhead(self) -> None:
+        p = self.doc.project
+        t_us = self.timeline.lanes.playhead_us
+        hit_sc = next((sc for sc in p.timeline.sub.clips if sc.start_us <= t_us <= sc.end_us), None)
+        if hit_sc is None:
+            self._message("error", "គ្មានឃ្លាអក្សររត់នៅត្រង់ទីតាំង Playhead ទេ។")
+            return
+        self.doc.do(timeline.delete_segment, hit_sc.segment, label="លុបឃ្លាអក្សររត់ (Delete Subtitle)")
+
+    # Settings: API Keys & VoxCPM Engine Installer ----------------------------
+    def _save_api_keys(self, gemini_key: str, groq_key: str) -> None:
+        from src.core.config import config_manager
+        config_manager.set("gemini_api_key", gemini_key)
+        config_manager.set("groq_api_key", groq_key)
+        if isinstance(self.config, dict):
+            self.config["gemini_api_key"] = gemini_key
+            self.config["groq_api_key"] = groq_key
+
+    def _on_vox_progress(self, frac: float, msg: str) -> None:
+        self.settings_panel.set_installing(True, frac, msg)
+
+    def _install_voxcpm(self) -> None:
+        from src.services.voxcpm_engine_installer import VoxCPMEngineInstaller
+        if self._voxcpm_installer is not None:
+            return
+        inst = VoxCPMEngineInstaller(
+            on_progress=lambda f, m: self._voxProgress.emit(float(f), str(m)),
+        )
+        self._voxcpm_installer = inst
+        self.settings_panel.set_installing(True, 0.02, "កំពុងចាប់ផ្តើមដំឡើង VoxCPM Engine...")
+
+        def work():
+            return inst.install()
+
+        def on_done(ok: bool):
+            self._voxcpm_installer = None
+            msg = "ដំឡើង VoxCPM Engine ជោគជ័យ ១០០%! អាចប្រើសំឡេង Clone បានហើយ។" if ok else "ការដំឡើងត្រូវបានបោះបង់។"
+            self.settings_panel.set_installing(False, 1.0 if ok else 0.0, msg)
+            self.voice_panel.refresh_clones()
+
+        def on_error(exc: Exception):
+            self._voxcpm_installer = None
+            self.settings_panel.set_installing(False, 0.0, f"ដំឡើងមិនបាន៖ {exc}")
+            self._message("error", f"ដំឡើង VoxCPM មិនបាន៖ {exc}")
+
+        call_async(work, on_done, on_error)
+
+    def _cancel_voxcpm_install(self) -> None:
+        if self._voxcpm_installer is not None:
+            self._voxcpm_installer.cancel()
+            self.settings_panel.vox_log.setText("កំពុងបោះបង់ការដំឡើង VoxCPM...")
+
+    def _uninstall_voxcpm(self) -> None:
+        if not self._ask_yes_no(
+            "លុប VoxCPM Engine",
+            "តើបងពិតជាចង់លុប VoxCPM Engine Add-on ចេញមែនទេ?",
+        ):
+            return
+        from src.services.voxcpm_engine_installer import uninstall_engine
+        uninstall_engine()
+        self.settings_panel.refresh_engine_status()
+        self.settings_panel.vox_log.setText("បានលុប VoxCPM Engine ចេញរួចរាល់។")
+
+    def _add_video_overlay(self, payload: Dict[str, Any]) -> None:
+        prev_ids = {str(ov.get("id") or "") for ov in (self.doc.project.ui.get("video_overlays") or [])}
+        self.doc.do(
+            timeline.add_video_overlay,
+            text=str(payload.get("text") or "អក្សរថ្មី"),
+            style=str(payload.get("style") or "headline"),
+            color=str(payload.get("color") or "#FFFFFF"),
+            bg=str(payload.get("bg") or "rgba(15,15,22,0.72)"),
+            font_size=int(payload.get("font_size", 28)),
+            x=float(payload.get("x", 0.5)),
+            y=float(payload.get("y", 0.22)),
+            label="ដាក់អក្សរលើវីដេអូ (Add Overlay)",
+        )
+        # Select newly created overlay so continuous typing / colour edits update it live!
+        if payload.get("_live_typing"):
+            for ov in (self.doc.project.ui.get("video_overlays") or []):
+                oid = str(ov.get("id") or "")
+                if oid and oid not in prev_ids:
+                    self.edit_video_panel.select_overlay_by_id(oid)
+                    break
+
+    def _edit_video_overlay(self, overlay_id: str, updates: Dict[str, Any]) -> None:
+        if not overlay_id or not updates:
+            return
+        self.doc.do(
+            timeline.update_video_overlay,
+            overlay_id,
+            label="កែអក្សរលើវីដេអូ (Edit Overlay)",
+            coalesce_key=f"overlay.edit.{overlay_id}",
+            **updates,
+        )
+
+    def _move_video_overlay(self, overlay_id: str, nx: float, ny: float) -> None:
+        self.doc.do(
+            timeline.update_video_overlay,
+            overlay_id,
+            x=nx,
+            y=ny,
+            label="ផ្លាស់ទីអក្សរលើវីដេអូ (Move Overlay)",
+            coalesce_key=f"overlay.pos.{overlay_id}",
+        )
+
+    def _resize_video_overlay(self, overlay_id: str, font_size: int) -> None:
+        self.doc.do(
+            timeline.update_video_overlay,
+            overlay_id,
+            font_size=font_size,
+            label="ប្តូរទំហំអក្សរលើវីដេអូ (Resize Overlay)",
+            coalesce_key=f"overlay.size.{overlay_id}",
+        )
+
+    def _open_edit_subtab(self, sub_key: str) -> None:
+        self.rail.select("edit")
+        self.show_panel("edit")
+        self.edit_video_panel.subtabs.set_value(sub_key)
+        self.edit_video_panel._switch_subtab(sub_key)
+
+    def _delete_video_overlay(self, overlay_id: str) -> None:
+        self.doc.do(timeline.delete_video_overlay, overlay_id, label="លុបអក្សរលើវីដេអូ (Delete Overlay)")
+
+    def _set_video_edits(self, updates: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.set_video_edits,
+            label="កែពណ៌/ទម្រង់វីដេអូ (Edit Video)",
+            coalesce_key="video.edits",
+            **updates,
+        )
+
+    # script / subtitle / audio edits -----------------------------------------
+    def _add_segment(self) -> None:
+        t_us = self.timeline.lanes.playhead_us
+        self.doc.do(
+            timeline.add_segment,
+            text="",
+            start_us=t_us,
+            dur_us=3_000_000,
+            label="បន្ថែមឃ្លាស្គ្រីប (Add Segment)",
+        )
+
+    def _edit_segment_text(self, seg_id: str, text: str) -> None:
+        self.doc.do(
+            timeline.update_segment_text,
+            seg_id,
+            text,
+            label="កែអត្ថបទស្គ្រីប (Edit Script)",
+            coalesce_key=f"segment.text.{seg_id}",
+        )
+        self._schedule_edge_tts_prefetch()
+
+    def _delete_segment(self, seg_id: str) -> None:
+        self.doc.do(timeline.delete_segment, seg_id, label="លុបឃ្លាស្គ្រីប (Delete Segment)")
+
+    def _preview_segment(self, seg_id: str) -> None:
+        try:
+            seg = self.doc.project.segment_by_id(seg_id)
+        except timeline.TimelineError:
+            return
+        text = (seg.text or "").strip()
+        if not text:
+            self._message("error", "ឃ្លានេះមិនទាន់មានអត្ថបទទេ។")
+            return
+        v = self.doc.project.settings.get("default_voice") or {"engine": "edge", "voice_id": "piseth"}
+        speed = float(self.doc.project.settings.get("default_speed", 1.0) or 1.0)
+        pitch = str(self.doc.project.settings.get("default_pitch") or "+0Hz")
+        self._preview_voice(v, speed, pitch, custom_text=text)
+
+    def _set_subtitle_style(self, updates: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.set_subtitle_style,
+            label="កែទម្រង់អក្សររត់ (Subtitle Style)",
+            coalesce_key="subtitle.style",
+            **updates,
+        )
+
+    def _set_orig_audio(self, muted: bool, gain: float) -> None:
+        self.doc.do(
+            timeline.set_orig_audio,
+            muted=muted,
+            gain=gain,
+            label="កែសំឡេងដើម (Original Audio)",
+            coalesce_key="orig_audio",
+        )
+
+    def _export_srt(self) -> None:
+        p = self.doc.project
+        if not p.segments:
+            self._message("error", "មិនទាន់មានស្គ្រីបសម្រាប់នាំចេញ .SRT ទេ។")
+            return
+        from src.core.constants import DEFAULT_OUTPUT_DIR
+        from src.services.subtitle_renderer import legacy_srt
+
+        os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
+        safe_title = default_export_stem(p, str(DEFAULT_OUTPUT_DIR), ext=".srt")
+        out_srt, _ = QFileDialog.getSaveFileName(
+            self, "នាំចេញឯកសារ .SRT", os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.srt"), "SubRip (*.srt)"
+        )
+        if not out_srt:
+            return
+        vc_by_seg = {vc.segment: vc for vc in p.timeline.voice.clips}
+        sc_by_seg = {sc.segment: sc for sc in p.timeline.sub.clips}
+        segs = []
+        for seg in p.segments:
+            vc = vc_by_seg.get(seg.id)
+            sc = sc_by_seg.get(seg.id)
+            s_us = vc.start_us if vc else (sc.start_us if sc else 0)
+            e_us = sc.end_us if sc else (s_us + 3_000_000)
+            segs.append({"start": s_us / 1_000_000.0, "end": max(s_us + 500_000, e_us) / 1_000_000.0, "text": seg.text})
+        legacy_srt(segs, out_srt)
+        self._show_dialog(QMessageBox.Icon.Information, "នាំចេញ .SRT", f"បានរក្សាទុកឯកសារ .SRT រួចរាល់!\n{out_srt}")
+
+    # Clone voice inline builder / reference playback / delete ----------------
+    def _create_clone_voice(self, voice_name: str, src_path: str, gender: str, prompt_txt: str) -> None:
+        from src.core.voice_manager import voice_manager
+
+        if not src_path or not os.path.isfile(src_path):
+            self._message("error", "រកមិនឃើញឯកសារសំឡេងដែលបានជ្រើសទេ។")
+            return
+        ext = os.path.splitext(src_path)[1].lower()
+        temp_wav = None
+        use_path = src_path
+        try:
+            # If user picked a video file, extract clean mono 24kHz WAV (max 20s) for cloning
+            if ext in (".mp4", ".mov", ".mkv", ".webm", ".avi"):
+                import subprocess
+                from src.utils.ffmpeg_utils import get_ffmpeg_binary
+                from src.utils.platform_utils import no_window_flags
+                temp_wav = os.path.join(tempfile.gettempdir(), f"aivs_clone_extract_{os.getpid()}.wav")
+                subprocess.run(
+                    [get_ffmpeg_binary(), "-y", "-i", src_path, "-vn", "-t", "20", "-ac", "1", "-ar", "24000", temp_wav],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=no_window_flags(),
+                    check=True,
+                    timeout=60,
+                )
+                use_path = temp_wav
+
+            prof = voice_manager.add_voice(
+                name=voice_name,
+                source_file_path=use_path,
+                gender=gender,
+                prompt_text=prompt_txt,
+            )
+            pid = str(prof["id"])
+            g_code = "female" if ("ស្រី" in gender or "female" in gender.lower()) else "male"
+            self.voice_panel.refresh_clones(select_id=pid)
+            self.voice_panel.clear_clone_builder(f"បានបន្ថែមសំឡេង Clone «{prof['name']}» ជោគជ័យ!")
+            self.voice_panel._switch_to_tab("clone")
+            self._set_voice({"engine": "clone", "voice_id": pid, "label": prof["name"], "gender": g_code})
+            self.voice_panel.status_label.setText(f"បានបន្ថែមសំឡេង Clone «{prof['name']}» ({gender}) ជោគជ័យ!")
+        except Exception as exc:
+            self._message("error", f"បន្ថែមសំឡេង Clone មិនបាន៖ {exc}")
+        finally:
+            if temp_wav and os.path.isfile(temp_wav):
+                try:
+                    os.remove(temp_wav)
+                except OSError:
+                    pass
+
+    def _ensure_sound_player(self):
+        if self._sound_player is None:
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            self._sound_audio = QAudioOutput(self)
+            self._sound_audio.setVolume(1.0)
+            self._sound_player = QMediaPlayer(self)
+            self._sound_player.setAudioOutput(self._sound_audio)
+            self._sound_player.playbackStateChanged.connect(self._on_sound_state_changed)
+        return self._sound_player
+
+    def _on_sound_state_changed(self, state) -> None:
+        from PySide6.QtMultimedia import QMediaPlayer
+        if state == QMediaPlayer.PlaybackState.StoppedState:
+            self._on_sound_finished()
+
+    def _on_sound_finished(self) -> None:
+        self._sound_end_timer.stop()
+        self.voice_panel.set_playing_audio(False)
+        self.preview.set_avatar_talking(False)
+
+    def _stop_audio_preview(self) -> None:
+        self._sound_end_timer.stop()
+        if sys.platform == "win32":
+            try:
+                import winsound
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            except Exception:
+                pass
+        if self._sound_player is not None:
+            try:
+                from PySide6.QtCore import QUrl
+                self._sound_player.stop()
+                self._sound_player.setSource(QUrl())
+            except Exception:
+                pass
+        self._avatar_demo_timer.stop()
+        self.preview.set_avatar_talking(False)
+        self.voice_panel.set_playing_audio(False)
+        self.voice_panel.status_label.setText("បានឈប់ចាក់សំឡេង។")
+        self.voice_panel.builder_status.setText("បានឈប់ចាក់សំឡេង។")
+
+    @staticmethod
+    def _prepare_playable_wav(path: str) -> tuple[str, float]:
+        """Return a native Windows PCM WAV path + exact duration_s (converting non-WAV audio via FFmpeg)."""
+        import hashlib
+        import subprocess
+        import wave
+
+        abs_p = os.path.abspath(str(path))
+        if abs_p.lower().endswith(".wav"):
+            try:
+                with wave.open(abs_p, "rb") as w:
+                    rate = w.getframerate()
+                    if rate > 0 and w.getsampwidth() == 2:
+                        return abs_p, max(0.3, w.getnframes() / float(rate))
+            except Exception:
+                pass
+        # Convert non-WAV (MP3/M4A/OGG/MP4) to a cached PCM WAV for instant native winsound playback
+        st = os.stat(abs_p)
+        sig = hashlib.sha256(f"{abs_p}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:16]
+        wav_out = os.path.join(tempfile.gettempdir(), f"aivs_play_{sig}.wav")
+        if not (os.path.isfile(wav_out) and os.path.getsize(wav_out) > 1000):
+            from src.utils.ffmpeg_utils import get_ffmpeg_binary
+            from src.utils.platform_utils import no_window_flags
+            subprocess.run(
+                [get_ffmpeg_binary(), "-y", "-hide_banner", "-loglevel", "error",
+                 "-i", abs_p, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", wav_out],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=no_window_flags(),
+                check=True,
+                timeout=30,
+            )
+        dur_s = 3.5
+        try:
+            with wave.open(wav_out, "rb") as w:
+                if w.getframerate() > 0:
+                    dur_s = max(0.3, w.getnframes() / float(w.getframerate()))
+        except Exception:
+            pass
+        return wav_out, dur_s
+
+    def _play_audio_path(self, path: str, display_name: str = "", voice_id: str = "") -> None:
+        if not path or not os.path.isfile(str(path)):
+            self._message("error", "រកមិនឃើញឯកសារសំឡេងទេ។")
+            return
+        try:
+            disp = display_name or os.path.basename(str(path))
+            if sys.platform == "win32":
+                import winsound
+                self._sound_end_timer.stop()
+                winsound.PlaySound(None, winsound.SND_PURGE)
+                wav_path, dur_s = self._prepare_playable_wav(path)
+                winsound.PlaySound(
+                    wav_path,
+                    winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
+                )
+                self._sound_end_timer.start(int(round(dur_s * 1000)) + 180)
+                if (self.doc.project.ui.get("avatar") or {}).get("enabled"):
+                    self.preview.set_avatar_talking(True)
+                    self._avatar_demo_timer.start(int(round(dur_s * 1000)) + 100)
+            else:
+                from PySide6.QtCore import QUrl
+                player = self._ensure_sound_player()
+                player.stop()
+                player.setSource(QUrl.fromLocalFile(os.path.abspath(str(path))))
+                player.play()
+            self.voice_panel.set_playing_audio(True, disp, voice_id)
+            msg = f"កំពុងចាក់សំឡេង៖ {disp}"
+            self.voice_panel.status_label.setText(msg)
+            self.voice_panel.builder_status.setText(msg)
+        except Exception as exc:
+            self._message("error", f"ចាក់សំឡេងមិនបាន៖ {exc}")
+
+    def _play_clone_ref(self, voice_id: str) -> None:
+        from src.core.voice_manager import voice_manager
+        prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == voice_id), None)
+        path = (prof or {}).get("file_path") or (prof or {}).get("ref_audio_path") or (prof or {}).get("audio_path")
+        if not path or not os.path.isfile(str(path)):
+            self._message("error", "រកមិនឃើញឯកសារសំឡេងគំរូដើមទេ។")
+            return
+        self._play_audio_path(str(path), display_name=str((prof or {}).get("name") or ""), voice_id=voice_id)
+
+    def _delete_clone_voice(self, voice_id: str) -> None:
+        from src.core.voice_manager import voice_manager
+        prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == voice_id), None)
+        if not prof:
+            return
+        if not self._ask_yes_no(
+            "លុបសំឡេង Clone",
+            f"តើបងពិតជាចង់លុបសំឡេង Clone «{prof.get('name')}» មែនទេ?",
+        ):
+            return
+        if self.voice_panel._playing_voice_id == voice_id:
+            self._stop_audio_preview()
+        voice_manager.delete_voice(voice_id)
+        self.voice_panel.refresh_clones()
+        self.voice_panel.status_label.setText("បានលុបសំឡេង Clone រួចរាល់។")
+
+    def _preview_voice(self, voice: Dict[str, Any], speed: float, pitch: str, custom_text: str = "") -> None:
+        engine = str(voice.get("engine") or "edge")
+        vid = str(voice.get("voice_id") or "piseth")
+        label = str(voice.get("label") or ("ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"))
+        sample_text = custom_text or (
+            "សួស្ដីបងប្អូនទាំងអស់គ្នា នេះជាសំឡេងគំរូសម្រាប់ការអត្ថាធិប្បាយវីដេអូខ្មែរ។"
+            if vid != "sreymom"
+            else "សួស្ដីមិត្តៗទាំងអស់គ្នា នាងខ្ញុំស្រីមុំរួចរាល់ក្នុងការអត្ថាធិប្បាយហើយចាស។"
+        )
+        # Stop any active playback & pause background prefetch so Preview gets instant clean Edge access
+        self._stop_audio_preview()
+        if self._last_preview_wav and os.path.isfile(self._last_preview_wav):
+            try:
+                os.remove(self._last_preview_wav)
+            except OSError:
+                pass
+            self._last_preview_wav = None
+        self._cancel_event = threading.Event()
+        cancel_ev = self._cancel_event
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
+        self.voice_panel.set_preview_busy(True, f"កំពុងបង្កើតសំឡេងគំរូ {label}...")
+        if self.doc.has_media:
+            self.preview.start_processing(f"កំពុងផលិតសំឡេងគំរូ Neural ({label})...", theme="voice", percent=15, creep_cap=88)
+
+        def work():
+            import time as _time
+            if cancel_ev.is_set():
+                raise InterruptedError("បានបោះបង់")
+            from src.core.voice_manager import voice_manager
+            from src.services.vocpm_service import VoCPMTTSService
+
+            tts = VoCPMTTSService()
+            out_path = os.path.join(tempfile.gettempdir(), f"aivs_qt_preview_{vid}_{int(_time.time() * 1000)}.wav")
+            info: Dict[str, Any] = {}
+            if engine == "clone":
+                prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == vid), None)
+                if not prof:
+                    raise RuntimeError("រកមិនឃើញសំឡេង Clone នេះទេ។")
+                tts.synthesize(
+                    sample_text,
+                    out_path,
+                    voice="custom",
+                    speed=speed,
+                    reference_audio=prof.get("file_path") or prof.get("ref_audio_path") or prof.get("audio_path"),
+                    prompt_text=prof.get("prompt_text") or "",
+                    result_info=info,
+                )
+            else:
+                tts.synthesize(
+                    sample_text,
+                    out_path,
+                    voice=vid,
+                    speed=speed,
+                    pitch=pitch,
+                    result_info=info,
+                )
+            return out_path, bool(info.get("authentic", True))
+
+        def on_done(res):
+            self._cancel_event = None
+            self.preview.stop_processing()
+            if cancel_ev.is_set():
+                self.voice_panel.set_preview_busy(False, "បានបោះបង់ការស្តាប់គំរូ។")
+                return
+            out_path, authentic = res
+            self._last_preview_wav = out_path
+            tag = "Neural ដើម" if authentic else "Clone"
+            self.voice_panel.set_preview_busy(False)
+            self._play_audio_path(out_path, display_name=f"{label} ({tag})")
+
+        def on_error(exc: Exception):
+            self._cancel_event = None
+            self.preview.stop_processing()
+            if isinstance(exc, InterruptedError) or cancel_ev.is_set():
+                self.voice_panel.set_preview_busy(False, "បានបោះបង់ការស្តាប់គំរូ។")
+                return
+            self.voice_panel.set_preview_busy(False, f"បង្កើតសំឡេងគំរូមិនបាន៖ {exc}")
+            self._message("error", str(exc))
+
+        call_async(work, on_done, on_error)
+
     def browse_import(self) -> None:
         start = os.path.expanduser("~")
         paths, _ = QFileDialog.getOpenFileNames(self, "ជ្រើសរើសវីដេអូ", start, VIDEO_FILTER)
         if paths:
             self.doc.import_paths(paths)
 
-    def _export(self) -> None:
-        QMessageBox.information(self, "នាំចេញ (Export)", EXPORT_LATER)
+    def _prepare_video_switch(self) -> None:
+        """Stop active playback/prefetch before swapping to a new video."""
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
+        if self.player is not None and hasattr(self.player, "set_playing"):
+            try:
+                self.player.set_playing(False)
+            except Exception:
+                pass
+        self._stop_audio_preview()
+
+    def _after_video_switched(self, video_name: str) -> None:
+        self.seek(0)
+        self.ai_panel.status_label.setText(f"បានប្តូរវីដេអូទៅ «{video_name}» — សូមបង្កើតស្គ្រីប AI ថ្មី។")
+        self.export_panel.status_label.setText("")
+        self.timeline.toolbar.set_status(f"បានប្តូរវីដេអូថ្មី៖ {video_name} (Ctrl+Z ដើម្បីត្រឡប់ក្រោយ)")
+        self.indexer.schedule()
+
+    def browse_replace_video(self) -> None:
+        start = os.path.expanduser("~")
+        primary = timeline.primary_media(self.doc.project)
+        if primary is not None and primary.path and os.path.isdir(os.path.dirname(primary.path)):
+            start = os.path.dirname(primary.path)
+        path, _ = QFileDialog.getOpenFileName(self, "ជ្រើសវីដេអូថ្មីដើម្បីប្តូរ (Replace Video)", start, VIDEO_FILTER)
+        if not path:
+            return
+        self._prepare_video_switch()
+
+        def _on_replaced(_ids):
+            try:
+                self.doc.importFinished.disconnect(_on_replaced)
+            except Exception:
+                pass
+            if _ids:
+                self._after_video_switched(os.path.basename(path))
+
+        self.doc.importFinished.connect(_on_replaced)
+        self.doc.replace_video_path(path, reset_script=True)
+
+    def _switch_active_media(self, media_id: str) -> None:
+        p = self.doc.project
+        primary = timeline.primary_media(p)
+        if primary is not None and primary.id == media_id:
+            return
+        try:
+            target = p.media_by_id(media_id)
+        except timeline.TimelineError:
+            return
+        self._prepare_video_switch()
+        ok = self.doc.do(
+            timeline.switch_active_media,
+            media_id,
+            reset_script=True,
+            label="ប្តូរវីដេអូលើ Timeline (Switch Video)",
+        )
+        if ok:
+            self._after_video_switched(os.path.basename(target.path) or target.id)
+
+    def _remove_media(self, media_id: str) -> None:
+        self.doc.do(timeline.remove_media, media_id, label="លុបវីដេអូពីមេឌៀ (Remove Media)")
+
+    # Storage & Clear Data ----------------------------------------------------
+    def _set_auto_clean_temp(self, enabled: bool) -> None:
+        from src.core.config import config_manager
+        val = bool(enabled)
+        config_manager.set("auto_clean_temp", val)
+        if isinstance(self.config, dict):
+            self.config["auto_clean_temp"] = val
+
+    def _refresh_storage_report(self, status_msg: str = "") -> None:
+        from src.services.storage_cleaner import scan_storage
+        active_id = self.doc.project.id if self.doc.persisted else None
+        projects_dir = self.session.store.root
+        projects_file = self.session.store.index_file
+
+        def work():
+            return scan_storage(active_project_id=active_id, projects_dir=projects_dir)
+
+        def on_done(report):
+            self.settings_panel.update_storage_report(report, status_msg=status_msg)
+
+        call_async(work, on_done, lambda _e: None)
+
+    def _clear_storage_data(self, categories: list) -> None:
+        cats = list(categories or [])
+        if not cats:
+            return
+        if "old_projects" in cats:
+            if not self._ask_yes_no(
+                "សម្អាតគម្រោងចាស់ៗ (Clear Old Projects)",
+                "តើបងពិតជាចង់លុបគម្រោងចាស់ៗទាំងអស់ចេញពីកុំព្យូទ័រមែនទេ?\n"
+                "(គម្រោងកំពុងបើក, API Keys, ពណ៌កម្មវិធី, សំឡេង Clone និងវីដេអូ Export មិនត្រូវបានលុបឡើយ។)",
+            ):
+                return
+        from src.services.storage_cleaner import clear_storage, scan_storage
+        active_id = self.doc.project.id if self.doc.persisted else None
+        projects_dir = self.session.store.root
+        projects_file = self.session.store.index_file
+        self.settings_panel.storage_status.setText("កំពុងសម្អាតទិន្នន័យ...")
+
+        def work():
+            res = clear_storage(
+                cats,
+                active_project_id=active_id,
+                projects_dir=projects_dir,
+                projects_file=projects_file,
+            )
+            report = scan_storage(active_project_id=active_id, projects_dir=projects_dir)
+            return res, report
+
+        def on_done(pair):
+            res, report = pair
+            if "project_caches" in cats:
+                try:
+                    self.assets.clear()
+                except Exception:
+                    pass
+                self.indexer.schedule()
+            extra = f" (គម្រោងចាស់ {res.removed_projects})" if res.removed_projects else ""
+            msg = f"បានសម្អាតជោគជ័យ៖ រំដោះទំហំបាន {res.freed_formatted} ({res.removed_files} ឯកសារ){extra}!"
+            self.settings_panel.update_storage_report(report, status_msg=msg)
+            self.timeline.toolbar.set_status(msg)
+
+        def on_err(exc: Exception):
+            self.settings_panel.storage_status.setText(f"សម្អាតមិនបាន៖ {exc}")
+            self._message("error", f"សម្អាតមិនបាន៖ {exc}")
+
+        call_async(work, on_done, on_err)
+
+    def _export(self, quality: Optional[str] = None) -> None:
+        p = self.doc.project
+        primary = timeline.primary_media(p)
+        if primary is None or not primary.path or not os.path.isfile(primary.path):
+            self._show_dialog(QMessageBox.Icon.Warning, "នាំចេញ (Export)", "សូមនាំចូលវីដេអូជាមុនសិន។")
+            return
+        if not p.segments:
+            self._show_dialog(
+                QMessageBox.Icon.Information,
+                "នាំចេញ (Export)",
+                "មិនទាន់មានស្គ្រីបអត្ថាធិប្បាយទេ។ សូមចូលផ្ទាំង AI ដើម្បីបង្កើតស្គ្រីបជាមុនសិន។",
+            )
+            return
+
+        from src.core.constants import DEFAULT_OUTPUT_DIR
+        os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
+        safe_title = default_export_stem(p, str(DEFAULT_OUTPUT_DIR), ext=".mp4")
+        default_out = os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.mp4")
+        out_path, _ = QFileDialog.getSaveFileName(self, "នាំចេញវីដេអូ (Export MP4)", default_out, "MP4 Video (*.mp4)")
+        if not out_path:
+            return
+
+        # Build v1-compatible segment rows from the timeline
+        vc_by_seg = {vc.segment: vc for vc in p.timeline.voice.clips}
+        sc_by_seg = {sc.segment: sc for sc in p.timeline.sub.clips}
+        total_us = max(1_000_000, timeline.timeline_length(p))
+        rows = []
+        for idx, seg in enumerate(p.segments):
+            vc = vc_by_seg.get(seg.id)
+            sc = sc_by_seg.get(seg.id)
+            start_us = vc.start_us if vc else (sc.start_us if sc else 0)
+            end_us = sc.end_us if sc else min(total_us, start_us + 4_000_000)
+            rows.append({
+                "start": timecode.format_cc(start_us),
+                "end": timecode.format_cc(max(start_us + 500_000, end_us)),
+                "text": seg.text,
+            })
+
+        v_info = p.settings.get("default_voice") or {}
+        vid = str(v_info.get("voice_id") or "piseth")
+        vlabel = str(v_info.get("label") or ("ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"))
+        speed = float(p.settings.get("default_speed", 1.0) or 1.0)
+        pitch = str(p.settings.get("default_pitch") or "+0Hz")
+        gen = p.generation or {}
+        goal = str(gen.get("goal") or "")
+        tone = str(gen.get("tone") or "")
+        cfg = dict(self.config) if isinstance(self.config, dict) else {}
+
+        # Sync subtitle, audio, aspect & quality settings from the Editor panels
+        st = p.subtitle_styles or {}
+        cfg["studio_burn_subtitles"] = bool(st.get("enabled", True))
+        cfg["studio_sub_color"] = str(st.get("color", "yellow"))
+        cfg["studio_sub_font_size"] = int(st.get("font_size", 38))
+        cfg["studio_sub_position"] = str(st.get("position", "bottom"))
+        cfg["studio_sub_box"] = bool(st.get("box", False))
+        cfg["studio_karaoke_highlight"] = bool(st.get("karaoke", True))
+        orig_track = p.timeline.track("orig_audio")
+        cfg["studio_keep_original_audio"] = not orig_track.muted
+        cfg["bg_audio_volume"] = float(orig_track.gain)
+        cfg["studio_aspect_ratio"] = str((p.settings.get("canvas") or {}).get("aspect", "original"))
+        cfg["studio_video_quality"] = str(quality or self.export_panel.current_quality() or "original")
+
+        avatar_cfg = dict(p.ui.get("avatar") or {})
+        video_edits_cfg = dict(p.ui.get("video_edits") or {})
+        overlays_cfg = [dict(ov) for ov in (p.ui.get("video_overlays") or [])]
+        self._cancel_event = threading.Event()
+        cancel_ev = self._cancel_event
+        # Pause any unstarted background prefetch so Export gets 100% of Edge lanes (finished takes stay cached!)
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
+
+        self.topbar.export.setEnabled(False)
+        self.export_panel.set_exporting(True)
+        is_clone_voice = v_info.get("engine") in ("clone", "voxcpm")
+        start_msg = (
+            f"កំពុងផលិតសំឡេង Clone ({vlabel}) និងនាំចេញវីដេអូ MP4..."
+            if is_clone_voice
+            else f"កំពុងផលិតសំឡេង {vlabel} (Neural TTS លឿន) និងនាំចេញវីដេអូ MP4..."
+        )
+        self.ai_panel.status_label.setText(start_msg)
+        self.preview.start_processing(start_msg, theme="export", percent=2, creep_cap=16)
+
+        # Render custom text/badge overlays to a crisp full-res RGBA PNG on the GUI thread (QPainter/QFont safe)
+        aspect_val = str((p.settings.get("canvas") or {}).get("aspect", "original")).lower()
+        qual_val = str(cfg.get("studio_video_quality") or "original").lower()
+        if "9:16" in aspect_val:
+            out_w, out_h = 1080, 1920
+        elif "16:9" in aspect_val or qual_val == "1080p":
+            out_w, out_h = 1920, 1080
+        elif qual_val == "720p":
+            out_w, out_h = 1280, 720
+        elif primary.video and primary.video.w and primary.video.h:
+            out_w, out_h = int(primary.video.w), int(primary.video.h)
+        else:
+            out_w, out_h = 1920, 1080
+
+        overlay_png_tmp: Optional[str] = None
+        if overlays_cfg:
+            from src.ui_qt.avatar_renderer import render_overlays_png
+            cand_png = os.path.join(tempfile.gettempdir(), f"aivs_qt_overlays_{p.id}.png")
+            overlay_png_tmp = render_overlays_png(overlays_cfg, out_w, out_h, cand_png)
+
+        # Pre-render all 16 Cute Studio Avatar lip-sync sprites on the GUI thread (~20ms)
+        # so the worker thread NEVER touches Qt QFont/QPainter!
+        avatar_sprites_pack: Optional[dict] = None
+        if avatar_cfg.get("enabled"):
+            from src.ui_qt.avatar_renderer import prerender_avatar_sprites
+            avatar_sprites_pack = prerender_avatar_sprites(avatar_cfg, out_w, out_h)
+
+        def work():
+            import shutil
+            import subprocess
+            from src.core.voice_manager import voice_manager
+            from src.services.studio_export import StudioCallbacks, StudioExport, StudioExportRequest
+            from src.services.tts_engine import TtsEngine
+            from src.ui_qt.avatar_renderer import build_video_edits_vf
+            from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video
+            from src.utils.platform_utils import no_window_flags
+
+            ffmpeg_bin = get_ffmpeg_binary()
+            narration_tmp = os.path.join(tempfile.gettempdir(), f"aivs_qt_master_{p.id}.wav")
+            has_avatar = bool(avatar_cfg.get("enabled"))
+            # Stage final MP4 inside %TEMP% first, then atomically move to out_path so Windows Explorer
+            # NEVER caches a blank icon on an unfinished 0-byte file and generates the video thumbnail immediately!
+            staged_final = os.path.join(tempfile.gettempdir(), f"aivs_qt_final_{p.id}.mp4")
+            render_target = (
+                os.path.join(tempfile.gettempdir(), f"aivs_qt_base_{p.id}.mp4")
+                if has_avatar
+                else staged_final
+            )
+            is_clone = v_info.get("engine") in ("clone", "voxcpm")
+            eff_vid = vid
+            eff_vlabel = vlabel
+            if not is_clone:
+                eff_vid = "sreymom" if ("sreymom" in vid.lower() or "ស្រីមុំ" in vlabel) else "piseth"
+                eff_vlabel = "ស្រីមុំ" if eff_vid == "sreymom" else "ពិសិដ្ឋ"
+            vdur_est = max(1.0, (primary.duration_us or total_us) / 1_000_000.0)
+            extra_vf = build_video_edits_vf(video_edits_cfg, duration_s=vdur_est) or None
+            export_fonts_dir = _prepare_export_fonts_dir()
+
+            stage_scale = 0.78 if has_avatar else 0.98
+            last_pct = [2]
+
+            def on_notify(msg: str) -> None:
+                self._processProgress.emit(last_pct[0], str(msg))
+
+            def on_frac(frac: float, msg: str) -> None:
+                f = float(frac)
+                if f > 1.0:
+                    f = f / 100.0
+                pct_int = max(last_pct[0], min(98, int(round(f * 100.0 * stage_scale))))
+                last_pct[0] = pct_int
+                self._processProgress.emit(pct_int, str(msg) if msg else f"កំពុងដំណើរការ {pct_int}%...")
+
+            req = StudioExportRequest(
+                project_id=p.id,
+                title=p.title or safe_title,
+                video_path=primary.path,
+                segments=rows,
+                script_text="\n".join(r["text"] for r in rows),
+                output_video=render_target,
+                narration_path=narration_tmp,
+                goal=goal,
+                tone=tone,
+                voice_label=f"សំឡេង Clone: {eff_vlabel}" if is_clone else eff_vlabel,
+                voice_id=eff_vid,
+                speed=speed,
+                pitch=pitch,
+                config=cfg,
+                profiles=voice_manager.get_all(),
+                fonts_dir=export_fonts_dir,
+                ffmpeg=ffmpeg_bin,
+                extra_vf=extra_vf,
+                overlay_png=overlay_png_tmp,
+                keep_narration=has_avatar,
+            )
+            cbs = StudioCallbacks(
+                notify=on_notify,
+                progress=on_frac,
+                cancelled=cancel_ev.is_set,
+            )
+            try:
+                res = StudioExport(
+                    store=self.session.store,
+                    engine=TtsEngine(),
+                    lanes={"edge": 2, "voxcpm": 1},
+                ).run(req, cbs)
+            finally:
+                if overlay_png_tmp and os.path.isfile(overlay_png_tmp):
+                    try:
+                        os.remove(overlay_png_tmp)
+                    except OSError:
+                        pass
+
+            if has_avatar and not cancel_ev.is_set():
+                from src.ui_qt.avatar_renderer import composite_avatar_on_mp4
+                self._processProgress.emit(80, "កំពុងភ្ជាប់តុក្កតា Studio Cute ហើបមាត់តាមសំឡេង...")
+                env_wav = os.path.join(tempfile.gettempdir(), f"aivs_qt_env_{p.id}.wav")
+                try:
+                    # Prefer pure narration master WAV for 100% clean speech lip-sync (no BG music bleed!)
+                    lip_wav = narration_tmp if os.path.isfile(narration_tmp) else env_wav
+                    if lip_wav == env_wav:
+                        subprocess.run(
+                            [ffmpeg_bin, "-y", "-i", res.output, "-vn", "-ac", "1", "-ar", "16000", env_wav],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=no_window_flags(),
+                            timeout=60,
+                        )
+                    meta = probe_video(res.output)
+                    vw, vh = out_w, out_h
+                    res_str = str(meta.get("resolution") or "")
+                    if "x" in res_str:
+                        try:
+                            rw_s, rh_s = res_str.lower().split("x", 1)
+                            vw, vh = int(rw_s), int(rh_s)
+                        except ValueError:
+                            pass
+                    vdur = float(meta.get("duration") or res.duration_s or 10.0)
+
+                    def on_avatar_prog(f: float) -> None:
+                        pct_int = min(98, 80 + int(round(max(0.0, min(1.0, f)) * 18.0)))
+                        self._processProgress.emit(pct_int, f"កំពុងភ្ជាប់តុក្កតា Studio Cute ({pct_int}%)...")
+
+                    composite_avatar_on_mp4(
+                        ffmpeg_bin=ffmpeg_bin,
+                        input_mp4=res.output,
+                        narration_wav=lip_wav,
+                        output_mp4=staged_final,
+                        avatar_cfg=avatar_cfg,
+                        video_w=vw,
+                        video_h=vh,
+                        duration_s=vdur,
+                        cancel_check=cancel_ev.is_set,
+                        progress_cb=on_avatar_prog,
+                        prerendered=avatar_sprites_pack,
+                    )
+                    res.output = staged_final
+                finally:
+                    for tmpf in (render_target, env_wav, narration_tmp):
+                        try:
+                            if tmpf != staged_final and os.path.isfile(tmpf):
+                                os.remove(tmpf)
+                        except OSError:
+                            pass
+            elif os.path.isfile(narration_tmp):
+                try:
+                    os.remove(narration_tmp)
+                except OSError:
+                    pass
+
+            # Atomically place complete finished MP4 into final destination & notify Windows Explorer for instant thumbnail!
+            if os.path.isfile(staged_final):
+                os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+                if os.path.isfile(out_path):
+                    try:
+                        os.remove(out_path)
+                    except OSError:
+                        pass
+                shutil.move(staged_final, out_path)
+                _notify_windows_shell_file(out_path)
+                res.output = out_path
+            self._processProgress.emit(100, "នាំចេញវីដេអូសម្រេច 100%!")
+            return res
+
+        def on_done(res):
+            self._cancel_event = None
+            self.preview.stop_processing()
+            self.topbar.export.setEnabled(self.doc.has_media)
+            self.export_panel.set_exporting(False)
+            self.export_panel.export_btn.setEnabled(self.doc.has_media)
+            self.ai_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
+            self.export_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
+            self._show_dialog(
+                QMessageBox.Icon.Information,
+                "នាំចេញជោគជ័យ (Export Complete)",
+                f"បាននាំចេញវីដេអូរួចរាល់!\n{res.output}",
+            )
+
+        def on_error(exc: Exception):
+            self._cancel_event = None
+            self.preview.stop_processing()
+            self.topbar.export.setEnabled(self.doc.has_media)
+            self.export_panel.set_exporting(False)
+            self.export_panel.export_btn.setEnabled(self.doc.has_media)
+            if isinstance(exc, InterruptedError) or cancel_ev.is_set() or "បោះបង់" in str(exc):
+                self.ai_panel.status_label.setText("បានបោះបង់ការនាំចេញវីដេអូ។")
+                self.export_panel.status_label.setText("បានបោះបង់ការនាំចេញវីដេអូ។")
+                return
+            self.ai_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
+            self.export_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
+            self._message("error", f"នាំចេញមិនបាន៖ {exc}")
+
+        call_async(work, on_done, on_error)
+
+    def _show_dialog(self, icon: QMessageBox.Icon, title: str, text: str) -> int:
+        from src.ui_qt.theme import fonts as _fonts
+        box = QMessageBox(icon, title, text, QMessageBox.StandardButton.Ok, self)
+        km_f = _fonts.ui_font(tokens.TYPE_SIZE["body"], 400)
+        box.setFont(km_f)
+        for child in box.findChildren(QWidget):
+            child.setFont(km_f)
+        return box.exec()
+
+    def _ask_yes_no(self, title: str, text: str) -> bool:
+        from src.ui_qt.theme import fonts as _fonts
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
+            title,
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            self,
+        )
+        km_f = _fonts.ui_font(tokens.TYPE_SIZE["body"], 400)
+        box.setFont(km_f)
+        for child in box.findChildren(QWidget):
+            child.setFont(km_f)
+        return box.exec() == QMessageBox.StandardButton.Yes
 
     def _message(self, kind: str, text: str) -> None:
         if kind == "error":
             QMessageBox.warning(self, APP_NAME, text)
 
+    # theme customisation -----------------------------------------------------
+    def _apply_ui_theme(self, cfg: Optional[Dict[str, Any]], persist: bool = True) -> None:
+        norm = tokens.apply_custom_theme(cfg)
+        qss.refresh_app_theme()
+        self.central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
+        self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
+        self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
+        self.setStyleSheet(
+            f"QSplitter::handle {{ background: {C('border.default')}; }}"
+            f"QSplitter::handle:hover {{ background: {C('accent')}; }}"
+        )
+        W.retheme_tree(self)
+        self.settings_panel.sync_theme_ui(norm)
+        _apply_window_branding(self)
+        if persist:
+            self.prefs.set("ui_theme", norm)
+            self.prefs.save()
+
+    def _reset_ui_theme(self) -> None:
+        norm = tokens.reset_custom_theme()
+        qss.refresh_app_theme()
+        self.central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
+        self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
+        self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
+        self.setStyleSheet(
+            f"QSplitter::handle {{ background: {C('border.default')}; }}"
+            f"QSplitter::handle:hover {{ background: {C('accent')}; }}"
+        )
+        W.retheme_tree(self)
+        self.settings_panel.sync_theme_ui(norm)
+        _apply_window_branding(self)
+        self.prefs.set("ui_theme", None)
+        self.prefs.save()
+
     # prefs and closing -------------------------------------------------------
     def save_prefs(self) -> None:
-        self.prefs.set("h_split", self.h_split.sizes())
-        self.prefs.set("v_split", self.v_split.sizes())
+        if self._in_settings_page:
+            self.prefs.set("h_split", self._saved_h_sizes)
+            self.prefs.set("v_split", self._saved_v_sizes)
+        else:
+            self.prefs.set("h_split", self.h_split.sizes())
+            self.prefs.set("v_split", self.v_split.sizes())
+        if self._has_user_edits or self.prefs.get("user_defaults"):
+            self.prefs.set("user_defaults", self._collect_user_defaults())
         self.prefs.save()
 
     def closeEvent(self, event) -> None:
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
+        self._cancel_active_task()
+        self._cancel_voxcpm_install()
+        self._stop_audio_preview()
         self.shortcuts.remove()
         self.indexer.cancel_all()
         if self.player is not None:

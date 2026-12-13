@@ -205,6 +205,45 @@ class EditorDocument(QObject):
         self.message.emit("error", f"នាំចូលមិនបាន៖ {exc}")
         self.importFinished.emit([])
 
+    def replace_video_path(self, path: str, reset_script: bool = True) -> bool:
+        """Probe `path` in the background and immediately switch the active timeline video to it."""
+        if not path or not is_video_path(path):
+            if path:
+                self.message.emit("error", f"មិនមែនជាឯកសារវីដេអូ៖ {os.path.basename(path)}")
+            return False
+        abs_path = os.path.abspath(path)
+        self._pending_imports += 1
+        self.importStarted.emit(1)
+        probe = self._probe
+
+        def work():
+            return abs_path, (probe(abs_path) if os.path.isfile(abs_path) else None)
+
+        def done(res):
+            self._pending_imports -= 1
+            p_str, info = res
+            media = media_from_probe("m_new", p_str, info)
+            if media.status != "ok":
+                self.message.emit("error", f"អានវីដេអូមិនបាន៖ {os.path.basename(p_str)}")
+                self.importFinished.emit([])
+                return
+            before = {m.id for m in self.project.media}
+            ok = self.do(
+                timeline.replace_primary_media,
+                media,
+                reset_script=reset_script,
+                label="ប្តូរវីដេអូ (Replace Video)",
+            )
+            if ok:
+                added = [m.id for m in self.project.media if m.id not in before]
+                primary = timeline.primary_media(self.project)
+                self.importFinished.emit(added or ([primary.id] if primary else []))
+            else:
+                self.importFinished.emit([])
+
+        self._run_async(work, done, self._import_failed)
+        return True
+
     @property
     def importing(self) -> bool:
         return self._pending_imports > 0

@@ -352,13 +352,14 @@ class StudioTab(ctk.CTkFrame):
         if editor_beta_enabled(config_manager.config):
             self.btn_open_editor = ctk.CTkButton(
                 self.top_bar,
-                text="បើកក្នុង Editor ថ្មី (Beta)",
-                font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
+                text=" Editor Beta",
+                font=ctk.CTkFont(family=FONT_FAMILY_UI, size=11, weight="bold"),
                 fg_color=BTN_DARK,
                 hover_color=BTN_DARK_HOVER,
                 border_width=1,
                 border_color=BORDER_ACTIVE,
-                text_color=TEXT_TITLE,
+                text_color=ACCENT_CYAN,
+                width=96,
                 height=34,
                 corner_radius=12,
                 command=self._open_in_new_editor,
@@ -806,6 +807,7 @@ class StudioTab(ctk.CTkFrame):
 
         goal_templates = [
             ("បង្រៀន Step-by-Step", "បង្រៀនពីរបៀបប្រើប្រាស់មុខងារក្នុងវីដេអូនេះមួយជំហានម្ដងៗឱ្យងាយយល់ និងអនុវត្តតាមបានភ្លាមៗ"),
+            ("ចែករំលែក", "ចែករំលែកបទពិសោធន៍ និងគន្លឹះល្អៗដែលមានប្រយោជន៍ជាក់ស្ដែងដល់អ្នកទស្សនា"),
             ("សម្រាយរឿង", "សម្រាយសាច់រឿងក្នុងវីដេអូនេះឱ្យជក់ចិត្ត មានមនោសញ្ចេតនា និងទាក់ទាញអារម្មណ៍អ្នកទស្សនាពីដើមដល់ចប់"),
             ("Review ផលិតផល", "បង្ហាញចំណុចពិសេស អត្ថប្រយោជន៍ពិតៗ និងជំរុញឱ្យអ្នកមើលចាប់អារម្មណ៍សាកល្បងប្រើប្រាស់"),
         ]
@@ -820,14 +822,14 @@ class StudioTab(ctk.CTkFrame):
                 border_color=BORDER_DEFAULT,
                 text_color=TEXT_MUTED,
                 height=24,
-                width=96,
+                width=78,
                 corner_radius=12,
                 command=lambda p=chip_prompt: self._apply_goal_chip(p)
             ).pack(side="left", padx=(0, 5))
 
         self.txt_goal = ctk.CTkTextbox(
             self.s2_body,
-            height=116,
+            height=96,
             wrap="word",
             fg_color=BG_INPUT,
             border_width=1,
@@ -841,8 +843,8 @@ class StudioTab(ctk.CTkFrame):
             self.txt_goal._textbox.configure(spacing1=4, spacing2=3, spacing3=4, padx=6, pady=6)
         except Exception:
             pass
-        self._goal_height = 116
-        self._goal_drag_state = {"y": 0, "h": 116}
+        self._goal_height = 96
+        self._goal_drag_state = {"y": 0, "h": 96}
 
         self.goal_resize_grip = ctk.CTkFrame(
             self.s2_body,

@@ -45,6 +45,7 @@ def icon_button(name: str, tooltip: str, size: int = 32, icon_px: int = 16,
     b.setFixedSize(size, size)
     b.setToolTip(tooltip)
     b.setAccessibleName(tooltip)
+    b.setProperty("_theme_icon", (name, color, icon_px, "text.disabled"))
     return b
 
 
@@ -58,6 +59,7 @@ def tool_button(name: str, text: str, tooltip: str = "", parent: Optional[QWidge
     b.setFixedHeight(28)
     b.setToolTip(tooltip or text)
     b.setAccessibleName(tooltip or text)
+    b.setProperty("_theme_icon", (name, "text.icon", 15, "tool.disabled"))
     return b
 
 
@@ -65,6 +67,7 @@ def label(text: str, px: int = tokens.TYPE_SIZE["body"], weight: int = 400,
           color: str = "text.primary", mono: bool = False, parent: Optional[QWidget] = None) -> QLabel:
     lb = QLabel(text, parent)
     lb.setFont(fonts.mono_font(px, weight) if mono else fonts.ui_font(px, weight))
+    lb.setProperty("_theme_fg", color)
     lb.setStyleSheet(f"color: {C(color)}; background: transparent;")
     return lb
 
@@ -103,6 +106,7 @@ def elided_label(text: str, px: int = tokens.TYPE_SIZE["body"], weight: int = 40
                  color: str = "text.primary", mono: bool = False) -> ElidedLabel:
     lb = ElidedLabel()
     lb.setFont(fonts.mono_font(px, weight) if mono else fonts.ui_font(px, weight))
+    lb.setProperty("_theme_fg", color)
     lb.setStyleSheet(f"color: {C(color)}; background: transparent;")
     lb.set_full_text(text)
     return lb
@@ -110,6 +114,7 @@ def elided_label(text: str, px: int = tokens.TYPE_SIZE["body"], weight: int = 40
 
 def divider(vertical: bool = True, length: int = 20, color: str = "border.default") -> QFrame:
     d = QFrame()
+    d.setProperty("_theme_bg", color)
     d.setStyleSheet(f"background: {C(color)}; border: none;")
     if vertical:
         d.setFixedSize(1, length)
@@ -126,17 +131,10 @@ class Segmented(QWidget):
     def __init__(self, options: Iterable[tuple], value: str = "", height: int = 30,
                  parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self._height = height
         self.setObjectName("Segmented")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(
-            f"#Segmented {{ background: {C('bg.input')}; border: 1px solid {C('border.default')};"
-            f" border-radius: {tokens.RADIUS['card']}px; }}"
-            f"#Segmented QPushButton {{ height: {height - 4}px; min-height: {height - 4}px;"
-            f" max-height: {height - 4}px; border: none; border-radius: {tokens.RADIUS['control']}px;"
-            f" padding: 0 10px; background: transparent; color: {C('text.secondary')}; font-weight: 400; }}"
-            f"#Segmented QPushButton:checked {{ background: {C('bg.active')}; color: {C('text.primary')};"
-            f" font-weight: 600; }}"
-            f"#Segmented QPushButton:hover:!checked {{ color: {C('text.primary')}; }}")
+        self.retheme()
         lay = QHBoxLayout(self)
         lay.setContentsMargins(2, 2, 2, 2)
         lay.setSpacing(0)
@@ -178,6 +176,19 @@ class Segmented(QWidget):
         self.set_value(value)
         self.changed.emit(value)
 
+    def retheme(self) -> None:
+        height = self._height
+        self.setStyleSheet(
+            f"#Segmented {{ background: {C('bg.input')}; border: 1px solid {C('border.default')};"
+            f" border-radius: {tokens.RADIUS['card']}px; }}"
+            f"#Segmented QPushButton {{ height: {height - 4}px; min-height: {height - 4}px;"
+            f" max-height: {height - 4}px; border: none; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 0 10px; background: transparent; color: {C('text.secondary')}; font-weight: 400; }}"
+            f"#Segmented QPushButton:checked {{ background: {C('bg.active')}; color: {C('text.primary')};"
+            f" font-weight: 600; }}"
+            f"#Segmented QPushButton:hover:!checked {{ color: {C('text.primary')}; }}"
+        )
+
 
 class StatusPill(QLabel):
     """12 px pill with a status border/background (plan 4.3, colours in tokens.STATUS)."""
@@ -188,11 +199,17 @@ class StatusPill(QLabel):
         self.set_kind(kind)
 
     def set_kind(self, kind: str) -> None:
-        s = tokens.STATUS.get(kind) or tokens.STATUS["draft"]
-        self.kind = kind
-        self.setStyleSheet(f"color: {s['fg']}; background: {s.get('bg', 'transparent')};"
-                           f" border: 1px solid {s['border']}; border-radius: 9px; padding: 0 8px;")
+        key = kind if kind in tokens.STATUS else "draft"
+        self.kind = key
+        fg = C(f"status.{key}.fg")
+        bg = C(f"status.{key}.bg") if "bg" in tokens.STATUS[key] else "transparent"
+        bd = C(f"status.{key}.border")
+        self.setStyleSheet(f"color: {fg}; background: {bg};"
+                           f" border: 1px solid {bd}; border-radius: 9px; padding: 0 8px;")
         self.setFixedHeight(20)
+
+    def retheme(self) -> None:
+        self.set_kind(self.kind)
 
 
 class StatTile(QFrame):
@@ -202,8 +219,7 @@ class StatTile(QFrame):
                  value_px: int = 16, mono: bool = False, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setObjectName("StatTile")
-        self.setStyleSheet(f"#StatTile {{ background: {C('bg.surface')}; border: 1px solid"
-                           f" {C('border.default')}; border-radius: {tokens.RADIUS['control']}px; }}")
+        self.retheme()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(0)
@@ -211,6 +227,10 @@ class StatTile(QFrame):
         self.caption = label(label_text, tokens.TYPE_SIZE["meta"], 400, "text.secondary")
         lay.addWidget(self.value_label)
         lay.addWidget(self.caption)
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#StatTile {{ background: {C('bg.surface')}; border: 1px solid"
+                           f" {C('border.default')}; border-radius: {tokens.RADIUS['control']}px; }}")
 
     def set_value(self, value: str) -> None:
         self.value_label.setText(value)
@@ -289,3 +309,24 @@ def expanding() -> QSizePolicy:
 
 def names(widgets: Iterable[QWidget]) -> List[str]:
     return [w.objectName() for w in widgets]
+
+
+def retheme_tree(root: QWidget) -> None:
+    """Recursively refresh live theme colours on every widget under `root`."""
+    for w in root.findChildren(QWidget):
+        if w.property("_theme_fixed"):
+            continue
+        fn = getattr(w, "retheme", None)
+        if callable(fn):
+            fn()
+        fg = w.property("_theme_fg")
+        if fg:
+            w.setStyleSheet(f"color: {C(str(fg))}; background: transparent;")
+        bg = w.property("_theme_bg")
+        if bg:
+            w.setStyleSheet(f"background: {C(str(bg))}; border: none;")
+        ico = w.property("_theme_icon")
+        if ico and hasattr(w, "setIcon"):
+            name, col, px, dis_col = ico
+            w.setIcon(icons.icon(name, C(col), int(px), disabled_color=C(dis_col)))
+        w.update()

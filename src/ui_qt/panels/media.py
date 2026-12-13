@@ -66,9 +66,8 @@ def media_meta(m: Media) -> str:
 class StepCard(QFrame):
     def __init__(self, number: int, text: str, active: bool, parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self._active = active
         self.setObjectName("StepCard")
-        self.setStyleSheet(f"#StepCard {{ background: {C('bg.surface')}; border: 1px solid"
-                           f" {C('border.default')}; border-radius: {tokens.RADIUS['card']}px; }}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(10)
@@ -76,13 +75,18 @@ class StepCard(QFrame):
         badge.setFixedSize(22, 22)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 700))
-        bg, fg = (C("accent"), "#FFFFFF") if active else (C("bg.active"), C("text.primary"))
-        badge.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: {tokens.RADIUS['control']}px;")
         text_label = W.label(text, tokens.TYPE_SIZE["list"])
         text_label.setWordWrap(True)
         lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
         lay.addWidget(text_label, 1)
         self.badge, self.text_label = badge, text_label
+        self.retheme()
+
+    def retheme(self) -> None:
+        self.setStyleSheet(f"#StepCard {{ background: {C('bg.surface')}; border: 1px solid"
+                           f" {C('border.default')}; border-radius: {tokens.RADIUS['card']}px; }}")
+        bg, fg = (C("accent"), tokens.accent_on_color()) if self._active else (C("bg.active"), C("text.primary"))
+        self.badge.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: {tokens.RADIUS['control']}px;")
 
 
 class ImportButton(QPushButton):
@@ -92,9 +96,12 @@ class ImportButton(QPushButton):
         super().__init__("នាំចូលវីដេអូ (Import)", parent)
         self.setFixedHeight(40)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setIcon(icons.icon("plus", C("text.primary"), 16))
         self.setIconSize(QSize(16, 16))
         self.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"], 600))
+        self.retheme()
+
+    def retheme(self) -> None:
+        self.setIcon(icons.icon("plus", C("text.primary"), 16))
         self.setStyleSheet(
             f"QPushButton {{ border: 1px dashed {C('border.strong')}; border-radius: {tokens.RADIUS['card']}px;"
             f" background: {C('bg.surface')}; color: {C('text.primary')}; min-height: 40px;"
@@ -103,19 +110,26 @@ class ImportButton(QPushButton):
 
 
 class MediaRow(QFrame):
-    def __init__(self, media: Media, parent: Optional[QWidget] = None, sprite=None, state=None):
+    useRequested = Signal(str)
+    removeRequested = Signal(str)
+
+    def __init__(self, media: Media, parent: Optional[QWidget] = None, sprite=None, state=None, active: bool = False):
         super().__init__(parent)
         self.media_id = media.id
+        self._active = active
         self.setObjectName("MediaRow")
-        self.setStyleSheet(f"#MediaRow {{ border: none; border-bottom: 1px solid {C('border.subtle')}; }}")
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 8, 16, 8)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 8, 12, 8)
+        outer.setSpacing(6)
+
+        lay = QHBoxLayout()
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
         thumb = QLabel()
         thumb.setFixedSize(64, 36)
         thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        thumb.setStyleSheet(f"background: {C('bg.timeline')}; border: 1px solid {C('border.default')};"
-                            f" border-radius: {tokens.RADIUS['clip']}px;")
         text = QVBoxLayout()
         text.setSpacing(2)
         self.name = W.elided_label(os.path.basename(media.path) or media.id, tokens.TYPE_SIZE["body"], 600)
@@ -129,9 +143,92 @@ class MediaRow(QFrame):
         lay.addWidget(thumb)
         lay.addLayout(text, 1)
         lay.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.set_state(media, sprite, state)
+        outer.addLayout(lay)
 
-    def set_state(self, media: Media, sprite=None, state=None) -> None:
+        # Action row: Active badge when live on Timeline, or 1-click "ប្រើវីដេអូនេះ" + "លុប" when inactive
+        act_row = QHBoxLayout()
+        act_row.setContentsMargins(0, 0, 0, 0)
+        act_row.setSpacing(6)
+        self.active_badge = QLabel("កំពុងប្រើលើ Timeline")
+        self.active_badge.setFont(fonts.ui_font(11, 600))
+        act_row.addWidget(self.active_badge)
+
+        self.use_btn = QPushButton("ប្រើវីដេអូនេះ (Switch)")
+        self.use_btn.setFixedHeight(24)
+        self.use_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.use_btn.setFont(fonts.ui_font(11, 600))
+        self.use_btn.setToolTip("ប្តូរវីដេអូលើ Timeline និង Preview មកប្រើវីដេអូនេះ")
+        self.use_btn.clicked.connect(lambda: self.useRequested.emit(self.media_id))
+        act_row.addWidget(self.use_btn)
+
+        act_row.addStretch(1)
+
+        self.remove_btn = QPushButton("លុប")
+        self.remove_btn.setFixedHeight(24)
+        self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove_btn.setFont(fonts.ui_font(11, 500))
+        self.remove_btn.setToolTip("លុបវីដេអូនេះចេញពីបញ្ជីមេឌៀ")
+        self.remove_btn.clicked.connect(lambda: self.removeRequested.emit(self.media_id))
+        act_row.addWidget(self.remove_btn)
+        outer.addLayout(act_row)
+
+        self.retheme()
+        self.set_state(media, sprite, state, active=active)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if not self._active and event.button() == Qt.MouseButton.LeftButton:
+            self.useRequested.emit(self.media_id)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def _apply_row_style(self) -> None:
+        if self._active:
+            self.setStyleSheet(
+                f"#MediaRow {{ background: {C('accent.soft.bg')}; border: none;"
+                f" border-left: 3px solid {C('accent')}; border-bottom: 1px solid {C('border.subtle')}; }}"
+            )
+            self.thumb.setStyleSheet(
+                f"background: {C('bg.timeline')}; border: 1.5px solid {C('accent')};"
+                f" border-radius: {tokens.RADIUS['clip']}px;"
+            )
+        else:
+            self.setStyleSheet(
+                f"#MediaRow {{ background: transparent; border: none;"
+                f" border-left: 3px solid transparent; border-bottom: 1px solid {C('border.subtle')}; }}"
+                f"#MediaRow:hover {{ background: {C('bg.hover')}; }}"
+            )
+            self.thumb.setStyleSheet(
+                f"background: {C('bg.timeline')}; border: 1px solid {C('border.default')};"
+                f" border-radius: {tokens.RADIUS['clip']}px;"
+            )
+        self.active_badge.setStyleSheet(
+            f"color: {C('accent.link')}; background: transparent; padding: 0 2px;"
+        )
+        self.use_btn.setStyleSheet(
+            f"QPushButton {{ background: {C('accent')}; color: {tokens.accent_on_color()};"
+            f" border: none; border-radius: {tokens.RADIUS['control']}px; padding: 0 10px;"
+            f" min-height: 24px; max-height: 24px; }}"
+            f"QPushButton:hover {{ background: {C('accent.hover')}; }}"
+        )
+        self.remove_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {C('text.secondary')};"
+            f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
+            f" padding: 0 8px; min-height: 24px; max-height: 24px; }}"
+            f"QPushButton:hover {{ color: {C('danger.fg')}; border-color: {C('danger.border')};"
+            f" background: {C('toast.error.bg')}; }}"
+        )
+
+    def retheme(self) -> None:
+        self._apply_row_style()
+
+    def set_state(self, media: Media, sprite=None, state=None, active: Optional[bool] = None) -> None:
+        if active is not None and active != self._active:
+            self._active = bool(active)
+            self._apply_row_style()
+        self.active_badge.setVisible(self._active)
+        self.use_btn.setVisible(not self._active and media.status == "ok")
+        self.remove_btn.setVisible(not self._active)
         text, kind, tip = pill_for(media, state)
         self.pill.setText(text)
         self.pill.set_kind(kind)
@@ -144,6 +241,9 @@ class MediaRow(QFrame):
 
 class MediaPanel(Panel):
     importRequested = Signal()
+    replaceRequested = Signal()
+    useMediaRequested = Signal(str)
+    removeMediaRequested = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("មេឌៀ (Media)", "0 ឯកសារ", parent)
@@ -187,12 +287,19 @@ class MediaPanel(Panel):
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
         self.rows_layout.setSpacing(0)
         top = QHBoxLayout()
-        top.setContentsMargins(16, 12, 16, 12)
-        self.add_button = W.secondary_button("នាំចូលវីដេអូ (Import)")
-        self.add_button.setIcon(icons.icon("plus", C("text.primary"), 14))
+        top.setContentsMargins(12, 10, 12, 10)
+        top.setSpacing(6)
+        self.replace_button = W.primary_button("ប្តូរវីដេអូ (Replace)", height=32)
+        self.replace_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.replace_button.setToolTip("ជ្រើសវីដេអូថ្មីមកជំនួសលើ Timeline និង Preview ភ្លាមៗ")
+        self.replace_button.clicked.connect(self.replaceRequested)
+        top.addWidget(self.replace_button, 1)
+
+        self.add_button = W.secondary_button("+ នាំចូល", height=32)
+        self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_button.setToolTip("បន្ថែមវីដេអូចូលក្នុងបញ្ជីមេឌៀ")
         self.add_button.clicked.connect(self.importRequested)
         top.addWidget(self.add_button)
-        top.addStretch(1)
         self.rows_layout.addLayout(top)
         self.rows: List[MediaRow] = []
         self.rows_layout.addStretch(1)
@@ -200,11 +307,16 @@ class MediaPanel(Panel):
         outer.addWidget(self.list_area)
         self.list_area.hide()
         self._assets, self._state, self._media = None, (lambda _media_id: None), {}
+        self._active_media_id: Optional[str] = None
 
     def update_project(self, p: Project, assets=None, state=lambda media_id: None) -> None:
         """Rows for the project's media; `assets` gives thumbnails, `state` indexing progress."""
+        from src.core import timeline as _tl
+
         self._assets, self._state = assets, state
         self._media = {m.id: m for m in p.media}
+        primary = _tl.primary_media(p)
+        self._active_media_id = primary.id if primary is not None else None
         self.header.set_meta(f"{len(p.media)} ឯកសារ")
         empty = not p.media
         self.empty.setVisible(empty)
@@ -215,7 +327,9 @@ class MediaPanel(Panel):
                 r.deleteLater()
             self.rows = []
             for i, m in enumerate(p.media):
-                row = MediaRow(m)
+                row = MediaRow(m, active=(m.id == self._active_media_id))
+                row.useRequested.connect(self.useMediaRequested)
+                row.removeRequested.connect(self.removeMediaRequested)
                 self.rows_layout.insertWidget(1 + i, row)
                 self.rows.append(row)
         for row in self.rows:
@@ -227,4 +341,4 @@ class MediaPanel(Panel):
         if media is None or row is None:
             return
         sprite = self._assets.sprite(media) if self._assets is not None else None
-        row.set_state(media, sprite, self._state(media_id))
+        row.set_state(media, sprite, self._state(media_id), active=(media_id == self._active_media_id))

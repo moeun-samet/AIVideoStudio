@@ -112,12 +112,14 @@ if HAS_QT:
     LIBMPV_DIR = Path(os.environ.get("AIVS_LIBMPV_DIR") or default)
     lib_glob = "*.dll" if IS_WIN else "*.dylib"
     libmpv_name = "libmpv-2.dll" if IS_WIN else "libmpv.2.dylib"
-    if not (LIBMPV_DIR / libmpv_name).is_file():
-        raise SystemExit(f"PySide6 is installed but {LIBMPV_DIR / libmpv_name} is missing: build it with "
-                         f"packaging/thirdparty (see its README), or leave requirements-qt.txt out")
-    for lib in sorted(LIBMPV_DIR.glob(lib_glob)):
-        binaries.append((str(lib), "."))
-    hiddenimports += ["mpv"]
+    if (LIBMPV_DIR / libmpv_name).is_file():
+        for lib in sorted(LIBMPV_DIR.glob(lib_glob)):
+            binaries.append((str(lib), "."))
+        hiddenimports += ["mpv"]
+    hiddenimports += [
+        "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets",
+        "PySide6.QtSvg", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets",
+    ]
 
 datas += collect_data_files("google.genai")
 datas += copy_metadata("google.genai")

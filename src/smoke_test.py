@@ -127,13 +127,20 @@ def run_smoke_test(out_path: str = "") -> int:
             report["qt_platform"] = _qt_app.platformName()
             errors.extend(f"qt font: {e}" for e in font_report.errors)
 
-        # libmpv for the editor's player (plan 5.5): a build that ships the Qt editor must ship
-        # libmpv, and it must be the LGPL build and play; from source it is optional.
+        # Video player backend: libmpv if bundled, else PySide6.QtMultimedia (qt_player)
         from src.utils import libmpv
         if libmpv.find_libmpv() is None:
-            report["libmpv"] = "skipped (libmpv not found)"
-            if paths.IS_FROZEN and qt:
-                errors.append("bundled libmpv missing")
+            if qt:
+                try:
+                    import PySide6.QtMultimedia  # noqa: F401
+                    import PySide6.QtMultimediaWidgets  # noqa: F401
+                    report["libmpv"] = "qt_multimedia_backend"
+                except Exception as exc:
+                    report["libmpv"] = f"missing ({exc})"
+                    if paths.IS_FROZEN:
+                        errors.append("no video player backend (neither libmpv nor QtMultimedia)")
+            else:
+                report["libmpv"] = "skipped (libmpv not found)"
         else:
             try:
                 info = libmpv.self_check()

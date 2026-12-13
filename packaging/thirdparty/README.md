@@ -1,13 +1,15 @@
 # Native third-party builds
 
-The editor's player uses libmpv. We build libmpv and the FFmpeg libraries it loads ourselves, as LGPL builds, from pinned sources (plan 5.5, decisions D6/D7).
+The editor's player uses libmpv. We build libmpv and the FFmpeg libraries it loads ourselves, as LGPL builds, from pinned sources (plan 5.5, decisions D6/D7). From the same FFmpeg pin we also build the FFmpeg program that export, proxies and probing run (P1-1c). It is GPL (it includes x264) and runs only as a separate process.
 
 | File | Purpose |
 |---|---|
-| `pins.toml` | Every source: git URL, tag, the commit the tag must resolve to, licence as built |
+| `pins.toml` | Every source: git URL, tag, the commit the tag must resolve to, licence as built. x264 has no release tags, so it is fetched by commit |
 | `patches/<name>/*.patch` | Our changes to a source, each with a description; published with the sources |
-| `macos/build_libmpv.sh` | macOS arm64 build, macOS 12 and later |
-| `check_native.py` | Licence gate and load test (T-L5) |
+| `macos/build_libmpv.sh` | macOS arm64 libmpv build, macOS 12 and later |
+| `macos/build_ffmpeg_cli.sh` | macOS arm64 FFmpeg program (`tools/ffmpeg`) |
+| `macos/common.sh` | Fetching, patching and meson helpers shared by both scripts |
+| `check_native.py` | Licence gate and load test (T-L5); `--cli` checks the FFmpeg program |
 | `requirements-build.txt` | meson, ninja, pkgconf, jinja2 for the build (not shipped) |
 
 ## macOS
@@ -52,3 +54,30 @@ When run from source, the app finds the build in `build/thirdparty-macos/out/lib
 ## Windows
 
 Planned in P1-1b (MinGW-w64 cross build with GPL packages removed).
+
+## The FFmpeg program (P1-1c)
+
+```bash
+PYTHON=.venv-native/bin/python bash packaging/thirdparty/macos/build_ffmpeg_cli.sh build/thirdparty-macos
+```
+
+This takes about 5 minutes after the libmpv build, because the sources are already fetched. It builds x264, libass, HarfBuzz, FriBidi and FreeType as static libraries into a separate prefix (`cli-prefix`), then `ffmpeg` with `--enable-gpl --enable-libx264 --enable-libass`, VideoToolbox and AudioToolbox. Nothing is autodetected, and there is no ffplay, ffprobe or network. The output is `out/tools/ffmpeg`, about 26 MB (imageio-ffmpeg's binary is 52 MB). It links only system libraries and frameworks.
+
+`check_native.py --cli out/tools/ffmpeg` fails unless:
+
+- `-version` shows the pinned tag, with `--enable-gpl`, `--enable-libx264` and `--enable-libass`, and without `--enable-nonfree`, which would make it undistributable;
+- the encoders (libx264, aac, pcm_s16le, plus h264_videotoolbox on macOS or NVENC/QSV/AMF on Windows) and the filters that export and the mix use are present;
+- it renders a Khmer ASS line with the bundled Hanuman font (`src/utils/khmer_render_check.py`; the frozen smoke test runs the same check);
+- on macOS it links only `/usr/lib` and `/System` and targets macOS 12.
+
+`build_macos.sh` builds it on Apple Silicon when missing, gates it, and the spec bundles it as `Contents/Frameworks/tools/ffmpeg` in place of the imageio-ffmpeg binary. The app prefers it (`get_ffmpeg_binary`). During development, set `AIVS_FFMPEG` to use it from source; tests build their media with `AIVS_TEST_FFMPEG`. The macOS CI job sets both, so the whole suite runs on our build. Windows keeps the imageio-ffmpeg binary until P1-1b/P1-1c land there.
+
+## Source bundle and link check (P1-1d)
+
+```bash
+python packaging/make_source_bundle.py --version 1.2.0 --out dist
+```
+
+This writes `third-party-sources-<version>.tar.xz`, about 47 MB. It holds every pin at its commit (submodules included, unpatched), this folder as `build/` (pins, patches, scripts, gate), and a README on how to rebuild. The release workflow builds it on every run (PRs too) and publishes it next to the installers, with its checksum. The archive is reproducible: the same pins give the same bytes.
+
+`python packaging/check_notice_links.py build/licenses/notices.json` checks that every source and homepage link in the notices answers HTTP 200, trying each link three times (T-L6). The release workflow runs it after each platform's build.

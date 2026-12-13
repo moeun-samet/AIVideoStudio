@@ -1,0 +1,78 @@
+"""Tests for the Qt Editor AI Script panel (Video Goal & Narration Tone) and Voice panel
+(Standard Piseth/Sreymom Neural voices, Clone mode, Speed, and Project sync)."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from src.core import timeline
+from src.core.constants import NARRATION_STYLES
+from src.core.project_store import ProjectStore
+from src.ui_qt.app import EditorSession
+from src.ui_qt.editor_window import EditorWindow
+from src.ui_qt.prefs import EditorPrefs
+
+
+def _make_window(qtbot, tmp_path):
+    store = ProjectStore(root=tmp_path / "projects", index_file=tmp_path / "projects.json")
+    session = EditorSession(store)
+    prefs = EditorPrefs(tmp_path / "prefs.json")
+    win = EditorWindow(session, config={}, prefs=prefs)
+    qtbot.addWidget(win)
+    return win
+
+
+def test_ai_panel_has_all_narration_tones_and_goal_chips(qtbot, tmp_path):
+    win = _make_window(qtbot, tmp_path)
+    ai = win.ai_panel
+    assert ai.header.title.text() == "AI ស្គ្រីប"
+
+    tones = [ai.tone_combo.itemText(i) for i in range(ai.tone_combo.count())]
+    assert tones == list(NARRATION_STYLES)
+    assert "ចែករំលែក / ចំណេះដឹង (Sharing & Tips)" in tones
+
+    # Click the 2nd chip ("ចែករំលែក / គន្លឹះ")
+    ai.chip_buttons[1].click()
+    assert "ចែករំលែក" in ai.current_goal()
+    assert ai.current_tone() == "ចែករំលែក / ចំណេះដឹង (Sharing & Tips)"
+    assert win.doc.project.generation.get("tone") == "ចែករំលែក / ចំណេះដឹង (Sharing & Tips)"
+    assert "ចែករំលែក" in win.doc.project.generation.get("goal", "")
+
+
+def test_voice_panel_updates_default_voice_speed_and_inspector(qtbot, tmp_path):
+    win = _make_window(qtbot, tmp_path)
+    vp = win.voice_panel
+    assert vp.header.title.text() == "សំឡេង (Voice)"
+
+    # Switch standard voice from piseth -> sreymom
+    idx = vp.std_combo.findData("sreymom")
+    assert idx >= 0
+    vp.std_combo.setCurrentIndex(idx)
+    assert win.doc.project.settings["default_voice"]["voice_id"] == "sreymom"
+
+    # Change speed to 1.20x
+    vp.speed_slider.setValue(120)
+    assert win.doc.project.settings["default_speed"] == 1.2
+    assert "ស្រីមុំ" in win.project_inspector.voice.value.text()
+    assert "1.20×" in win.project_inspector.voice.value.text()
+
+
+def test_apply_generated_script_populates_segments_and_timeline(qtbot, tmp_path):
+    win = _make_window(qtbot, tmp_path)
+    items = [
+        {"time": "00:00", "text": "សួស្ដីបងប្អូនទាំងអស់គ្នា ថ្ងៃនេះខ្ញុំចង់ចែករំលែកគន្លឹះថ្មី។"},
+        {"time": "00:05", "text": "ជំហានទីមួយ សូមបើកកម្មវិធីហើយនាំចូលវីដេអូ។"},
+    ]
+    ok = win.doc.do(
+        timeline.apply_generated_script,
+        items,
+        goal="ចែករំលែកគន្លឹះ",
+        tone="ចែករំលែក / ចំណេះដឹង (Sharing & Tips)",
+        label="បង្កើតស្គ្រីប AI",
+    )
+    assert ok is True
+    p = win.doc.project
+    assert timeline.validate(p) == []
+    assert len(p.segments) == 2
+    assert len(p.timeline.voice.clips) == 2
+    assert len(p.timeline.sub.clips) == 2
+    assert win.ai_panel.header.meta.text() == "2 ឃ្លា"

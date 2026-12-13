@@ -1029,3 +1029,107 @@ def import_media(p: Project, media: Media) -> Project:
     aspect = (q.settings.get("canvas") or {}).get("aspect", "original")
     q.settings["canvas"] = canvas_for(aspect, primary_media(q))
     return check(q)
+
+
+def set_generation_settings(
+    p: Project,
+    goal: Optional[str] = None,
+    tone: Optional[str] = None,
+) -> Project:
+    """Update AI script generation metadata (video goal & narration tone)."""
+    q = p.copy()
+    if goal is not None:
+        q.generation["goal"] = unicodedata.normalize("NFC", str(goal))
+    if tone is not None:
+        q.generation["tone"] = str(tone)
+    return q
+
+
+def set_default_voice(
+    p: Project,
+    voice: Optional[Dict[str, Any]] = None,
+    speed: Optional[float] = None,
+    pitch: Optional[str] = None,
+) -> Project:
+    """Update project default voice, speaking speed, and/or pitch."""
+    q = p.copy()
+    if voice is not None:
+        q.settings["default_voice"] = copy.deepcopy(voice)
+    if speed is not None:
+        q.settings["default_speed"] = round(max(0.65, min(1.80, float(speed))), 2)
+    if pitch is not None:
+        q.settings["default_pitch"] = str(pitch)
+    return q
+
+
+def apply_generated_script(
+    p: Project,
+    items: List[Dict[str, Any]],
+    goal: str = "",
+    tone: str = "",
+) -> Project:
+    """Replace script segments + draft voice/subtitle clips from AI-generated [{time, text}]."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    if goal:
+        q.generation["goal"] = unicodedata.normalize("NFC", goal)
+    if tone:
+        q.generation["tone"] = tone
+
+    q.segments = []
+    q.timeline.voice.clips = []
+    q.timeline.sub.clips = []
+
+    parsed: List[Tuple[int, str]] = []
+    for item in items:
+        text = unicodedata.normalize("NFC", str(item.get("text") or "").strip())
+        if not text:
+            continue
+        raw_t = item.get("start_us")
+        if raw_t is not None:
+            t_us = max(0, int(raw_t))
+        else:
+            raw_str = str(item.get("time") or "00:00").strip()
+            try:
+                t_us = max(0, tc.parse_timecode(raw_str))
+            except Exception:
+                t_us = 0
+        parsed.append((t_us, text))
+
+    parsed.sort(key=lambda pair: pair[0])
+    total_len = timeline_length(q)
+
+    for idx, (start_us, text) in enumerate(parsed):
+        seg_id = q.next_id("segment")
+        hit = timeline_to_source(q, start_us)
+        if hit is not None:
+            clip, media_id, src = hit
+            anchor = Anchor(media=media_id, src_us=src, clip=clip.id)
+            anchor_mode = "video"
+        else:
+            anchor = None
+            anchor_mode = "free"
+
+        q.segments.append(Segment(id=seg_id, text=text, anchor=anchor))
+        vc_id = q.next_id("voice_clip")
+        q.timeline.voice.clips.append(
+            VoiceClip(id=vc_id, segment=seg_id, start_us=start_us, anchor_mode=anchor_mode)
+        )
+
+        # Estimate subtitle span until next segment (or +3s / end of video)
+        if idx + 1 < len(parsed) and parsed[idx + 1][0] > start_us:
+            end_us = parsed[idx + 1][0]
+        elif total_len > start_us:
+            end_us = min(total_len, start_us + 4_000_000)
+        else:
+            end_us = start_us + 3_000_000
+        if end_us <= start_us:
+            end_us = start_us + 1_000_000
+
+        sc_id = q.next_id("subtitle_clip")
+        q.timeline.sub.clips.append(
+            SubtitleClip(id=sc_id, segment=seg_id, start_us=start_us, end_us=end_us, linked=True)
+        )
+
+    return check(q)

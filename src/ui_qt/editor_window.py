@@ -5,7 +5,8 @@ preview / inspector). Splitter sizes and the selected rail panel are kept in
 editor_prefs.json.
 """
 import os
-from typing import Optional
+import tempfile
+from typing import Any, Dict, Optional
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QGuiApplication
@@ -16,13 +17,16 @@ from src.__version__ import APP_NAME
 from src.core import timecode, timeline
 from src.ui_qt import indexing
 from src.ui_qt import player as player_pkg
+from src.ui_qt.bridge import call_async
 from src.ui_qt.document import NEW_TITLE, VIDEO_EXTENSIONS, EditorDocument
 from src.ui_qt.indexing import IndexController
 from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
+from src.ui_qt.panels.ai import AiPanel
 from src.ui_qt.panels.base import PlaceholderPanel
 from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
+from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
@@ -64,6 +68,7 @@ class EditorWindow(QMainWindow):
         if config is None:
             from src.core.config import config_manager
             config = config_manager.config
+        self.config = config
         self.prefs = prefs if prefs is not None else EditorPrefs()
         self.doc = document or EditorDocument(session, config, parent=self)
         self.assets = MediaAssets(self.project_dir)
@@ -101,7 +106,13 @@ class EditorWindow(QMainWindow):
         self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
         self.left.setMinimumWidth(L["min.left.w"])
         self.media_panel = MediaPanel()
-        self.panels = {"media": self.media_panel}
+        self.ai_panel = AiPanel()
+        self.voice_panel = VoicePanel()
+        self.panels = {
+            "media": self.media_panel,
+            "ai": self.ai_panel,
+            "voice": self.voice_panel,
+        }
         for key, _icon, _text, _name, title in TABS:
             if key not in self.panels:
                 self.panels[key] = PlaceholderPanel(title, LATER_TEXT)
@@ -158,6 +169,14 @@ class EditorWindow(QMainWindow):
         self.topbar.projectsRequested.connect(self.close)
         self.topbar.exportRequested.connect(self._export)
         self.media_panel.importRequested.connect(self.browse_import)
+        self.ai_panel.goalChanged.connect(self._set_goal)
+        self.ai_panel.toneChanged.connect(self._set_tone)
+        self.ai_panel.generateRequested.connect(self._generate_script)
+        self.voice_panel.voiceChanged.connect(self._set_voice)
+        self.voice_panel.speedChanged.connect(self._set_speed)
+        self.voice_panel.toneChanged.connect(self._set_tone)
+        self.voice_panel.previewRequested.connect(self._preview_voice)
+        self._audio_preview = None
         self.preview.importRequested.connect(self.browse_import)
         self.preview.filesDropped.connect(self.doc.import_paths)
         self.timeline.lanes.seekRequested.connect(self._seeked)
@@ -188,6 +207,8 @@ class EditorWindow(QMainWindow):
         self.topbar.aspect.set_value(canvas.get("aspect", "original"))
         self.topbar.export.setEnabled(self.doc.has_media)
         self.media_panel.update_project(p, self.assets, self.indexer.state)
+        self.ai_panel.update_project(p)
+        self.voice_panel.update_project(p)
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
         self.timeline.set_project(p)
@@ -323,6 +344,168 @@ class EditorWindow(QMainWindow):
 
     def _set_aspect(self, aspect: str) -> None:
         self.doc.do(timeline.set_aspect, aspect, label=f"Aspect {aspect}")
+
+    def _set_goal(self, goal: str) -> None:
+        self.doc.do(
+            timeline.set_generation_settings,
+            goal=goal,
+            label="កែគោលបំណងវីដេអូ (Goal)",
+            coalesce_key="generation.goal",
+        )
+
+    def _set_tone(self, tone: str) -> None:
+        from src.utils.script_utils import get_tone_preset
+        preset = get_tone_preset(tone)
+        self.doc.do(
+            timeline.set_generation_settings,
+            tone=tone,
+            label="ប្តូរទម្រង់សំឡេង (Tone)",
+            coalesce_key="generation.tone",
+        )
+        self.doc.do(
+            timeline.set_default_voice,
+            pitch=str(preset.get("pitch") or "+0Hz"),
+            label="ប្តូរទម្រង់សំឡេង (Pitch)",
+            coalesce_key="settings.pitch",
+        )
+
+    def _set_voice(self, voice: Dict[str, Any]) -> None:
+        self.doc.do(
+            timeline.set_default_voice,
+            voice=voice,
+            label="ប្តូរសំឡេង (Voice)",
+            coalesce_key="settings.voice",
+        )
+
+    def _set_speed(self, speed: float) -> None:
+        self.doc.do(
+            timeline.set_default_voice,
+            speed=speed,
+            label="កែល្បឿនសំឡេង (Speed)",
+            coalesce_key="settings.speed",
+        )
+
+    def _generate_script(self, goal: str, tone: str) -> None:
+        p = self.doc.project
+        primary = timeline.primary_media(p)
+        video_path = primary.path if (primary and primary.path and os.path.isfile(primary.path)) else ""
+        duration_sec = max(10.0, timeline.timeline_length(p) / 1_000_000.0) if p.media else 30.0
+        topic = goal.strip() or p.title or "អត្ថាធិប្បាយវីដេអូ"
+
+        self.ai_panel.set_busy(True, "កំពុងវិភាគ និងសរសេរស្គ្រីបខ្មែរ...")
+        cfg = self.config if isinstance(self.config, dict) else {}
+
+        def work():
+            gemini_key = str(cfg.get("gemini_api_key") or "").strip()
+            groq_key = str(cfg.get("groq_api_key") or "").strip()
+            last_err: Optional[Exception] = None
+
+            if video_path and gemini_key:
+                try:
+                    from src.services.gemini_service import GeminiVideoAnalyzer
+                    analyzer = GeminiVideoAnalyzer(api_key=gemini_key)
+                    items = analyzer.analyze_and_generate_script(
+                        video_path=video_path,
+                        goal=topic,
+                        style=tone,
+                        duration_sec=duration_sec,
+                    )
+                    if items:
+                        return items
+                except Exception as exc:
+                    last_err = exc
+
+            if groq_key:
+                from src.services.groq_service import GroqScriptGenerator
+                gen = GroqScriptGenerator(api_key=groq_key)
+                items = gen.generate_script(
+                    video_duration_sec=duration_sec,
+                    topic=topic,
+                    style=tone,
+                    video_path=video_path or None,
+                )
+                if items:
+                    return items
+
+            if last_err is not None:
+                raise last_err
+            raise RuntimeError("សូមបញ្ចូល Groq ឬ Gemini API Key ក្នុងការកំណត់ជាមុនសិន។")
+
+        def on_done(items):
+            self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបជោគជ័យ៖ {len(items)} ឃ្លា។")
+            self.doc.do(
+                timeline.apply_generated_script,
+                items,
+                goal=goal,
+                tone=tone,
+                label="បង្កើតស្គ្រីប AI (Generate Script)",
+            )
+
+        def on_error(exc: Exception):
+            self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបមិនបាន៖ {exc}")
+            self._message("error", str(exc))
+
+        call_async(work, on_done, on_error)
+
+    def _preview_voice(self, voice: Dict[str, Any], speed: float, pitch: str) -> None:
+        engine = str(voice.get("engine") or "edge")
+        vid = str(voice.get("voice_id") or "piseth")
+        label = str(voice.get("label") or ("ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"))
+        sample_text = (
+            "សួស្ដីបងប្អូនទាំងអស់គ្នា នេះជាសំឡេងគំរូសម្រាប់ការអត្ថាធិប្បាយវីដេអូខ្មែរ។"
+            if vid != "sreymom"
+            else "សួស្ដីមិត្តៗទាំងអស់គ្នា នាងខ្ញុំស្រីមុំរួចរាល់ក្នុងការអត្ថាធិប្បាយហើយចាស។"
+        )
+        self.voice_panel.set_preview_busy(True, f"កំពុងបង្កើតសំឡេងគំរូ {label}...")
+
+        def work():
+            from src.core.voice_manager import voice_manager
+            from src.services.vocpm_service import VoCPMTTSService
+
+            tts = VoCPMTTSService()
+            out_path = os.path.join(tempfile.gettempdir(), f"aivs_qt_preview_{vid}.wav")
+            info: Dict[str, Any] = {}
+            if engine == "clone":
+                prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == vid), None)
+                if not prof:
+                    raise RuntimeError("រកមិនឃើញសំឡេង Clone នេះទេ។")
+                tts.synthesize(
+                    sample_text,
+                    out_path,
+                    voice="clone",
+                    speed=speed,
+                    reference_audio=prof.get("ref_audio_path") or prof.get("audio_path"),
+                    prompt_text=prof.get("prompt_text") or "",
+                    result_info=info,
+                )
+            else:
+                tts.synthesize(
+                    sample_text,
+                    out_path,
+                    voice=vid,
+                    speed=speed,
+                    pitch=pitch,
+                    result_info=info,
+                )
+            return out_path, bool(info.get("authentic", True))
+
+        def on_done(res):
+            out_path, authentic = res
+            tag = "Neural ដើម" if authentic else "Fallback"
+            self.voice_panel.set_preview_busy(False, f"កំពុងចាក់សំឡេងគំរូ {label} ({tag})...")
+            try:
+                from src.utils.audio_preview import AudioPreviewPlayer
+                if self._audio_preview is None:
+                    self._audio_preview = AudioPreviewPlayer()
+                self._audio_preview.play(out_path)
+            except Exception as exc:
+                self.voice_panel.set_preview_busy(False, f"ចាក់សំឡេងមិនបាន៖ {exc}")
+
+        def on_error(exc: Exception):
+            self.voice_panel.set_preview_busy(False, f"បង្កើតសំឡេងគំរូមិនបាន៖ {exc}")
+            self._message("error", str(exc))
+
+        call_async(work, on_done, on_error)
 
     def browse_import(self) -> None:
         start = os.path.expanduser("~")

@@ -168,7 +168,9 @@ class _PersistentVoxCPMDaemon:
 
 
 _VOXCPM_DAEMON = _PersistentVoxCPMDaemon()
-_EDGE_WS_SEM = threading.Semaphore(3)
+_EDGE_WS_SEM = threading.Semaphore(2)
+_EDGE_PACE_LOCK = threading.Lock()
+_EDGE_LAST_CONNECT_TS = 0.0
 _HTTP_LOCAL = threading.local()
 _PREWARM_LOCK = threading.Lock()
 _PREWARM_RUNNING = False
@@ -628,11 +630,6 @@ class VoCPMTTSService:
         from edge_tts.drm import DRM
         from edge_tts.communicate import connect_id, date_to_string, ssml_headers_plus_data
 
-        pitch_attr = f" pitch='{pitch}'" if (pitch and pitch.strip() and pitch.strip() != "+0Hz") else ""
-        ssml_body = (
-            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='km-KH'>"
-            f"<voice name='{neural_voice}'><prosody{pitch_attr} rate='{rate_str}'>{escape(cleaned_text)}</prosody></voice></speak>"
-        )
         speech_cfg = (
             f"X-Timestamp:{date_to_string()}\r\n"
             "Content-Type:application/json; charset=utf-8\r\n"
@@ -642,7 +639,15 @@ class VoCPMTTSService:
 
         is_long = len(cleaned_text) > 260
 
-        async def _single_attempt(session: aiohttp.ClientSession) -> bytes:
+        def _build_ssml(use_pitch: bool) -> str:
+            p_val = pitch.strip() if (use_pitch and pitch and pitch.strip()) else "+0Hz"
+            return (
+                "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
+                f"<voice name='{neural_voice}'><prosody pitch='{p_val}' rate='{rate_str}' volume='+0%'>"
+                f"{escape(cleaned_text)}</prosody></voice></speak>"
+            )
+
+        async def _single_attempt(session: aiohttp.ClientSession, use_pitch: bool) -> bytes:
             audio = bytearray()
             ssl_ctx = ssl.create_default_context(cafile=certifi.where())
             url = (
@@ -657,19 +662,27 @@ class VoCPMTTSService:
             }
             if hasattr(aiohttp, "ClientWSTimeout"):
                 ws_kwargs["timeout"] = aiohttp.ClientWSTimeout(
-                    ws_receive=8.5 if is_long else 6.5,
-                    ws_close=5.0,
+                    ws_receive=14.0 if is_long else 9.0,
+                    ws_close=4.0,
                 )
-            async with session.ws_connect(url, **ws_kwargs) as ws:
-                await ws.send_str(speech_cfg)
-                await ws.send_str(ssml_headers_plus_data(connect_id(), date_to_string(), ssml_body))
-                async for msg in ws:
-                    if msg.type == aiohttp.WSMsgType.BINARY and len(msg.data) >= 2:
-                        hlen = int.from_bytes(msg.data[:2], "big")
-                        if b"Path:audio" in msg.data[2:hlen + 2]:
-                            audio.extend(msg.data[hlen + 2:])
-                    elif msg.type == aiohttp.WSMsgType.TEXT and "Path:turn.end" in msg.data:
-                        break
+            try:
+                async with session.ws_connect(url, **ws_kwargs) as ws:
+                    await ws.send_str(speech_cfg)
+                    await ws.send_str(ssml_headers_plus_data(connect_id(), date_to_string(), _build_ssml(use_pitch)))
+                    async for msg in ws:
+                        if msg.type == aiohttp.WSMsgType.BINARY and len(msg.data) >= 2:
+                            hlen = int.from_bytes(msg.data[:2], "big")
+                            if b"Path:audio" in msg.data[2:hlen + 2]:
+                                audio.extend(msg.data[hlen + 2:])
+                        elif msg.type == aiohttp.WSMsgType.TEXT and "Path:turn.end" in msg.data:
+                            break
+            except aiohttp.ClientResponseError as cre:
+                if cre.status == 403 and hasattr(DRM, "handle_client_response_error"):
+                    try:
+                        DRM.handle_client_response_error(cre)
+                    except Exception:
+                        pass
+                raise
             if len(audio) < 200:
                 raise RuntimeError(f"Empty Edge Neural stream (len={len(audio)})")
             return bytes(audio)
@@ -677,30 +690,43 @@ class VoCPMTTSService:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         last_err: Optional[Exception] = None
+        max_attempts = 12
         try:
-            async def _run_once() -> bytes:
+            async def _run_once(use_pitch: bool) -> bytes:
                 # Fresh IPv4 TCP connection per attempt avoids stale keep-alive reuse after WS 1006 drops
-                conn = aiohttp.TCPConnector(family=socket.AF_INET, force_close=True, limit=3)
+                conn = aiohttp.TCPConnector(family=socket.AF_INET, force_close=True, limit=2)
                 timeout = aiohttp.ClientTimeout(
-                    total=14.0 if is_long else 10.0,
-                    sock_connect=5.0,
-                    sock_read=10.0 if is_long else 7.0,
+                    total=20.0 if is_long else 14.0,
+                    sock_connect=6.0,
+                    sock_read=14.0 if is_long else 9.0,
                 )
                 async with aiohttp.ClientSession(connector=conn, timeout=timeout, trust_env=True) as sess:
-                    return await _single_attempt(sess)
+                    return await _single_attempt(sess, use_pitch)
 
-            for attempt in range(7):
+            global _EDGE_LAST_CONNECT_TS
+            for attempt in range(max_attempts):
                 if attempt > 0:
-                    time.sleep(min(0.45, 0.08 * attempt))
+                    # Fast jittered retry on instant WS 1006 closes, gentle ramp on timeouts
+                    is_empty = isinstance(last_err, RuntimeError) and "Empty Edge Neural" in str(last_err)
+                    delay = min(0.95, 0.22 + 0.10 * attempt) if is_empty else min(2.2, 0.45 + 0.25 * attempt)
+                    time.sleep(delay)
                 with _EDGE_WS_SEM:
+                    # Stagger handshakes by >=0.25s so Microsoft Edge WS doesn't rate-limit bursts with close 1006
+                    with _EDGE_PACE_LOCK:
+                        now_ts = time.monotonic()
+                        wait_s = 0.25 - (now_ts - _EDGE_LAST_CONNECT_TS)
+                        if wait_s > 0:
+                            time.sleep(wait_s)
+                        _EDGE_LAST_CONNECT_TS = time.monotonic()
                     try:
-                        mp3_bytes = loop.run_until_complete(_run_once())
+                        use_pitch = attempt < 6
+                        mp3_bytes = loop.run_until_complete(_run_once(use_pitch))
                         with open(temp_mp3, "wb") as f:
                             f.write(mp3_bytes)
                         return
                     except Exception as exc:
                         last_err = exc
-                        app_logger.debug(f"Edge Neural attempt {attempt + 1}/7 ({neural_voice}): {exc}")
+                        app_logger.debug(f"Edge Neural attempt {attempt + 1}/{max_attempts} ({neural_voice}): {exc}")
         finally:
             try:
                 loop.close()
@@ -708,7 +734,7 @@ class VoCPMTTSService:
                 pass
             asyncio.set_event_loop(None)
 
-        raise RuntimeError(f"Edge Neural unavailable after 7 attempts ({neural_voice}): {last_err}")
+        raise RuntimeError(f"Edge Neural unavailable after {max_attempts} attempts ({neural_voice}): {last_err}")
 
     def _synthesize_standard_tts(
         self,

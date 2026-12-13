@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QStackedLayout,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QStackedLayout,
                                QToolButton, QVBoxLayout, QWidget)
 
 from src.core import timecode
@@ -809,9 +809,78 @@ class TransportBar(QFrame):
         self.play.setAccessibleName(text)
 
 
+class VideoSeekSlider(QSlider):
+    """Click-anywhere-to-jump horizontal video scrubber bar (កន្លែងសារវីដេអូ)."""
+    seekUs = Signal(int)
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self._total_us = 0
+        self._dragging = False
+        self.setRange(0, 1000)
+        self.setValue(0)
+        self.setFixedHeight(16)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("អូស ឬចុចដើម្បីសារវីដេអូ (Seek Video)")
+        self.setStyleSheet(
+            f"QSlider {{ background: {C('bg.timeline')}; padding: 0 12px; }}"
+            f"QSlider::groove:horizontal {{ height: 4px; background: {C('bg.active')}; border-radius: 2px; }}"
+            f"QSlider::sub-page:horizontal {{ background: {C('accent')}; border-radius: 2px; }}"
+            f"QSlider::handle:horizontal {{ width: 12px; height: 12px; margin: -4px 0; border-radius: 6px;"
+            f" background: #FFFFFF; border: 2px solid {C('accent')}; }}"
+            f"QSlider::handle:horizontal:hover {{ width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; }}"
+        )
+
+    def set_time(self, pos_us: int, total_us: int) -> None:
+        self._total_us = max(0, int(total_us))
+        if self._dragging:
+            return
+        val = int(round(1000.0 * pos_us / self._total_us)) if self._total_us > 0 else 0
+        self.blockSignals(True)
+        self.setValue(max(0, min(1000, val)))
+        self.blockSignals(False)
+
+    def _us_for_x(self, x: float) -> int:
+        if self._total_us <= 0:
+            return 0
+        pad = 12.0
+        usable = max(1.0, float(self.width()) - pad * 2.0)
+        frac = max(0.0, min(1.0, (x - pad) / usable))
+        return int(round(frac * self._total_us))
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton and self._total_us > 0:
+            self._dragging = True
+            us = self._us_for_x(e.position().x())
+            self.setValue(int(round(1000.0 * us / self._total_us)))
+            self.seekUs.emit(us)
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._dragging and self._total_us > 0:
+            us = self._us_for_x(e.position().x())
+            self.setValue(int(round(1000.0 * us / self._total_us)))
+            self.seekUs.emit(us)
+            e.accept()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if self._dragging and e.button() == Qt.MouseButton.LeftButton:
+            self._dragging = False
+            if self._total_us > 0:
+                self.seekUs.emit(self._us_for_x(e.position().x()))
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+
 class PreviewPanel(QFrame):
     importRequested = Signal()
     filesDropped = Signal(list)
+    seekRequested = Signal(int)                   # µs from video seek bar
     videoItemDropped = Signal(dict, float, float)
     overlayMoved = Signal(str, float, float)
     overlayResized = Signal(str, int)
@@ -860,6 +929,10 @@ class PreviewPanel(QFrame):
         self.frame.scan_overlay.cancelRequested.connect(self.cancelProcessingRequested)
         self.stack.addWidget(self.frame)
         lay.addWidget(self.stage, 1)
+        self.seek_bar = VideoSeekSlider()
+        self.seek_bar.seekUs.connect(self.seekRequested)
+        self.seek_bar.setEnabled(False)
+        lay.addWidget(self.seek_bar)
         self.transport = TransportBar()
         self.transport.zoomStepRequested.connect(self._step_preview_zoom)
         self.transport.fitRequested.connect(self._reset_preview_zoom)
@@ -885,7 +958,13 @@ class PreviewPanel(QFrame):
     def set_has_media(self, has_media: bool, canvas=(1920, 1080), total_us: int = 0) -> None:
         self.stack.setCurrentIndex(1 if has_media else 0)
         self.frame.set_canvas(*canvas)
+        self.seek_bar.setEnabled(has_media)
+        self.seek_bar.set_time(0, total_us)
         self.transport.set_time(0, total_us)
+
+    def set_time(self, pos_us: int, total_us: int) -> None:
+        self.seek_bar.set_time(pos_us, total_us)
+        self.transport.set_time(pos_us, total_us)
 
     def set_overlays(self, overlays: List[Dict[str, Any]]) -> None:
         self.frame.canvas_overlay.set_overlays(overlays)

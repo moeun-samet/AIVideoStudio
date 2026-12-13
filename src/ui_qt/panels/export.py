@@ -153,6 +153,11 @@ class ExportPanel(Panel):
     def current_quality(self) -> str:
         return str(self.quality_combo.currentData() or "original")
 
+    def set_quality(self, quality: str) -> None:
+        idx = self.quality_combo.findData(str(quality or "original"))
+        if idx >= 0:
+            self.quality_combo.setCurrentIndex(idx)
+
     def set_exporting(self, active: bool) -> None:
         self.export_btn.setEnabled(not active)
         self.cancel_btn.setVisible(active)

@@ -59,12 +59,19 @@ class QtVideoView(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self._image: Optional[QImage] = None
         self._edits: Dict[str, Any] = {}
+        self._aspect_mode: str = "original"
         self.sink = QVideoSink(self)
         self.sink.videoFrameChanged.connect(self._on_frame)
 
     def set_video_edits(self, edits: Dict[str, Any]) -> None:
         self._edits = dict(edits or {})
         self.update()
+
+    def set_aspect_mode(self, aspect: str) -> None:
+        mode = str(aspect or "original")
+        if mode != self._aspect_mode:
+            self._aspect_mode = mode
+            self.update()
 
     def _on_frame(self, frame: QVideoFrame) -> None:
         if frame.isValid():
@@ -100,7 +107,12 @@ class QtVideoView(QWidget):
             p.scale(sx, zoom)
 
             img_sz = img.size()
-            scaled = img_sz.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            fit_mode = (
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding
+                if self._aspect_mode in ("16:9", "9:16")
+                else Qt.AspectRatioMode.KeepAspectRatio
+            )
+            scaled = img_sz.scaled(self.size(), fit_mode)
             p.drawImage(
                 QRectF(-scaled.width() / 2.0, -scaled.height() / 2.0, scaled.width(), scaled.height()),
                 img,

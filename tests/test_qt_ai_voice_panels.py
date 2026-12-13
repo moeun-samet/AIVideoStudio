@@ -182,3 +182,37 @@ def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     win.seek(4_000_000)
     win._on_timeline_tool("split")
     assert len(win.doc.project.timeline.video.clips) == 2
+
+    # Video seek scrubber bar seeks the playhead cleanly
+    win.preview.seek_bar.seekUs.emit(6_000_000)
+    assert win.timeline.lanes.playhead_us == 6_000_000
+
+    # Custom app logo icon is loaded
+    assert not win.windowIcon().isNull()
+
+
+def test_user_settings_persist_across_editor_restarts(qtbot, tmp_path):
+    prefs_file = tmp_path / "persist_prefs.json"
+    store = ProjectStore(root=tmp_path / "projects", index_file=tmp_path / "projects.json")
+
+    win1 = EditorWindow(EditorSession(store), config={}, prefs=EditorPrefs(prefs_file))
+    qtbot.addWidget(win1)
+    win1.topbar.aspect.button("9:16").click()
+    idx = win1.voice_panel.std_combo.findData("sreymom")
+    win1.voice_panel.std_combo.setCurrentIndex(idx)
+    win1.voice_panel.speed_slider.setValue(125)
+    win1.ai_panel.chip_buttons[1].click()
+    win1._set_avatar({"enabled": True, "character": "cat_cute", "size": 130})
+    win1.close()
+
+    # Reopen a brand-new EditorWindow with the same prefs -> all previous settings restored!
+    win2 = EditorWindow(EditorSession(store), config={}, prefs=EditorPrefs(prefs_file))
+    qtbot.addWidget(win2)
+    p2 = win2.doc.project
+    assert p2.settings["canvas"]["aspect"] == "9:16"
+    assert p2.settings["default_voice"]["voice_id"] == "sreymom"
+    assert p2.settings["default_speed"] == 1.25
+    assert p2.generation["tone"] == "ចែករំលែក / ចំណេះដឹង (Sharing & Tips)"
+    assert p2.ui["avatar"]["enabled"] is True
+    assert p2.ui["avatar"]["character"] == "cat_cute"
+    assert p2.ui["avatar"]["size"] == 130

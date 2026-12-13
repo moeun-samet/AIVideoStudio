@@ -5,12 +5,13 @@ preview / inspector). Splitter sizes and the selected rail panel are kept in
 editor_prefs.json.
 """
 import os
+import sys
 import tempfile
 import threading
 from typing import Any, Dict, Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QGuiApplication
+from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QSplitter,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -45,7 +46,7 @@ from src.ui_qt.topbar import TopBar
 C = tokens.color
 L = tokens.LAYOUT
 
-EDITOR_LABEL = "Editor (Beta)"
+EDITOR_LABEL = "Studio"
 DEFAULT_H_SIZES = [336, 1440 - L["rail.w"] - 336, 0]
 DEFAULT_V_SIZES = [900 - L["topbar.h"] - (L["timeline.h"] + 28), L["timeline.h"] + 28]
 LATER_TEXT = "ផ្ទាំងនេះនឹងមានក្នុងកំណែ Editor បន្ទាប់។ សូមប្រើ Studio សម្រាប់ពេលនេះ។"
@@ -55,7 +56,39 @@ VIDEO_FILTER = "វីដេអូ (" + " ".join(f"*{e}" for e in VIDEO_EXTENSIO
 
 def window_title(project_title: str) -> str:
     name = project_title.strip() if project_title else ""
-    return f"{name} - {APP_NAME} {EDITOR_LABEL}" if name else f"{APP_NAME} {EDITOR_LABEL}"
+    return f"{name} - {APP_NAME}" if name else APP_NAME
+
+
+def _apply_window_branding(win: QMainWindow) -> None:
+    """Set custom AI Video Studio logo icon + Windows 11 dark titlebar matching bg.surface."""
+    from src.core.constants import ASSETS_DIR
+    icon = QIcon()
+    for fname in ("app.ico", "app_logo.png"):
+        fpath = ASSETS_DIR / "icons" / fname
+        if fpath.is_file():
+            icon.addFile(str(fpath))
+    if not icon.isNull():
+        win.setWindowIcon(icon)
+        app = QGuiApplication.instance()
+        if app is not None:
+            app.setWindowIcon(icon)
+    if sys.platform == "win32" and QGuiApplication.platformName() not in ("offscreen", "minimal"):
+        try:
+            import ctypes
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIVideoStudio.Editor.1")
+            except Exception:
+                pass
+            hwnd = int(win.winId())
+            if hwnd:
+                dwm = ctypes.windll.dwmapi
+                val_dark = ctypes.c_int(1)
+                dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val_dark), ctypes.sizeof(val_dark))
+                # Caption color COLORREF is 0x00BBGGRR for #17171B -> 0x001B1717
+                val_cap = ctypes.c_int(0x001B1717)
+                dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(val_cap), ctypes.sizeof(val_cap))
+        except Exception:
+            pass
 
 
 def _sizes(value, count: int, default):
@@ -231,6 +264,7 @@ class EditorWindow(QMainWindow):
         self.settings_panel.uninstallVoxcpmRequested.connect(self._uninstall_voxcpm)
         self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
         self._audio_preview = None
+        self._has_user_edits = False
         self._cancel_event: Optional[threading.Event] = None
         self._voxcpm_installer = None
         self._avatar_demo_timer = QTimer(self)
@@ -240,6 +274,7 @@ class EditorWindow(QMainWindow):
         self._voxProgress.connect(self._on_vox_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.filesDropped.connect(self.doc.import_paths)
+        self.preview.seekRequested.connect(self.seek)
         self.preview.videoItemDropped.connect(self._on_video_item_dropped)
         self.preview.overlayMoved.connect(self._move_video_overlay)
         self.preview.overlayResized.connect(self._resize_video_overlay)
@@ -262,12 +297,75 @@ class EditorWindow(QMainWindow):
         self._build_menu()
         self.shortcuts = ShortcutManager(self, blocked=self.overlay.isVisible)
         self._bind_shortcuts()
-        self.doc.changed.connect(lambda _e: self.refresh())
+        self.doc.changed.connect(self._on_doc_changed)
         self.doc.saveStateChanged.connect(self.topbar.set_save_state)
         self.doc.message.connect(self._message)
         self.indexer.progressChanged.connect(self.media_panel.update_row)
+        self._restore_user_defaults()
+        _apply_window_branding(self)
         self.refresh()
         self.indexer.schedule()             # an opened project may still need its derived files
+
+    def _on_doc_changed(self, _event: str) -> None:
+        self._has_user_edits = True
+        self._prefs_timer.start()
+        self.refresh()
+
+    def _restore_user_defaults(self) -> None:
+        """Restore the user's previously chosen Editor settings (Voice, Tone, Goal, Avatar,
+        Subtitles, Aspect Ratio, Original Audio, Export Quality) on fresh projects."""
+        saved = self.prefs.get("user_defaults")
+        if not isinstance(saved, dict) or not saved:
+            return
+        if saved.get("export_quality"):
+            self.export_panel.set_quality(str(saved["export_quality"]))
+        p = self.doc.project
+        if self.doc.persisted or p.media or p.segments:
+            return
+        q = p.copy()
+        if isinstance(saved.get("default_voice"), dict):
+            q.settings["default_voice"] = dict(saved["default_voice"])
+        if saved.get("default_speed") is not None:
+            q.settings["default_speed"] = float(saved["default_speed"])
+        if saved.get("default_pitch"):
+            q.settings["default_pitch"] = str(saved["default_pitch"])
+        if saved.get("aspect") in timeline.ASPECTS:
+            q.settings["canvas"] = timeline.canvas_for(str(saved["aspect"]), None)
+        if saved.get("tone"):
+            q.generation["tone"] = str(saved["tone"])
+        if saved.get("goal"):
+            q.generation["goal"] = str(saved["goal"])
+        if isinstance(saved.get("subtitle_styles"), dict):
+            q.subtitle_styles.update(saved["subtitle_styles"])
+        if isinstance(saved.get("avatar"), dict):
+            q.ui["avatar"] = dict(saved["avatar"])
+        if isinstance(saved.get("video_edits"), dict):
+            q.ui["video_edits"] = dict(saved["video_edits"])
+        orig = saved.get("orig_audio")
+        if isinstance(orig, dict):
+            tr = q.timeline.track("orig_audio")
+            if "muted" in orig:
+                tr.muted = bool(orig["muted"])
+            if "gain" in orig:
+                tr.gain = float(orig["gain"])
+        self.doc.stack.apply_system(q)
+
+    def _collect_user_defaults(self) -> Dict[str, Any]:
+        p = self.doc.project
+        orig = p.timeline.track("orig_audio")
+        return {
+            "default_voice": dict(p.settings.get("default_voice") or {}),
+            "default_speed": float(p.settings.get("default_speed", 1.0) or 1.0),
+            "default_pitch": str(p.settings.get("default_pitch") or "+0Hz"),
+            "aspect": str((p.settings.get("canvas") or {}).get("aspect", "original")),
+            "tone": str((p.generation or {}).get("tone") or ""),
+            "goal": str((p.generation or {}).get("goal") or ""),
+            "subtitle_styles": dict(p.subtitle_styles or {}),
+            "avatar": dict(p.ui.get("avatar") or {}),
+            "video_edits": dict(p.ui.get("video_edits") or {}),
+            "orig_audio": {"muted": bool(orig.muted), "gain": float(orig.gain)},
+            "export_quality": self.export_panel.current_quality(),
+        }
 
     # model -> widgets -----------------------------------------------------
     def refresh(self) -> None:
@@ -277,7 +375,8 @@ class EditorWindow(QMainWindow):
         s = self.doc.stack
         self.topbar.set_undo_state(s.can_undo, s.can_redo, s.undo_label, s.redo_label)
         canvas = p.settings.get("canvas") or {}
-        self.topbar.aspect.set_value(canvas.get("aspect", "original"))
+        aspect = str(canvas.get("aspect", "original"))
+        self.topbar.aspect.set_value(aspect)
         self.topbar.export.setEnabled(self.doc.has_media)
         self.media_panel.update_project(p, self.assets, self.indexer.state)
         self.script_panel.update_project(p)
@@ -292,11 +391,13 @@ class EditorWindow(QMainWindow):
         v_edits = p.ui.get("video_edits") or {}
         if self.player_view is not None and hasattr(self.player_view, "set_video_edits"):
             self.player_view.set_video_edits(v_edits)
+        if self.player_view is not None and hasattr(self.player_view, "set_aspect_mode"):
+            self.player_view.set_aspect_mode(aspect)
         if self.player is not None and hasattr(self.player, "set_playback_rate"):
             self.player.set_playback_rate(float(v_edits.get("speed", 1.0) or 1.0))
         self.timeline.set_project(p)
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
-        self.preview.transport.set_time(self.timeline.lanes.playhead_us, length)
+        self.preview.set_time(self.timeline.lanes.playhead_us, length)
         self.preview.transport.set_enabled(self.doc.has_media, can_play=self.player is not None)
         self._update_player_source()
 
@@ -385,7 +486,7 @@ class EditorWindow(QMainWindow):
         if lanes.scrubbing:
             return
         lanes.set_playhead(us, ensure_visible=True)
-        self.preview.transport.set_time(lanes.playhead_us, lanes.model.length_us)
+        self.preview.set_time(lanes.playhead_us, lanes.model.length_us)
         # Animate Cute Studio Avatar mouth whenever playhead passes through a spoken segment
         p = self.doc.project
         if (p.ui.get("avatar") or {}).get("enabled") and not self._avatar_demo_timer.isActive():
@@ -396,13 +497,13 @@ class EditorWindow(QMainWindow):
     def seek(self, us: int) -> None:
         lanes = self.timeline.lanes
         lanes.set_playhead(us, ensure_visible=True)
-        self.preview.transport.set_time(lanes.playhead_us, lanes.model.length_us)
+        self.preview.set_time(lanes.playhead_us, lanes.model.length_us)
         if self.player is not None:
             self.player.seek(lanes.playhead_us, exact=True)
 
     def _seeked(self, us: int) -> None:
         """A click or drag on the timeline: keyframe seeks while dragging, exact on release."""
-        self.preview.transport.set_time(us, self.timeline.lanes.model.length_us)
+        self.preview.set_time(us, self.timeline.lanes.model.length_us)
         if self.player is not None:
             self.player.seek(us, exact=not self.timeline.lanes.scrubbing)
 
@@ -1264,6 +1365,8 @@ class EditorWindow(QMainWindow):
     def save_prefs(self) -> None:
         self.prefs.set("h_split", self.h_split.sizes())
         self.prefs.set("v_split", self.v_split.sizes())
+        if self._has_user_edits or self.prefs.get("user_defaults"):
+            self.prefs.set("user_defaults", self._collect_user_defaults())
         self.prefs.save()
 
     def closeEvent(self, event) -> None:

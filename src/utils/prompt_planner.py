@@ -39,6 +39,150 @@ _KHMER_TYPO_FIXES: Tuple[Tuple[str, str, str], ...] = (
 )
 
 
+_KHMER_DIGITS = str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789")
+
+
+def _normalize_digits(text: str) -> str:
+    """Convert Khmer Unicode digits (០-៩) to ASCII digits (0-9) for reliable timecode parsing."""
+    return (text or "").translate(_KHMER_DIGITS)
+
+
+def _tc_str_to_sec(tc: str) -> float:
+    parts = [int(p) for p in re.split(r"[:：]", tc.strip()) if p.isdigit()]
+    if len(parts) == 2:
+        return parts[0] * 60.0 + parts[1]
+    if len(parts) == 3:
+        return parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]
+    if len(parts) == 1:
+        return float(parts[0])
+    return 0.0
+
+
+def extract_explicit_timestamp_cues(raw_goal: str, video_duration_sec: float) -> List[Dict[str, Any]]:
+    """Extract explicit minute/second instructions from ANY user prompt across all video types.
+
+    Supports formats such as:
+      - `00:00 - 00:15 និយាយពី...` / `0:15–0:35: ...` / `[00:15 -> 00:35] ...`
+      - `ចាប់ពី 0:10 ដល់ 0:30 ត្រូវនិយាយ...` / `នាទី 0:20 ទៅ 0:45 ...`
+      - `នាទីទី 1:10 ...` / `នៅវិនាទី 15 ...` / `at 00:25 ...`
+      - Both ASCII digits (`0-9`) and Khmer digits (`០-៩`).
+    """
+    dur = max(6.0, float(video_duration_sec or 60.0))
+    txt = _normalize_digits(str(raw_goal or "").strip())
+    if not txt:
+        return []
+
+    tc_pat = r"\d{1,2}[:：]\d{2}(?:[:：]\d{2})?"
+    range_re = re.compile(
+        rf"(?:\[)?(?:ចាប់ពី|ពី|នៅ|នាទីទី|នាទី|ម៉ោង|at|from)?\s*({tc_pat})\s*"
+        rf"(?:-|–|—|->|ដល់|ទៅ|to)\s*"
+        rf"(?:នាទីទី|នាទី|ចុងវីដេអូ)?\s*({tc_pat}|ចុង(?:វីដេអូ)?|end)?(?:\])?\s*[:៖\-]?\s*",
+        flags=re.IGNORECASE,
+    )
+    single_tc_re = re.compile(
+        rf"(?:នៅ|ត្រង់|ចាប់ពី|នាទីទី|នាទី|ម៉ោង|at)\s*({tc_pat})\s*[:៖\-]?\s*"
+        rf"|(?:\b({tc_pat})\s*(?=[\u1780-\u17FFa-zA-Z]))",
+        flags=re.IGNORECASE,
+    )
+    sec_re = re.compile(
+        r"(?:នៅ|ចាប់ពី|ត្រង់|ពី)?\s*វិនាទី(?:ទី)?\s*(\d{1,4})(?:\s*(?:-|–|ដល់|ទៅ)\s*(\d{1,4}))?\s*[:៖\-]?\s*",
+        flags=re.IGNORECASE,
+    )
+
+    spans: List[Tuple[int, int, float, Optional[float]]] = []
+    for m in range_re.finditer(txt):
+        s_sec = _tc_str_to_sec(m.group(1))
+        g2 = (m.group(2) or "").strip().lower()
+        if not g2:
+            continue
+        e_sec = dur if g2 in ("ចុង", "ចុងវីដេអូ", "end") else _tc_str_to_sec(g2)
+        if e_sec <= s_sec:
+            e_sec = None
+        spans.append((m.start(), m.end(), s_sec, e_sec))
+
+    def _overlaps(pos: int) -> bool:
+        return any(a <= pos < b for a, b, _, _ in spans)
+
+    for m in sec_re.finditer(txt):
+        if _overlaps(m.start()):
+            continue
+        s_sec = float(int(m.group(1)))
+        e_sec = float(int(m.group(2))) if m.group(2) else None
+        spans.append((m.start(), m.end(), s_sec, e_sec))
+
+    for m in single_tc_re.finditer(txt):
+        if _overlaps(m.start()):
+            continue
+        tc_val = m.group(1) or m.group(2)
+        if not tc_val:
+            continue
+        spans.append((m.start(), m.end(), _tc_str_to_sec(tc_val), None))
+
+    spans.sort(key=lambda x: x[0])
+    if not spans:
+        return []
+
+    cues: List[Dict[str, Any]] = []
+    for i, (_st, end_pos, s_sec, e_sec) in enumerate(spans):
+        next_start_pos = spans[i + 1][0] if i + 1 < len(spans) else len(txt)
+        body = txt[end_pos:next_start_pos].strip(" \t\r\n.,;។-|->")
+        # Strip trailing connector conjunctions left right before next timestamp cue
+        body = re.sub(r"(?:\s+(?:ហើយ|និង|បន្ទាប់មក|រួច|ចំណែក|and|then))+$", "", body, flags=re.IGNORECASE).strip(" ។.,")
+        if not body:
+            body = f"អត្ថាធិប្បាយឈុតម៉ោង {format_sec_timecode(s_sec)}"
+        cues.append({
+            "start_s": max(0.0, min(dur - 0.5, s_sec)),
+            "end_s": None if e_sec is None else max(0.5, min(dur, e_sec)),
+            "instruction": sanitize_khmer_only(body),
+            "pinned": True,
+        })
+
+    # Sort chronologically and resolve missing ends + fill unpinned gaps smoothly
+    cues.sort(key=lambda c: c["start_s"])
+    for i, c in enumerate(cues):
+        if c["end_s"] is None or c["end_s"] <= c["start_s"]:
+            c["end_s"] = cues[i + 1]["start_s"] if i + 1 < len(cues) else dur
+            if c["end_s"] <= c["start_s"]:
+                c["end_s"] = min(dur, c["start_s"] + 4.0)
+
+    steps: List[Dict[str, Any]] = []
+    cur = 0.0
+    for c in cues:
+        s_s = max(cur, c["start_s"])
+        e_s = max(s_s + 0.8, min(dur, c["end_s"]))
+        if s_s - cur >= 2.5:
+            steps.append({
+                "order": len(steps) + 1,
+                "phase": "បើកក្បាល" if cur < 0.5 else "បន្ថែម",
+                "start": format_sec_timecode(cur),
+                "end": format_sec_timecode(s_s),
+                "instruction": "បើកក្បាលណែនាំ ឬបន្តសាច់រឿងឱ្យស៊ីចង្វាក់នឹងអេក្រង់មុនចូលចំណុចបន្ទាប់",
+                "pinned": False,
+            })
+        steps.append({
+            "order": len(steps) + 1,
+            "phase": "តាមម៉ោងកំណត់",
+            "start": format_sec_timecode(s_s),
+            "end": format_sec_timecode(e_s),
+            "instruction": c["instruction"],
+            "pinned": True,
+        })
+        cur = e_s
+
+    if dur - cur >= 2.5:
+        steps.append({
+            "order": len(steps) + 1,
+            "phase": "បិទបញ្ចប់",
+            "start": format_sec_timecode(cur),
+            "end": format_sec_timecode(dur),
+            "instruction": "សង្ខេប និងបិទបញ្ចប់វីដេអូឱ្យបានរលូនតាមសាច់រឿង",
+            "pinned": False,
+        })
+    elif steps:
+        steps[-1]["end"] = format_sec_timecode(dur)
+    return steps
+
+
 def _strip_exact_halves(text: str) -> Tuple[str, bool]:
     """Detect accidental double-paste (A + A) even when joined with no space."""
     s = text.strip()
@@ -170,11 +314,24 @@ def _polish_plan_steps(
 
 
 def heuristic_prompt_plan(raw_goal: str, video_duration_sec: float = 60.0) -> Dict[str, Any]:
-    """Instant offline fallback normalizer & sequence detector (detects '...សិន ចាំ...ក្រោយ')."""
+    """Instant offline fallback normalizer, timestamp cue extractor, and sequence detector."""
     cleaned, fixes = deduplicate_and_clean_goal(raw_goal)
     dur = max(6.0, float(video_duration_sec or 30.0))
 
-    # Look for explicit Khmer "do X first, then Y afterwards" (already normalized or raw)
+    # Priority 1: Explicit user minute/second timestamp instructions ("00:00-00:15 ... 00:15-00:40 ...")
+    ts_steps = extract_explicit_timestamp_cues(cleaned, dur)
+    if ts_steps:
+        if "កំណត់តាមម៉ោង/នាទីក្នុង Prompt ១០០%" not in fixes:
+            fixes.append("កំណត់តាមម៉ោង/នាទីក្នុង Prompt ១០០%")
+        return {
+            "normalized_goal": cleaned,
+            "sequence_steps": ts_steps,
+            "detected_fixes": fixes,
+            "has_timestamp_pins": True,
+            "source": "timestamp_cues",
+        }
+
+    # Priority 2: Look for explicit Khmer "do X first, then Y afterwards" (already normalized or raw)
     norm_seq = re.search(r"ដំបូង\s*\(ជំហានទី\s*១\):\s*([^។]+)[។.]\s*បន្ទាប់មក\s*\(ជំហានទី\s*២\):\s*(.+)", cleaned)
     seq_match = re.search(
         r"(?:សូម)?ប្រាប់ពី([^។]+?)សិន\s*(?:រួច)?(?:ចាំ|ហើយចាំ|ទើប)?(?:និយាយ|ចែករំលែក|បន្ត)([^។]*)",
@@ -246,18 +403,20 @@ def build_smart_prompt_parser_messages(
     dur = max(6.0, float(video_duration_sec or 30.0))
     dur_fmt = format_sec_timecode(dur)
     sys_msg = (
-        "You are a Khmer Prompt Normalization & Video Sequencing Assistant (Stage 1 Pre-Parser).\n"
-        "The creator may write casual, misspelled, copy-pasted/repeated, or out-of-order Khmer text.\n"
+        "You are a Universal Khmer Prompt Normalization & Video Sequencing Assistant (Stage 1 Pre-Parser) for ANY video genre "
+        "(Tutorial, Storytelling/Movie Recap, Product Review, News, Sharing Tips, Vlog, Comedy).\n"
+        "The creator may write casual, misspelled, copy-pasted/repeated, timestamped, or out-of-order Khmer text.\n"
         "YOUR JOB:\n"
-        "1. Understand the creator's TRUE intent even if Khmer words are misspelled "
+        "1. Understand the creator's TRUE intent across ANY genre even if Khmer words are misspelled "
         "(e.g. 'ប្រាប'->'ប្រាប់', 'បចែករំលែងក្រៅ'->'ចែករំលែកក្រោយ', 'លំអិត'->'លម្អិត', 'ចូលអ្នក'->'សូមអ្នក').\n"
         "2. Remove duplicated sentences/phrases cleanly.\n"
-        "3. CRITICAL SEQUENCE ORDERING: Detect ANY ordering instructions ANYWHERE in the prompt — especially phrases like "
-        "'...សិន ចាំ...ក្រោយ', 'ដំបូង...', 'មុនគេ...', 'បន្ទាប់មក...'. "
-        "Whatever the user says to explain FIRST ('...សិន') MUST become Step 1 starting at 00:00 (matched to the opening/navigation screen if visual context shows one). "
-        "Whatever the user says to explain AFTERWARDS ('ចាំ...ក្រោយ') MUST become Step 2 (in the main screen/explanation window).\n"
-        "4. Write strictly pure Cambodian Khmer Unicode (ក–អ) + essential English tool/brand names. ZERO Thai/Lao/Chinese/Burmese characters!\n"
-        "5. Output strictly valid JSON with exact keys: normalized_goal, detected_fixes, sequence_steps (exactly 3 steps covering 00:00 to total duration)."
+        "3. EXPLICIT TIMESTAMP PRIORITY (NON-NEGOTIABLE): If the prompt specifies what to say at ANY specific minute/second "
+        "(e.g. '00:00-00:15', 'នាទី 0:20 ដល់ 0:45', 'វិនាទីទី 10'), preserve those EXACT [start -> end] timestamps and instructions "
+        "in sequence_steps, while filling any remaining uncovered time slots smoothly from 00:00 to total duration!\n"
+        "4. SEQUENCE ORDERING: If no timestamps are given, obey words like '...សិន ចាំ...ក្រោយ', 'ដំបូង', 'បន្ទាប់មក' "
+        "so Step 1 comes FIRST starting at 00:00 and Step 2 comes AFTERWARDS.\n"
+        "5. Write strictly pure Cambodian Khmer Unicode (ក–អ) + essential English tool/brand names. ZERO Thai/Lao/Chinese/Burmese characters!\n"
+        "6. Output strictly valid JSON with exact keys: normalized_goal, detected_fixes, sequence_steps (2 to 6 ordered steps covering 00:00 to total duration)."
     )
     ctx_block = f"\n\nVIDEO VISUAL ANCHORS:\n{visual_context[:900]}" if visual_context else ""
     usr_msg = f"""Raw User Prompt:
@@ -337,6 +496,20 @@ def plan_smart_prompt(
         return {"normalized_goal": "", "sequence_steps": [], "detected_fixes": [], "source": "empty"}
 
     dur = max(6.0, float(video_duration_sec or 30.0))
+    # Always honor explicit user timestamp cues deterministically first so minute-by-minute
+    # commands never drift or get overwritten by an LLM summary.
+    explicit_ts = extract_explicit_timestamp_cues(cleaned_goal, dur)
+    if explicit_ts:
+        if "កំណត់តាមម៉ោង/នាទីក្នុង Prompt ១០០%" not in base_fixes:
+            base_fixes.append("កំណត់តាមម៉ោង/នាទីក្នុង Prompt ១០០%")
+        return {
+            "normalized_goal": cleaned_goal,
+            "sequence_steps": explicit_ts,
+            "detected_fixes": base_fixes,
+            "has_timestamp_pins": True,
+            "source": "timestamp_cues",
+        }
+
     sys_msg, usr_msg = build_smart_prompt_parser_messages(cleaned_goal, tone, dur, visual_context)
 
     if groq_api_key and groq_api_key.strip():

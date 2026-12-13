@@ -911,3 +911,48 @@ def test_smart_prompt_dedup_typo_fix_ordering_and_ui_preview_card(qtbot, tmp_pat
     ai.clear_smart_plan()
     assert not ai.smart_card.isVisible()
 
+
+def test_explicit_timestamp_and_multi_genre_prompt_cues():
+    """Explicit time commands (ASCII & Khmer numerals, ranges & single anchors) must pin cleanly."""
+    from src.utils.prompt_planner import extract_explicit_timestamp_cues, plan_smart_prompt
+    from src.utils.script_utils import build_khmer_script_prompts
+
+    # 1. Explicit ASCII time ranges
+    raw_ranges = (
+        "00:00 - 00:15 ណែនាំអំពីប្រធានបទ និងរបៀបចូល។ "
+        "00:15 - 00:45 ពន្យល់ពីគុណសម្បត្តិ និងគុណវិបត្តិរបស់ Neon។ "
+        "00:45 - 01:00 សង្ខេប និងគន្លឹះប្រចាំថ្ងៃ។"
+    )
+    cues = extract_explicit_timestamp_cues(raw_ranges, video_duration_sec=60.0)
+    assert len(cues) == 3
+    assert cues[0]["start"] == "00:00" and cues[0]["end"] == "00:15" and cues[0]["pinned"] is True
+    assert cues[1]["start"] == "00:15" and cues[1]["end"] == "00:45" and cues[1]["pinned"] is True
+    assert cues[2]["start"] == "00:45" and cues[2]["end"] == "01:00" and cues[2]["pinned"] is True
+    assert "Neon" in cues[1]["instruction"]
+
+    # 2. Khmer numerals + minute-second prose + gap filling
+    khmer_prompt = (
+        "នាទី ០០:១០ ដល់ ០០:២៥ និយាយពីល្បឿនដំណើរការ។ "
+        "វិនាទីទី 40 សូមប្រៀបធៀបតម្លៃ។"
+    )
+    plan = plan_smart_prompt(khmer_prompt, video_duration_sec=60.0, tone="សម្រាយរឿង (Storytelling)")
+    assert plan["has_timestamp_pins"] is True
+    steps = plan["sequence_steps"]
+    assert any(s.get("pinned") and s["start"] == "00:10" and s["end"] == "00:25" for s in steps)
+    assert any(s.get("pinned") and s["start"] == "00:40" for s in steps)
+    # Leading gap 00:00 -> 00:10 should be auto-filled smoothly
+    assert steps[0]["start"] == "00:00" and steps[0]["end"] == "00:10" and steps[0]["pinned"] is False
+
+    # 3. Prompt builder emits explicit timestamp rules when pinned cues exist
+    sys_msg, usr_msg = build_khmer_script_prompts(
+        khmer_prompt,
+        video_duration_sec=60.0,
+        tone="Review ផលិតផល",
+        has_video=True,
+        prompt_plan=plan,
+    )
+    assert "EXPLICIT TIMESTAMP COMMANDS ACTIVE" in usr_msg
+    assert "00:10" in usr_msg
+    assert "00:25" in usr_msg
+    assert "Review" in usr_msg or "KHMER" in sys_msg or "បង្រៀន" in sys_msg or len(sys_msg) > 100
+

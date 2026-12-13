@@ -284,10 +284,16 @@ def build_khmer_script_prompts(
             for i, st in enumerate(prompt_plan["sequence_steps"])
         )
         norm_g = str(prompt_plan.get("normalized_goal") or user_goal).strip()
+        ts_rule = (
+            "\nEXPLICIT TIMESTAMP COMMANDS ACTIVE: The creator explicitly specified WHAT TO SAY at EACH exact time range above. "
+            "You MUST align generated segments inside those EXACT [start -> end] windows and narrate ONLY that step's requested topic in each window!"
+            if prompt_plan.get("has_timestamp_pins")
+            else ""
+        )
         goal_section = (
             f"Cleaned User Intent: {norm_g}\n"
-            f"MANDATORY EXECUTION ORDER (MUST FOLLOW EXACT TIMESTAMPS STEP 1 -> STEP 2 -> STEP 3):\n"
-            f"{steps_txt}"
+            f"MANDATORY EXECUTION ORDER (MUST FOLLOW EXACT TIMESTAMPS STEP 1 -> STEP 2 -> ...):\n"
+            f"{steps_txt}{ts_rule}"
         )
 
     prompt = f"""គោលបំណង និងការបញ្ជាផ្ទាល់របស់អ្នកប្រើប្រាស់ (USER GOAL — សំខាន់បំផុត ត្រូវធ្វើតាម ១០០%):

@@ -190,7 +190,7 @@ bundled_if = "libmpv"
 replaceable = "shared library"
 license_files = ["packaging/licenses/texts/mpv-Copyright.txt", "packaging/licenses/texts/LGPL-2.1-only.txt"]
 copyright = "Copyright (c) the mpv developers"
-notes = "Video playback in the editor. Built by us with -Dgpl=false (LGPL), with one patch published with the sources (packaging/thirdparty/patches/mpv). A shared library loaded at run time; you can replace it with your own build. Windows: the file in the app's _internal folder. macOS: the file in AI Video Studio.app/Contents/Frameworks, then re-sign the app ad hoc with codesign --force --deep -s - \"AI Video Studio.app\" (replacing a file breaks the signature)."
+notes = "Video playback in the editor. Built by us with -Dgpl=false (LGPL), with small build patches published with the sources (packaging/thirdparty/patches/mpv). A shared library loaded at run time; you can replace it with your own build. Windows: the file in the app's _internal folder. macOS: the file in AI Video Studio.app/Contents/Frameworks, then re-sign the app ad hoc with codesign --force --deep -s - \"AI Video Studio.app\" (replacing a file breaks the signature)."
 
 [[component]]
 name = "FFmpeg libraries (used by libmpv)"

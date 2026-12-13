@@ -1,0 +1,24 @@
+mpv: check for DXGI_DEBUG_D3D11 on every Windows build
+
+d3d11_helpers.h defines DXGI_DEBUG_D3D11 itself unless HAVE_DXGI_DEBUG_D3D11
+says the system headers have it. meson only runs that check when the D3D11
+video output (or ANGLE / Vulkan on win32) is enabled, but vf_d3d11vpp, built
+with -Dd3d-hwaccel, includes the header too. With -Dd3d11=disabled the flag
+is undefined, so the GUID is defined twice against MinGW-w64 headers that
+already have it. Our Windows build renders through OpenGL and keeps D3D
+hardware decoding, so it needs the check outside that block.
+---
+diff --git a/meson.build b/meson.build
+index b15f310..151aaa0 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1388,6 +1388,9 @@ endif
+ 
+ if features['d3d11'] or features['egl-angle-win32'] or (features['vulkan'] and win32)
+     sources += files('video/out/gpu/d3d11_helpers.c')
++endif
++# d3d11_helpers.h is also included by vf_d3d11vpp (d3d-hwaccel), so check on every win32 build
++if win32
+     features += {'dxgi-debug-d3d11': cc.has_header_symbol('d3d11sdklayers.h', 'DXGI_DEBUG_D3D11')}
+ endif
+ 

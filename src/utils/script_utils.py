@@ -215,11 +215,14 @@ def build_khmer_script_prompts(
         )
 
     goal_rule = (
-        "RULE #1 — USER GOAL IS THE HIGHEST PRIORITY (OBEY 100% — NEVER IGNORE):\n"
+        "RULE #1 — USER GOAL & ORDERING ARE THE HIGHEST PRIORITY (OBEY 100% — NEVER IGNORE):\n"
         "- The User Goal below is the creator's DIRECT COMMAND. Read EVERY single question, sub-topic, and request inside it "
         "(for example: what a tool is used for, its pros/គុណសម្បត្តិ, its cons/គុណវិបត្តិ, how it works, practical tips, detailed explanation).\n"
+        "- STRICT ORDERING CUES: If the User Goal specifies an order using words like 'សិន', 'ដំបូង', 'មុន', 'បន្ទាប់', 'ចាំ...ក្រោយ' "
+        "(e.g. 'ប្រាប់ពីរបៀបចូលសិន ចាំនិយាយចែករំលែកក្រោយ'), you MUST obey that EXACT order — put Part 1 FIRST (aligned with opening/navigation screens) "
+        "and Part 2 SECOND (aligned with the main explanation window). Ignore accidental duplicate copy-pasted text.\n"
         "- You MUST explicitly, thoroughly, and deeply answer EVERY SINGLE POINT asked in the User Goal.\n"
-        "- NEVER sacrifice the User Goal just to describe random mouse movements, browser menus, search autocomplete suggestions, or irrelevant sidebar buttons!"
+        "- NEVER sacrifice the User Goal just to describe random mouse movements, browser menus, search autocomplete suggestions, or irrelevant URL hashes/IDs (e.g. NEVER read internal IDs like 'org-bitter-lab-96716175' or state your own English voice ID 'Piseth')."
     )
 
     visual_rule = (

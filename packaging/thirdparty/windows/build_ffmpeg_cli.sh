@@ -32,7 +32,7 @@ meson_build harfbuzz -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcai
   -Dtests=disabled -Ddocs=disabled -Dintrospection=disabled -Dutilities=disabled -Dchafa=disabled \
   -Draster=disabled -Dvector=disabled -Dgpu=disabled -Dsubset=disabled
 
-meson_build libass -Dfontconfig=disabled -Dcoretext=disabled -Ddirectwrite=enabled \
+meson_build libass -Dfontconfig=disabled -Dcoretext=disabled -Ddirectwrite=enabled -Diconv=disabled \
   -Drequire-system-font-provider=true
 
 want x264 && echo "== build x264" && rm -rf "$BUILD/x264" && mkdir -p "$BUILD/x264" && (

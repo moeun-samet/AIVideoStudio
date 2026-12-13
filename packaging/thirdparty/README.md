@@ -55,6 +55,7 @@ When run from source, the app finds the build in `build/thirdparty-macos/out/lib
 
 - `mpv/0001-view-without-vulkan.patch`: mpv 0.42's macOS view refers to a Vulkan-only class. Cocoa + OpenGL builds without Vulkan need this patch to compile. Because the tree is patched, mpv reports its version as `v0.42.0-dirty`.
 - `mpv/0002-d3d-hwaccel-without-d3d11-output.patch`: the D3D11 video filter, built for D3D hardware decoding, uses `d3d11_helpers.c`. mpv only compiles that file when a D3D11, ANGLE or Vulkan output is on. Our Windows build has OpenGL output only, so the patch compiles the file whenever hardware decoding is on. It changes only `meson.build`; the D3D11 output itself would need shaderc and SPIRV-Cross.
+- `libass/0001-iconv-option.patch`: libass links iconv whenever it finds one. In MSYS2 that would be the toolchain's `libiconv-2.dll`, which is not built from our pins. The patch adds an `iconv` option, and the Windows builds set it to `disabled`. Our subtitles are UTF-8, so libass does not need to convert them. The default is `auto`, so the macOS build is unchanged.
 
 ## Windows
 
@@ -76,7 +77,7 @@ What differs from macOS:
 
 - **FFmpeg (libraries)**: D3D11VA and DXVA2 decoding, zlib, Win32 threads.
 - **mpv**: OpenGL through WGL (`-Dgl-win32=enabled`), D3D hardware decoding interop and WASAPI audio. Direct3D 11 output, Vulkan and iconv are off.
-- **libass**: DirectWrite font provider.
+- **libass**: DirectWrite font provider, without iconv.
 - **zlib** is built from its pin, linked statically, because Windows has none.
 - **The FFmpeg program** also has the hardware encoders the app probes: NVENC (from `nv-codec-headers`), AMF (from AMD's public headers only, fetched sparsely with `subdir`), Quick Sync (through `libvpl`, linked statically), and Media Foundation. The encoders themselves are in the GPU drivers, which are loaded at run time when present.
 

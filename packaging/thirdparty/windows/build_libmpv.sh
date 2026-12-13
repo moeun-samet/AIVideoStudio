@@ -27,7 +27,7 @@ meson_build harfbuzz -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcai
   -Dtests=disabled -Ddocs=disabled -Dintrospection=disabled -Dutilities=disabled -Dchafa=disabled \
   -Draster=disabled -Dvector=disabled -Dgpu=disabled -Dsubset=disabled
 
-meson_build libass -Dfontconfig=disabled -Dcoretext=disabled -Ddirectwrite=enabled \
+meson_build libass -Dfontconfig=disabled -Dcoretext=disabled -Ddirectwrite=enabled -Diconv=disabled \
   -Drequire-system-font-provider=true
 
 want ffmpeg && echo "== build ffmpeg" && rm -rf "$BUILD/ffmpeg" && mkdir -p "$BUILD/ffmpeg" && (

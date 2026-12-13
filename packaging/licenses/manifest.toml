@@ -236,7 +236,7 @@ kind = "native-library"
 homepage = "https://github.com/libass/libass"
 bundled_if = ["libmpv", "ffmpeg_cli"]
 license_files = ["packaging/licenses/texts/libass-COPYING.txt"]
-notes = "Subtitle rendering: in the editor's preview (shared library) and in export (linked into the FFmpeg program)."
+notes = "Subtitle rendering: in the editor's preview (shared library) and in export (linked into the FFmpeg program). Built with one small build patch (packaging/thirdparty/patches/libass), published with the sources."
 
 [[component]]
 name = "HarfBuzz"

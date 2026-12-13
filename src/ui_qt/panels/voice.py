@@ -160,6 +160,7 @@ class VoicePanel(Panel):
         super().__init__("សំឡេង (Voice)", "Neural", parent)
         self._syncing = False
         self._preview_busy = False
+        self._is_playing_audio = False
         self._clone_profiles: List[Dict[str, Any]] = []
         self._clone_cards: Dict[str, CloneAudioCard] = {}
         self._playing_voice_id: str = ""
@@ -195,6 +196,37 @@ class VoicePanel(Panel):
         self.nav_stack.addWidget(self._build_voice_page())
         self.nav_stack.addWidget(self._build_add_clone_page())
         outer.addWidget(self.nav_stack, 1)
+
+        # Shared Now-Playing audio bar visible on ALL tabs (Standard, Clone, + Add Clone)
+        np_wrap = QWidget()
+        np_wrap.setObjectName("VoiceNowPlayingWrap")
+        np_wrap.setStyleSheet("#VoiceNowPlayingWrap { background: transparent; }")
+        np_outer = QVBoxLayout(np_wrap)
+        np_outer.setContentsMargins(14, 4, 14, 4)
+        np_outer.setSpacing(0)
+        self.now_playing_bar = QFrame()
+        self.now_playing_bar.setObjectName("AudioNowPlayingBar")
+        np_lay = QHBoxLayout(self.now_playing_bar)
+        np_lay.setContentsMargins(10, 6, 8, 6)
+        np_lay.setSpacing(8)
+        self.np_dot = QLabel()
+        self.np_dot.setFixedSize(8, 8)
+        self.np_dot.setProperty("_theme_fixed", True)
+        self.np_dot.setStyleSheet("background: #22C55E; border-radius: 4px;")
+        np_lay.addWidget(self.np_dot)
+        self.np_label = W.elided_label("កំពុងចាក់សំឡេង...", tokens.TYPE_SIZE["meta"], 600, "text.primary")
+        np_lay.addWidget(self.np_label, 1)
+        self.stop_clone_btn = QPushButton("ឈប់")
+        self.stop_clone_btn.setIcon(icons.icon("pause", C("danger.fg"), 12))
+        self.stop_clone_btn.setIconSize(QSize(12, 12))
+        self.stop_clone_btn.setFixedHeight(24)
+        self.stop_clone_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stop_clone_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
+        self.stop_clone_btn.clicked.connect(self.stopAudioRequested)
+        np_lay.addWidget(self.stop_clone_btn)
+        self.now_playing_bar.hide()
+        np_outer.addWidget(self.now_playing_bar)
+        outer.addWidget(np_wrap)
 
         # Pinned footer (shown on Standard & Clone tabs)
         self.footer_divider = W.divider(False)
@@ -242,6 +274,7 @@ class VoicePanel(Panel):
         outer.addWidget(self.footer_widget)
 
         self.refresh_clones()
+        self._style_clone_audio_ui()
         self._apply_mode_visibility("edge")
         self._refresh_active_voice_banner()
 
@@ -440,30 +473,6 @@ class VoicePanel(Panel):
 
         lay.addWidget(W.divider(False))
 
-        # Sleek Now-Playing audio bar (hidden when idle, slides open with Stop pill while playing)
-        self.now_playing_bar = QFrame()
-        self.now_playing_bar.setObjectName("AudioNowPlayingBar")
-        np_lay = QHBoxLayout(self.now_playing_bar)
-        np_lay.setContentsMargins(10, 6, 8, 6)
-        np_lay.setSpacing(8)
-        self.np_dot = QLabel()
-        self.np_dot.setFixedSize(8, 8)
-        self.np_dot.setProperty("_theme_fixed", True)
-        self.np_dot.setStyleSheet("background: #22C55E; border-radius: 4px;")
-        np_lay.addWidget(self.np_dot)
-        self.np_label = W.elided_label("កំពុងចាក់សំឡេង...", tokens.TYPE_SIZE["meta"], 600, "text.primary")
-        np_lay.addWidget(self.np_label, 1)
-        self.stop_clone_btn = QPushButton("ឈប់")
-        self.stop_clone_btn.setIcon(icons.icon("pause", C("danger.fg"), 12))
-        self.stop_clone_btn.setIconSize(QSize(12, 12))
-        self.stop_clone_btn.setFixedHeight(24)
-        self.stop_clone_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.stop_clone_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
-        self.stop_clone_btn.clicked.connect(self.stopAudioRequested)
-        np_lay.addWidget(self.stop_clone_btn)
-        self.now_playing_bar.hide()
-        lay.addWidget(self.now_playing_bar)
-
         cl_hdr = QHBoxLayout()
         cl_hdr.setContentsMargins(0, 0, 0, 0)
         cl_hdr.addWidget(W.label("សំឡេង Clone ដែលមានស្រាប់", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
@@ -481,7 +490,6 @@ class VoicePanel(Panel):
         self.clone_list.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"]))
         self.clone_list.itemClicked.connect(self._on_clone_list_clicked)
         lay.addWidget(self.clone_list)
-        self._style_clone_audio_ui()
 
         lay.addStretch(1)
         scroll.setWidget(content)
@@ -556,12 +564,17 @@ class VoicePanel(Panel):
         self.play_staged_btn.setIcon(icons.icon("play", C("text.primary"), 13))
 
     def set_playing_audio(self, playing: bool, display_name: str = "", voice_id: str = "") -> None:
+        self._is_playing_audio = bool(playing)
         self._playing_voice_id = voice_id if playing else ""
         if playing:
             self.np_label.set_full_text(f"កំពុងចាក់៖ {display_name or 'សំឡេងគំរូ'}")
             self.now_playing_bar.show()
+            if not self._preview_busy:
+                self.preview_btn.setText("ឈប់ស្តាប់សំឡេង (Stop)")
         else:
             self.now_playing_bar.hide()
+            if not self._preview_busy:
+                self.preview_btn.setText("ស្តាប់គំរូសំឡេង (Preview Sample)")
         for pid, card in self._clone_cards.items():
             card.set_playing(playing and pid == voice_id)
 
@@ -699,9 +712,12 @@ class VoicePanel(Panel):
     def set_preview_busy(self, busy: bool, message: str = "") -> None:
         self._preview_busy = busy
         self.preview_btn.setEnabled(not busy)
-        self.preview_btn.setText(
-            "កំពុងបង្កើតសំឡេងគំរូ..." if busy else "ស្តាប់គំរូសំឡេង (Preview Sample)"
-        )
+        if busy:
+            self.preview_btn.setText("កំពុងបង្កើតសំឡេងគំរូ...")
+        elif self._is_playing_audio:
+            self.preview_btn.setText("ឈប់ស្តាប់សំឡេង (Stop)")
+        else:
+            self.preview_btn.setText("ស្តាប់គំរូសំឡេង (Preview Sample)")
         if message:
             self.status_label.setText(message)
 
@@ -776,6 +792,9 @@ class VoicePanel(Panel):
 
     def _on_preview_clicked(self) -> None:
         if self._preview_busy:
+            return
+        if self._is_playing_audio:
+            self.stopAudioRequested.emit()
             return
         self.previewRequested.emit(self.current_voice(), self.current_speed(), self.current_pitch())
 

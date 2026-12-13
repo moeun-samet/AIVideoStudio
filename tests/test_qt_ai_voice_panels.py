@@ -637,3 +637,43 @@ def test_storage_cleaner_scans_clears_safely_and_updates_settings_ui(qtbot, tmp_
     sp.update_storage_report(rep, status_msg="រួចរាល់")
     assert sp.storage_total_lbl.text() == rep.total_formatted
     assert sp.storage_status.text() == "រួចរាល់"
+
+
+def test_edge_tts_never_mixes_surrogate_voice_and_preview_audio_toggles_cleanly(qtbot, tmp_path, monkeypatch):
+    import pytest
+    import subprocess
+    from src.core.exceptions import VoCPMTTSError
+    from src.services.vocpm_service import VoCPMTTSService
+    from src.ui_qt.editor_window import EditorWindow
+    from src.utils.ffmpeg_utils import get_ffmpeg_binary
+
+    # 1. Standard TTS MUST raise VoCPMTTSError when Edge Neural is unreachable rather than silently
+    # injecting Google Translate robotic voice mid-video!
+    svc = VoCPMTTSService()
+    monkeypatch.setattr(svc, "_fetch_edge_neural_mp3", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("net down")))
+    with pytest.raises(VoCPMTTSError):
+        svc._synthesize_standard_tts("សួស្ដី", str(tmp_path / "out.wav"), "piseth", 1.0, lambda _m: None)
+
+    # 2. _prepare_playable_wav returns native PCM WAV + exact duration for both WAV and MP3 files
+    ff = get_ffmpeg_binary()
+    mp3_p = str(tmp_path / "clip.mp3")
+    subprocess.run(
+        [ff, "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=0.8", "-b:a", "96k", mp3_p],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+    )
+    wav_out, dur_s = EditorWindow._prepare_playable_wav(mp3_p)
+    assert wav_out.endswith(".wav") and dur_s >= 0.7
+
+    # 3. VoicePanel Preview button toggles cleanly into Stop while playing & shows Now-Playing bar on Standard tab!
+    win = _make_window(qtbot, tmp_path)
+    vp = win.voice_panel
+    stops = []
+    vp.stopAudioRequested.connect(lambda: stops.append(True))
+    vp.set_playing_audio(True, "ពិសិដ្ឋ (Neural ដើម)")
+    assert not vp.now_playing_bar.isHidden()
+    assert "Stop" in vp.preview_btn.text() or "ឈប់" in vp.preview_btn.text()
+    vp.preview_btn.click()
+    assert len(stops) == 1
+    vp.set_playing_audio(False)
+    assert vp.now_playing_bar.isHidden()
+    assert "Preview Sample" in vp.preview_btn.text()

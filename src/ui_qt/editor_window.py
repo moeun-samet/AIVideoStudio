@@ -362,6 +362,10 @@ class EditorWindow(QMainWindow):
         self.timeline.lanes.contextActionRequested.connect(self._show_timeline_context_menu)
         self._sound_player = None
         self._sound_audio = None
+        self._last_preview_wav: Optional[str] = None
+        self._sound_end_timer = QTimer(self)
+        self._sound_end_timer.setSingleShot(True)
+        self._sound_end_timer.timeout.connect(self._on_sound_finished)
         self._has_user_edits = False
         self._cancel_event: Optional[threading.Event] = None
         self._prefetch_cancel: Optional[threading.Event] = None
@@ -753,7 +757,7 @@ class EditorWindow(QMainWindow):
                     except Exception:
                         pass
 
-                with ThreadPoolExecutor(max_workers=3) as pool:
+                with ThreadPoolExecutor(max_workers=2) as pool:
                     for _ in pool.map(_one, texts):
                         if stop_ev.is_set():
                             break
@@ -1392,29 +1396,100 @@ class EditorWindow(QMainWindow):
     def _on_sound_state_changed(self, state) -> None:
         from PySide6.QtMultimedia import QMediaPlayer
         if state == QMediaPlayer.PlaybackState.StoppedState:
-            self.voice_panel.set_playing_audio(False)
+            self._on_sound_finished()
+
+    def _on_sound_finished(self) -> None:
+        self._sound_end_timer.stop()
+        self.voice_panel.set_playing_audio(False)
+        self.preview.set_avatar_talking(False)
 
     def _stop_audio_preview(self) -> None:
-        if self._sound_player is not None:
+        self._sound_end_timer.stop()
+        if sys.platform == "win32":
             try:
-                self._sound_player.stop()
+                import winsound
+                winsound.PlaySound(None, winsound.SND_PURGE)
             except Exception:
                 pass
+        if self._sound_player is not None:
+            try:
+                from PySide6.QtCore import QUrl
+                self._sound_player.stop()
+                self._sound_player.setSource(QUrl())
+            except Exception:
+                pass
+        self._avatar_demo_timer.stop()
+        self.preview.set_avatar_talking(False)
         self.voice_panel.set_playing_audio(False)
         self.voice_panel.status_label.setText("បានឈប់ចាក់សំឡេង។")
         self.voice_panel.builder_status.setText("បានឈប់ចាក់សំឡេង។")
+
+    @staticmethod
+    def _prepare_playable_wav(path: str) -> tuple[str, float]:
+        """Return a native Windows PCM WAV path + exact duration_s (converting non-WAV audio via FFmpeg)."""
+        import hashlib
+        import subprocess
+        import wave
+
+        abs_p = os.path.abspath(str(path))
+        if abs_p.lower().endswith(".wav"):
+            try:
+                with wave.open(abs_p, "rb") as w:
+                    rate = w.getframerate()
+                    if rate > 0 and w.getsampwidth() == 2:
+                        return abs_p, max(0.3, w.getnframes() / float(rate))
+            except Exception:
+                pass
+        # Convert non-WAV (MP3/M4A/OGG/MP4) to a cached PCM WAV for instant native winsound playback
+        st = os.stat(abs_p)
+        sig = hashlib.sha256(f"{abs_p}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:16]
+        wav_out = os.path.join(tempfile.gettempdir(), f"aivs_play_{sig}.wav")
+        if not (os.path.isfile(wav_out) and os.path.getsize(wav_out) > 1000):
+            from src.utils.ffmpeg_utils import get_ffmpeg_binary
+            from src.utils.platform_utils import no_window_flags
+            subprocess.run(
+                [get_ffmpeg_binary(), "-y", "-hide_banner", "-loglevel", "error",
+                 "-i", abs_p, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", wav_out],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=no_window_flags(),
+                check=True,
+                timeout=30,
+            )
+        dur_s = 3.5
+        try:
+            with wave.open(wav_out, "rb") as w:
+                if w.getframerate() > 0:
+                    dur_s = max(0.3, w.getnframes() / float(w.getframerate()))
+        except Exception:
+            pass
+        return wav_out, dur_s
 
     def _play_audio_path(self, path: str, display_name: str = "", voice_id: str = "") -> None:
         if not path or not os.path.isfile(str(path)):
             self._message("error", "រកមិនឃើញឯកសារសំឡេងទេ។")
             return
         try:
-            from PySide6.QtCore import QUrl
-            player = self._ensure_sound_player()
-            player.stop()
-            player.setSource(QUrl.fromLocalFile(os.path.abspath(str(path))))
-            player.play()
             disp = display_name or os.path.basename(str(path))
+            if sys.platform == "win32":
+                import winsound
+                self._sound_end_timer.stop()
+                winsound.PlaySound(None, winsound.SND_PURGE)
+                wav_path, dur_s = self._prepare_playable_wav(path)
+                winsound.PlaySound(
+                    wav_path,
+                    winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
+                )
+                self._sound_end_timer.start(int(round(dur_s * 1000)) + 180)
+                if (self.doc.project.ui.get("avatar") or {}).get("enabled"):
+                    self.preview.set_avatar_talking(True)
+                    self._avatar_demo_timer.start(int(round(dur_s * 1000)) + 100)
+            else:
+                from PySide6.QtCore import QUrl
+                player = self._ensure_sound_player()
+                player.stop()
+                player.setSource(QUrl.fromLocalFile(os.path.abspath(str(path))))
+                player.play()
             self.voice_panel.set_playing_audio(True, disp, voice_id)
             msg = f"កំពុងចាក់សំឡេង៖ {disp}"
             self.voice_panel.status_label.setText(msg)
@@ -1456,23 +1531,32 @@ class EditorWindow(QMainWindow):
             if vid != "sreymom"
             else "សួស្ដីមិត្តៗទាំងអស់គ្នា នាងខ្ញុំស្រីមុំរួចរាល់ក្នុងការអត្ថាធិប្បាយហើយចាស។"
         )
+        # Stop any active playback & pause background prefetch so Preview gets instant clean Edge access
+        self._stop_audio_preview()
+        if self._last_preview_wav and os.path.isfile(self._last_preview_wav):
+            try:
+                os.remove(self._last_preview_wav)
+            except OSError:
+                pass
+            self._last_preview_wav = None
         self._cancel_event = threading.Event()
         cancel_ev = self._cancel_event
-        # Pause any unstarted background prefetch so Export gets 100% of Edge lanes (finished takes stay cached!)
         self._prefetch_timer.stop()
         if self._prefetch_cancel is not None:
             self._prefetch_cancel.set()
         self.voice_panel.set_preview_busy(True, f"កំពុងបង្កើតសំឡេងគំរូ {label}...")
-        self.preview.start_processing(f"កំពុងផលិតសំឡេងគំរូ Neural ({label})...", theme="voice", percent=15, creep_cap=88)
+        if self.doc.has_media:
+            self.preview.start_processing(f"កំពុងផលិតសំឡេងគំរូ Neural ({label})...", theme="voice", percent=15, creep_cap=88)
 
         def work():
+            import time as _time
             if cancel_ev.is_set():
                 raise InterruptedError("បានបោះបង់")
             from src.core.voice_manager import voice_manager
             from src.services.vocpm_service import VoCPMTTSService
 
             tts = VoCPMTTSService()
-            out_path = os.path.join(tempfile.gettempdir(), f"aivs_qt_preview_{vid}.wav")
+            out_path = os.path.join(tempfile.gettempdir(), f"aivs_qt_preview_{vid}_{int(_time.time() * 1000)}.wav")
             info: Dict[str, Any] = {}
             if engine == "clone":
                 prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == vid), None)
@@ -1481,7 +1565,7 @@ class EditorWindow(QMainWindow):
                 tts.synthesize(
                     sample_text,
                     out_path,
-                    voice="clone",
+                    voice="custom",
                     speed=speed,
                     reference_audio=prof.get("file_path") or prof.get("ref_audio_path") or prof.get("audio_path"),
                     prompt_text=prof.get("prompt_text") or "",
@@ -1505,13 +1589,10 @@ class EditorWindow(QMainWindow):
                 self.voice_panel.set_preview_busy(False, "បានបោះបង់ការស្តាប់គំរូ។")
                 return
             out_path, authentic = res
-            tag = "Neural ដើម" if authentic else "Fallback"
-            self.voice_panel.set_preview_busy(False, f"កំពុងចាក់សំឡេងគំរូ {label} ({tag})...")
-            if (self.doc.project.ui.get("avatar") or {}).get("enabled"):
-                self.preview.set_avatar_talking(True)
-                self._avatar_demo_timer.start(4200)
+            self._last_preview_wav = out_path
+            tag = "Neural ដើម" if authentic else "Clone"
+            self.voice_panel.set_preview_busy(False)
             self._play_audio_path(out_path, display_name=f"{label} ({tag})")
-            self.voice_panel.set_preview_busy(False, f"កំពុងចាក់សំឡេងគំរូ {label} ({tag})...")
 
         def on_error(exc: Exception):
             self._cancel_event = None
@@ -1846,7 +1927,7 @@ class EditorWindow(QMainWindow):
                 res = StudioExport(
                     store=self.session.store,
                     engine=TtsEngine(),
-                    lanes={"edge": 3, "voxcpm": 1},
+                    lanes={"edge": 2, "voxcpm": 1},
                 ).run(req, cbs)
             finally:
                 if overlay_png_tmp and os.path.isfile(overlay_png_tmp):
@@ -2032,11 +2113,7 @@ class EditorWindow(QMainWindow):
             self._prefetch_cancel.set()
         self._cancel_active_task()
         self._cancel_voxcpm_install()
-        if self._sound_player is not None:
-            try:
-                self._sound_player.stop()
-            except Exception:
-                pass
+        self._stop_audio_preview()
         self.shortcuts.remove()
         self.indexer.cancel_all()
         if self.player is not None:

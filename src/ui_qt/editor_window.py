@@ -235,10 +235,16 @@ class EditorWindow(QMainWindow):
         self.preview.filesDropped.connect(self.doc.import_paths)
         self.preview.videoItemDropped.connect(self._on_video_item_dropped)
         self.preview.overlayMoved.connect(self._move_video_overlay)
+        self.preview.overlayResized.connect(self._resize_video_overlay)
         self.preview.overlayDeleted.connect(self._delete_video_overlay)
         self.preview.avatarMoved.connect(self._move_avatar)
+        self.preview.avatarResized.connect(lambda sz: self._set_avatar({"size": sz}))
         self.preview.avatarClosed.connect(lambda: self._set_avatar({"enabled": False}))
         self.preview.cancelProcessingRequested.connect(self._cancel_active_task)
+        self.timeline.fx_bar.editTabRequested.connect(self._open_edit_subtab)
+        self.timeline.fx_bar.avatarRemoved.connect(lambda: self._set_avatar({"enabled": False}))
+        self.timeline.fx_bar.overlayRemoved.connect(self._delete_video_overlay)
+        self.timeline.fx_bar.editsResetRequested.connect(lambda: self._set_video_edits(timeline.default_video_edits()))
         self.timeline.lanes.seekRequested.connect(self._seeked)
         self.timeline.lanes.scrubEnded.connect(self._scrub_ended)
         self._init_player(player, player_view)
@@ -756,6 +762,21 @@ class EditorWindow(QMainWindow):
             label="ផ្លាស់ទីអក្សរលើវីដេអូ (Move Overlay)",
             coalesce_key=f"overlay.pos.{overlay_id}",
         )
+
+    def _resize_video_overlay(self, overlay_id: str, font_size: int) -> None:
+        self.doc.do(
+            timeline.update_video_overlay,
+            overlay_id,
+            font_size=font_size,
+            label="ប្តូរទំហំអក្សរលើវីដេអូ (Resize Overlay)",
+            coalesce_key=f"overlay.size.{overlay_id}",
+        )
+
+    def _open_edit_subtab(self, sub_key: str) -> None:
+        self.rail.select("edit")
+        self.show_panel("edit")
+        self.edit_video_panel.subtabs.set_value(sub_key)
+        self.edit_video_panel._switch_subtab(sub_key)
 
     def _delete_video_overlay(self, overlay_id: str) -> None:
         self.doc.do(timeline.delete_video_overlay, overlay_id, label="លុបអក្សរលើវីដេអូ (Delete Overlay)")

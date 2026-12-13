@@ -370,8 +370,8 @@ class EditVideoPanel(Panel):
         self.avatar_size_slider = self._slider_row(
             lay,
             "ទំហំតុក្កតា (Size)",
-            90,
-            240,
+            60,
+            280,
             150,
             self.avatar_size_val,
             lambda v: self._emit_avatar({"size": v}),
@@ -540,7 +540,7 @@ class EditVideoPanel(Panel):
             sh = str(av.get("shape") or "card")
             if sh in ("card", "circle"):
                 self.avatar_shape_seg.set_value(sh)
-            asz = max(90, min(240, int(av.get("size", 150))))
+            asz = max(60, min(280, int(av.get("size", 150))))
             self.avatar_size_slider.setValue(asz)
             self.avatar_size_val.setText(f"{asz} px")
 

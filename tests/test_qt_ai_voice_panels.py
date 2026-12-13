@@ -117,12 +117,19 @@ def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     win.preview.frame.scan_overlay.cancel_btn.click()
     assert win._cancel_event.is_set() is True
 
-    # Cute Studio Avatar with Mic: drop onto video, move, and paint talking frame cleanly
+    # Cute Studio Avatar with Mic: drop onto video, move, resize, and verify Timeline FX track bar appears
     win._on_video_item_dropped({"kind": "avatar", "character": "sreymom_cute", "title": "ស្រីមុំ Cute"}, 0.80, 0.72)
     av = win.doc.project.ui.get("avatar") or {}
     assert av["enabled"] is True and av["character"] == "sreymom_cute"
+    assert not win.timeline.fx_bar.isHidden()
     win._move_avatar(0.22, 0.75)
+    win.preview.avatarResized.emit(195)
     assert win.doc.project.ui["avatar"]["x"] == 0.22
+    assert win.doc.project.ui["avatar"]["size"] == 195
+    win.preview._step_preview_zoom(0.25)
+    assert win.preview.frame.zoom == 1.25
+    win.preview._reset_preview_zoom()
+    assert win.preview.frame.zoom == 1.0
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QImage, QPainter
     from src.ui_qt.avatar_renderer import draw_cute_studio_avatar

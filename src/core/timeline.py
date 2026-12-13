@@ -1315,7 +1315,7 @@ def set_avatar(p: Project, **updates: Any) -> Project:
         if k in ("x", "y"):
             cur[k] = round(max(0.08, min(0.92, float(v))), 4)
         elif k == "size":
-            cur[k] = max(90, min(240, int(v)))
+            cur[k] = max(60, min(280, int(v)))
         else:
             cur[k] = copy.deepcopy(v)
     q.ui["avatar"] = cur

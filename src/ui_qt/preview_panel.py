@@ -267,11 +267,13 @@ def _parse_rgba(text: str) -> QColor:
 class VideoCanvasOverlay(QWidget):
     """Interactive layer over the video frame: accepts dragged text/filter/avatar cards from
     Edit Video, renders & animates the Cute Studio Talking Avatar with Mic, and lets the user
-    click, drag-to-move, or delete items directly on the video."""
+    click, drag-to-move, drag-corner-to-resize, scroll-to-resize, or delete items on the video."""
     itemDropped = Signal(dict, float, float)      # (payload, norm_x, norm_y)
     overlayMoved = Signal(str, float, float)      # (overlay_id, norm_x, norm_y)
+    overlayResized = Signal(str, int)             # (overlay_id, new_font_size)
     overlayDeleted = Signal(str)                  # overlay_id
     avatarMoved = Signal(float, float)            # (norm_x, norm_y)
+    avatarResized = Signal(int)                   # new_size_px
     avatarClosed = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -282,8 +284,12 @@ class VideoCanvasOverlay(QWidget):
         self._avatar: Dict[str, Any] = {}
         self._avatar_rect: Optional[QRectF] = None
         self._avatar_del_rect: Optional[QRectF] = None
+        self._avatar_resize_rect: Optional[QRectF] = None
         self._avatar_selected = False
         self._dragging_avatar = False
+        self._resizing_avatar = False
+        self._resize_start_pt = QPointF(0, 0)
+        self._resize_start_val = 150
         self._avatar_talking = False
         self._avatar_phase = 0.0
         self._avatar_tick = 0
@@ -292,8 +298,10 @@ class VideoCanvasOverlay(QWidget):
         self._avatar_timer.timeout.connect(self._step_avatar)
         self._rects: Dict[str, QRectF] = {}
         self._del_rects: Dict[str, QRectF] = {}
+        self._resize_rects: Dict[str, QRectF] = {}
         self._selected_id: Optional[str] = None
         self._dragging_id: Optional[str] = None
+        self._resizing_id: Optional[str] = None
         self._drag_offset = QPointF(0, 0)
         self._drop_hover = False
 
@@ -368,13 +376,28 @@ class VideoCanvasOverlay(QWidget):
             self.avatarClosed.emit()
             self.update()
             return
-        # Check red delete badge on selected text overlay
+        # Check bottom-right resize handle on avatar
+        if self._avatar_selected and self._avatar_resize_rect is not None and self._avatar_resize_rect.contains(pt):
+            self._resizing_avatar = True
+            self._resize_start_pt = pt
+            self._resize_start_val = int(self._avatar.get("size", 150))
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+            return
+        # Check red delete badge & resize handle on selected text overlay
         if self._selected_id and self._selected_id in self._del_rects:
             if self._del_rects[self._selected_id].contains(pt):
                 oid = self._selected_id
                 self._selected_id = None
                 self.overlayDeleted.emit(oid)
                 self.update()
+                return
+        if self._selected_id and self._selected_id in self._resize_rects:
+            if self._resize_rects[self._selected_id].contains(pt):
+                self._resizing_id = self._selected_id
+                self._resize_start_pt = pt
+                ov = next((o for o in self._overlays if o.get("id") == self._selected_id), None)
+                self._resize_start_val = int((ov or {}).get("font_size", 28))
+                self.setCursor(Qt.CursorShape.SizeFDiagCursor)
                 return
         # Hit test avatar
         if self._avatar.get("enabled") and self._avatar_rect is not None and self._avatar_rect.contains(pt):
@@ -402,6 +425,21 @@ class VideoCanvasOverlay(QWidget):
         self.update()
 
     def mouseMoveEvent(self, event) -> None:
+        if self._resizing_avatar:
+            delta = (event.position().x() - self._resize_start_pt.x()) + (event.position().y() - self._resize_start_pt.y())
+            new_sz = max(60, min(280, int(round(self._resize_start_val + delta * 0.9))))
+            self._avatar["size"] = new_sz
+            self.update()
+            return
+        if self._resizing_id:
+            delta = (event.position().x() - self._resize_start_pt.x()) + (event.position().y() - self._resize_start_pt.y())
+            new_fs = max(14, min(72, int(round(self._resize_start_val + delta * 0.25))))
+            for ov in self._overlays:
+                if ov.get("id") == self._resizing_id:
+                    ov["font_size"] = new_fs
+                    break
+            self.update()
+            return
         if self._dragging_avatar:
             pt = event.position() - self._drag_offset
             nx = max(0.08, min(0.92, pt.x() / max(1.0, float(self.width()))))
@@ -421,14 +459,33 @@ class VideoCanvasOverlay(QWidget):
                     break
             self.update()
             return
-        # Hover cursor over overlays or avatar
+        # Hover cursor over resize handles, overlays, or avatar
         pt = event.position()
+        if (self._avatar_selected and self._avatar_resize_rect and self._avatar_resize_rect.contains(pt)) or (
+            self._selected_id and self._selected_id in self._resize_rects and self._resize_rects[self._selected_id].contains(pt)
+        ):
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+            return
         hit = any(r.contains(pt) for r in self._rects.values()) or (
             self._avatar.get("enabled") and self._avatar_rect is not None and self._avatar_rect.contains(pt)
         )
         self.setCursor(Qt.CursorShape.OpenHandCursor if hit else Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._resizing_avatar and event.button() == Qt.MouseButton.LeftButton:
+            self._resizing_avatar = False
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.avatarResized.emit(int(self._avatar.get("size", 150)))
+            return
+        if self._resizing_id and event.button() == Qt.MouseButton.LeftButton:
+            oid = self._resizing_id
+            self._resizing_id = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            for ov in self._overlays:
+                if ov.get("id") == oid:
+                    self.overlayResized.emit(oid, int(ov.get("font_size", 28)))
+                    break
+            return
         if self._dragging_avatar and event.button() == Qt.MouseButton.LeftButton:
             self._dragging_avatar = False
             self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -445,6 +502,35 @@ class VideoCanvasOverlay(QWidget):
             return
         super().mouseReleaseEvent(event)
 
+    def wheelEvent(self, event) -> None:
+        dy = event.angleDelta().y()
+        if not dy:
+            return super().wheelEvent(event)
+        step = 1 if dy > 0 else -1
+        pt = event.position()
+        # Scroll over selected avatar -> resize live
+        if self._avatar.get("enabled") and self._avatar_rect is not None and self._avatar_rect.contains(pt):
+            new_sz = max(60, min(280, int(self._avatar.get("size", 150)) + step * 12))
+            self._avatar["size"] = new_sz
+            self._avatar_selected = True
+            self.update()
+            self.avatarResized.emit(new_sz)
+            event.accept()
+            return
+        # Scroll over selected text overlay -> resize font live
+        for ov in reversed(self._overlays):
+            oid = ov.get("id")
+            r = self._rects.get(oid)
+            if r is not None and r.contains(pt):
+                new_fs = max(14, min(72, int(ov.get("font_size", 28)) + step * 3))
+                ov["font_size"] = new_fs
+                self._selected_id = oid
+                self.update()
+                self.overlayResized.emit(str(oid), new_fs)
+                event.accept()
+                return
+        super().wheelEvent(event)
+
     def paintEvent(self, _e) -> None:
         w, h = self.width(), self.height()
         if w <= 10 or h <= 10:
@@ -453,6 +539,7 @@ class VideoCanvasOverlay(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self._rects.clear()
         self._del_rects.clear()
+        self._resize_rects.clear()
 
         scale = max(0.55, min(1.3, w / 680.0))
         for ov in self._overlays:
@@ -496,12 +583,19 @@ class VideoCanvasOverlay(QWidget):
                 p.setPen(QPen(QColor("#FFFFFF"), 1.8))
                 p.drawLine(dr.left() + 5, dr.top() + 5, dr.right() - 5, dr.bottom() - 5)
                 p.drawLine(dr.right() - 5, dr.top() + 5, dr.left() + 5, dr.bottom() - 5)
+                # Cyan bottom-right resize handle (drag to scale text!)
+                rr = QRectF(rect.right() - 7, rect.bottom() - 7, 16, 16)
+                self._resize_rects[oid] = rr
+                p.setPen(QPen(QColor("#0F172A"), 1.5))
+                p.setBrush(QColor("#22D3EE"))
+                p.drawRoundedRect(rr, 4, 4)
 
         # Cute Studio Talking Avatar with Mic (animated live!)
         self._avatar_rect = None
         self._avatar_del_rect = None
+        self._avatar_resize_rect = None
         if self._avatar.get("enabled"):
-            side = max(68.0, min(min(w, h) * 0.55, float(self._avatar.get("size", 150)) * scale))
+            side = max(56.0, min(min(w, h) * 0.72, float(self._avatar.get("size", 150)) * scale))
             ax = max(6.0, min(w - side - 6.0, float(self._avatar.get("x", 0.84)) * w - side / 2.0))
             ay = max(6.0, min(h - side - 6.0, float(self._avatar.get("y", 0.74)) * h - side / 2.0))
             arect = QRectF(ax, ay, side, side)
@@ -536,6 +630,12 @@ class VideoCanvasOverlay(QWidget):
                 p.setPen(QPen(QColor("#FFFFFF"), 1.8))
                 p.drawLine(dr.left() + 5, dr.top() + 5, dr.right() - 5, dr.bottom() - 5)
                 p.drawLine(dr.right() - 5, dr.top() + 5, dr.left() + 5, dr.bottom() - 5)
+                # Cyan bottom-right resize grip handle (drag to enlarge/shrink avatar!)
+                rr = QRectF(arect.right() - 7, arect.bottom() - 7, 16, 16)
+                self._avatar_resize_rect = rr
+                p.setPen(QPen(QColor("#0F172A"), 1.5))
+                p.setBrush(QColor("#22D3EE"))
+                p.drawRoundedRect(rr, 4, 4)
 
         if self._drop_hover:
             p.fillRect(self.rect(), QColor(109, 93, 252, 36))
@@ -555,9 +655,15 @@ class FramePlaceholder(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.aspect = (16, 9)
+        self.zoom = 1.0
         self.view: Optional[QWidget] = None
         self.canvas_overlay = VideoCanvasOverlay(self)
         self.scan_overlay = ScanOverlay(self)
+
+    def set_zoom(self, zoom: float) -> None:
+        self.zoom = max(0.5, min(2.0, float(zoom)))
+        self._place()
+        self.update()
 
     def set_view(self, view: QWidget) -> None:
         self.view = view
@@ -587,9 +693,11 @@ class FramePlaceholder(QWidget):
 
     def frame_rect(self):
         aw, ah = self.aspect
-        W_, H_ = self.width() - 40, self.height() - 40
-        scale = min(W_ / aw, H_ / ah) if aw and ah else 1
-        w, h = int(aw * scale), int(ah * scale)
+        W_, H_ = max(40, self.width() - 40), max(40, self.height() - 40)
+        base_scale = min(W_ / aw, H_ / ah) if aw and ah else 1
+        scale = base_scale * self.zoom
+        w = max(80, min(self.width() - 8, int(aw * scale)))
+        h = max(60, min(self.height() - 8, int(ah * scale)))
         return (self.width() - w) // 2, (self.height() - h) // 2, w, h
 
     def paintEvent(self, _e) -> None:
@@ -604,11 +712,12 @@ class FramePlaceholder(QWidget):
 
 class TransportBar(QFrame):
     """48 h, bg.timeline, top border: timecode, previous frame, round Play, next frame,
-    safe-area toggle, Fit. The player wires these up in P1-5."""
+    safe-area toggle, zoom -/Fit/+."""
     playRequested = Signal()
     stepRequested = Signal(int)
     safeAreaToggled = Signal(bool)
     fitRequested = Signal()
+    zoomStepRequested = Signal(float)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -646,14 +755,35 @@ class TransportBar(QFrame):
         self.safe.setCheckable(True)
         self.safe.toggled.connect(self.safeAreaToggled)
         lay.addWidget(self.safe)
+        _zbtn_qss = (
+            f"QPushButton {{ border: 1px solid {C('border.default')};"
+            f" border-radius: {tokens.RADIUS['control']}px; background: transparent;"
+            f" color: {C('text.icon')}; padding: 0 8px; min-height: 30px; max-height: 30px; }}"
+            f"QPushButton:hover {{ background: {C('bg.hover')}; }}"
+        )
+        self.zoom_out = QPushButton("-")
+        self.zoom_out.setFixedSize(28, 30)
+        self.zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.zoom_out.setToolTip("បង្រួម Preview វីដេអូ (Zoom Out)")
+        self.zoom_out.setStyleSheet(_zbtn_qss)
+        self.zoom_out.clicked.connect(lambda: self.zoomStepRequested.emit(-0.15))
+        lay.addWidget(self.zoom_out)
+
         self.fit = QPushButton("Fit")
         self.fit.setFixedHeight(30)
-        self.fit.setStyleSheet(f"QPushButton {{ border: 1px solid {C('border.default')};"
-                               f" border-radius: {tokens.RADIUS['control']}px; background: transparent;"
-                               f" color: {C('text.icon')}; padding: 0 10px; min-height: 30px; max-height: 30px; }}"
-                               f"QPushButton:hover {{ background: {C('bg.hover')}; }}")
+        self.fit.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fit.setToolTip("ទំហំល្មម (Reset Zoom Fit)")
+        self.fit.setStyleSheet(_zbtn_qss)
         self.fit.clicked.connect(self.fitRequested)
         lay.addWidget(self.fit)
+
+        self.zoom_in = QPushButton("+")
+        self.zoom_in.setFixedSize(28, 30)
+        self.zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.zoom_in.setToolTip("ពង្រីក Preview វីដេអូ (Zoom In)")
+        self.zoom_in.setStyleSheet(_zbtn_qss)
+        self.zoom_in.clicked.connect(lambda: self.zoomStepRequested.emit(0.15))
+        lay.addWidget(self.zoom_in)
         self.set_time(0, 0)
         self.set_enabled(False)
 
@@ -664,13 +794,13 @@ class TransportBar(QFrame):
                               f'<span style="color:{C("text.tertiary")}">/ {tot}</span>')
 
     def set_enabled(self, on: bool, can_play: bool = True) -> None:
-        """Frame steps move the playhead with or without a player; Play needs one. Safe area
-        and Fit stay off until their overlays exist."""
+        """Frame steps move the playhead with or without a player; Play needs one."""
         for b in (self.prev, self.next):
             b.setEnabled(on)
         self.play.setEnabled(on and can_play)
-        for b in (self.safe, self.fit):
-            b.setEnabled(False)
+        self.safe.setEnabled(False)
+        for b in (self.zoom_out, self.fit, self.zoom_in):
+            b.setEnabled(on)
 
     def set_playing(self, playing: bool) -> None:
         name, text = ("pause", "Pause") if playing else ("play", "Play")
@@ -684,8 +814,10 @@ class PreviewPanel(QFrame):
     filesDropped = Signal(list)
     videoItemDropped = Signal(dict, float, float)
     overlayMoved = Signal(str, float, float)
+    overlayResized = Signal(str, int)
     overlayDeleted = Signal(str)
     avatarMoved = Signal(float, float)
+    avatarResized = Signal(int)
     avatarClosed = Signal()
     cancelProcessingRequested = Signal()
 
@@ -720,14 +852,27 @@ class PreviewPanel(QFrame):
         self.frame = FramePlaceholder()
         self.frame.canvas_overlay.itemDropped.connect(self.videoItemDropped)
         self.frame.canvas_overlay.overlayMoved.connect(self.overlayMoved)
+        self.frame.canvas_overlay.overlayResized.connect(self.overlayResized)
         self.frame.canvas_overlay.overlayDeleted.connect(self.overlayDeleted)
         self.frame.canvas_overlay.avatarMoved.connect(self.avatarMoved)
+        self.frame.canvas_overlay.avatarResized.connect(self.avatarResized)
         self.frame.canvas_overlay.avatarClosed.connect(self.avatarClosed)
         self.frame.scan_overlay.cancelRequested.connect(self.cancelProcessingRequested)
         self.stack.addWidget(self.frame)
         lay.addWidget(self.stage, 1)
         self.transport = TransportBar()
+        self.transport.zoomStepRequested.connect(self._step_preview_zoom)
+        self.transport.fitRequested.connect(self._reset_preview_zoom)
         lay.addWidget(self.transport)
+
+    def _step_preview_zoom(self, delta: float) -> None:
+        new_z = max(0.5, min(2.0, round(self.frame.zoom + delta, 2)))
+        self.frame.set_zoom(new_z)
+        self.transport.fit.setText(f"{int(round(new_z * 100))}%")
+
+    def _reset_preview_zoom(self) -> None:
+        self.frame.set_zoom(1.0)
+        self.transport.fit.setText("Fit")
 
     def set_player_view(self, view: QWidget) -> None:
         self.frame.set_view(view)

@@ -2,7 +2,8 @@
 1-click VoxCPM Voice Cloning Engine installer/uninstaller with live progress & Cancel."""
 from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
@@ -19,6 +20,15 @@ from src.ui_qt.panels.base import Panel
 from src.ui_qt.theme import fonts, tokens
 
 C = tokens.color
+
+GEMINI_KEY_URL = "https://aistudio.google.com/app/apikey"
+GROQ_KEY_URL = "https://console.groq.com/keys"
+
+_LINK_BTN_QSS = (
+    f"QPushButton {{ background: transparent; color: {C('accent.link')}; border: none;"
+    f" padding: 0 4px; font-weight: 600; text-decoration: underline; }}"
+    f"QPushButton:hover {{ color: {C('text.primary')}; }}"
+)
 
 _INPUT_QSS = (
     f"QLineEdit {{ background: {C('bg.input')}; color: {C('text.primary')};"
@@ -63,8 +73,20 @@ class SettingsPanel(Panel):
         # 1. AI API Keys (Gemini & Groq)
         lay.addWidget(W.label("កូនសោ AI (API Keys)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
 
-        # Gemini Key
-        lay.addWidget(W.label("Gemini API Key (វិភាគវីដេអូ & សរសេរស្គ្រីប)", tokens.TYPE_SIZE["meta"], 500, "text.primary"))
+        # Gemini Key + direct "Get Key" link button
+        g_hdr = QHBoxLayout()
+        g_hdr.setContentsMargins(0, 0, 0, 0)
+        g_hdr.addWidget(W.label("Gemini API Key (វិភាគវីដេអូ)", tokens.TYPE_SIZE["meta"], 500, "text.primary"))
+        g_hdr.addStretch(1)
+        self.gemini_link_btn = QPushButton("យក Key ឥតគិតថ្លៃ ↗")
+        self.gemini_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.gemini_link_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
+        self.gemini_link_btn.setStyleSheet(_LINK_BTN_QSS)
+        self.gemini_link_btn.setToolTip(GEMINI_KEY_URL)
+        self.gemini_link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GEMINI_KEY_URL)))
+        g_hdr.addWidget(self.gemini_link_btn)
+        lay.addLayout(g_hdr)
+
         g_row = QHBoxLayout()
         g_row.setContentsMargins(0, 0, 0, 0)
         g_row.setSpacing(4)
@@ -81,8 +103,20 @@ class SettingsPanel(Panel):
         g_row.addWidget(self.gemini_eye)
         lay.addLayout(g_row)
 
-        # Groq Key
-        lay.addWidget(W.label("Groq API Key (សរសេរស្គ្រីប AI លឿន & ឥតគិតថ្លៃ)", tokens.TYPE_SIZE["meta"], 500, "text.primary"))
+        # Groq Key + direct "Get Key" link button
+        q_hdr = QHBoxLayout()
+        q_hdr.setContentsMargins(0, 0, 0, 0)
+        q_hdr.addWidget(W.label("Groq API Key (ស្គ្រីប AI លឿន)", tokens.TYPE_SIZE["meta"], 500, "text.primary"))
+        q_hdr.addStretch(1)
+        self.groq_link_btn = QPushButton("យក Key ឥតគិតថ្លៃ ↗")
+        self.groq_link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.groq_link_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
+        self.groq_link_btn.setStyleSheet(_LINK_BTN_QSS)
+        self.groq_link_btn.setToolTip(GROQ_KEY_URL)
+        self.groq_link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GROQ_KEY_URL)))
+        q_hdr.addWidget(self.groq_link_btn)
+        lay.addLayout(q_hdr)
+
         q_row = QHBoxLayout()
         q_row.setContentsMargins(0, 0, 0, 0)
         q_row.setSpacing(4)

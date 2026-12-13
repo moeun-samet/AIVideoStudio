@@ -147,6 +147,13 @@ def check_cli(exe, report, pins_path=None):
         report["links"] = {name: [line.split()[0] for line in out.splitlines()[1:] if line.strip()]}
         problems += link_problems(name, out, load)
         problems += [f"{name} links to {d}" for d in report["links"][name] if d.startswith("@rpath/")]
+    elif sys.platform == "win32":                 # statically linked: Windows system DLLs only
+        name = os.path.basename(exe)
+        with open(exe, "rb") as f:
+            imports = pe_imports(f.read())
+        report["links"] = {name: imports}
+        system_dir = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        problems += windows_link_problems(name, imports, set(), system_dir)
     return problems
 
 

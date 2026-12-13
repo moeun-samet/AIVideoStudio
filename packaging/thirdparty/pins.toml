@@ -65,3 +65,25 @@ url = "https://github.com/madler/zlib.git"
 tag = "v1.3.1"
 commit = "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf"
 license = "Zlib"
+
+# Windows FFmpeg program only: the hardware encoders the app probes (NVENC, AMF, QSV).
+# nv-codec-headers 12.1 keeps the NVIDIA driver requirement at 531 and later.
+[nv-codec-headers]
+url = "https://github.com/FFmpeg/nv-codec-headers.git"
+tag = "n12.1.14.0"
+commit = "1889e62e2d35ff7aa9baca2bceb14f053785e6f1"
+license = "MIT"
+
+# Only the public headers are used (and fetched): `subdir`.
+[amf]
+url = "https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git"
+tag = "v1.5.3"
+commit = "57ee0cfb0e1a08d9041f77435653794c1b012be0"
+license = "MIT"
+subdir = "amf/public/include"
+
+[libvpl]
+url = "https://github.com/intel/libvpl.git"
+tag = "v2.16.0"
+commit = "778a66d6c6537f08eabb91955dbbf1bce3812894"
+license = "MIT"

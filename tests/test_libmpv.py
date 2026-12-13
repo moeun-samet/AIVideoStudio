@@ -70,7 +70,7 @@ def test_gate_rules():
 def test_pins_are_complete_and_patches_exist():
     data = pins.load()
     assert list(data) == ["ffmpeg", "mpv", "libplacebo", "libass", "harfbuzz", "fribidi", "freetype", "x264",
-                          "zlib"]
+                          "zlib", "nv-codec-headers", "amf", "libvpl"]
     for name, pin in data.items():
         assert pin["url"].startswith("https://") and (pin.get("tag") or pin.get("version")), name
         assert len(pin["commit"]) == 40 and int(pin["commit"], 16) >= 0, name

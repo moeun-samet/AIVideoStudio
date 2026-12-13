@@ -8,7 +8,7 @@ import os
 import tempfile
 from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QSplitter,
                                QStackedWidget, QVBoxLayout, QWidget)
@@ -60,6 +60,8 @@ def _sizes(value, count: int, default):
 
 
 class EditorWindow(QMainWindow):
+    _processProgress = Signal(str)
+
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
                  player=None, player_view=None, parent=None):
@@ -177,6 +179,7 @@ class EditorWindow(QMainWindow):
         self.voice_panel.toneChanged.connect(self._set_tone)
         self.voice_panel.previewRequested.connect(self._preview_voice)
         self._audio_preview = None
+        self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.filesDropped.connect(self.doc.import_paths)
         self.timeline.lanes.seekRequested.connect(self._seeked)
@@ -392,7 +395,8 @@ class EditorWindow(QMainWindow):
         duration_sec = max(10.0, timeline.timeline_length(p) / 1_000_000.0) if p.media else 30.0
         topic = goal.strip() or p.title or "អត្ថាធិប្បាយវីដេអូ"
 
-        self.ai_panel.set_busy(True, "កំពុងវិភាគ និងសរសេរស្គ្រីបខ្មែរ...")
+        self.ai_panel.set_busy(True, "AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...")
+        self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai")
         cfg = self.config if isinstance(self.config, dict) else {}
 
         def work():
@@ -412,6 +416,7 @@ class EditorWindow(QMainWindow):
                         user_goal=topic,
                         tone=tone,
                         voice_gender=gender,
+                        progress_cb=self._processProgress.emit,
                     )
                     items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                     if items:
@@ -427,6 +432,7 @@ class EditorWindow(QMainWindow):
                     video_duration_sec=duration_sec,
                     tone=tone,
                     voice_gender=gender,
+                    progress_cb=self._processProgress.emit,
                 )
                 items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                 if items:
@@ -437,6 +443,7 @@ class EditorWindow(QMainWindow):
             raise RuntimeError("សូមបញ្ចូល Groq ឬ Gemini API Key ក្នុងការកំណត់ជាមុនសិន។")
 
         def on_done(items):
+            self.preview.stop_processing()
             self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបជោគជ័យ៖ {len(items)} ឃ្លា។")
             self.doc.do(
                 timeline.apply_generated_script,
@@ -447,10 +454,16 @@ class EditorWindow(QMainWindow):
             )
 
         def on_error(exc: Exception):
+            self.preview.stop_processing()
             self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបមិនបាន៖ {exc}")
             self._message("error", str(exc))
 
         call_async(work, on_done, on_error)
+
+    def _on_process_progress(self, msg: str) -> None:
+        if msg:
+            self.preview.update_processing(msg)
+            self.ai_panel.status_label.setText(msg)
 
     def _preview_voice(self, voice: Dict[str, Any], speed: float, pitch: str) -> None:
         engine = str(voice.get("engine") or "edge")
@@ -462,6 +475,7 @@ class EditorWindow(QMainWindow):
             else "សួស្ដីមិត្តៗទាំងអស់គ្នា នាងខ្ញុំស្រីមុំរួចរាល់ក្នុងការអត្ថាធិប្បាយហើយចាស។"
         )
         self.voice_panel.set_preview_busy(True, f"កំពុងបង្កើតសំឡេងគំរូ {label}...")
+        self.preview.start_processing(f"កំពុងផលិតសំឡេងគំរូ Neural ({label})...", theme="voice")
 
         def work():
             from src.core.voice_manager import voice_manager
@@ -495,6 +509,7 @@ class EditorWindow(QMainWindow):
             return out_path, bool(info.get("authentic", True))
 
         def on_done(res):
+            self.preview.stop_processing()
             out_path, authentic = res
             tag = "Neural ដើម" if authentic else "Fallback"
             self.voice_panel.set_preview_busy(False, f"កំពុងចាក់សំឡេងគំរូ {label} ({tag})...")
@@ -507,6 +522,7 @@ class EditorWindow(QMainWindow):
                 self.voice_panel.set_preview_busy(False, f"ចាក់សំឡេងមិនបាន៖ {exc}")
 
         def on_error(exc: Exception):
+            self.preview.stop_processing()
             self.voice_panel.set_preview_busy(False, f"បង្កើតសំឡេងគំរូមិនបាន៖ {exc}")
             self._message("error", str(exc))
 
@@ -568,6 +584,7 @@ class EditorWindow(QMainWindow):
 
         self.topbar.export.setEnabled(False)
         self.ai_panel.status_label.setText("កំពុងផលិតសំឡេង និងនាំចេញវីដេអូ MP4...")
+        self.preview.start_processing("កំពុងផលិតសំឡេង Neural និងនាំចេញវីដេអូ MP4...", theme="export")
 
         def work():
             from src.core.voice_manager import voice_manager
@@ -595,9 +612,14 @@ class EditorWindow(QMainWindow):
                 fonts_dir=str(ASSETS_DIR / "fonts"),
                 ffmpeg=get_ffmpeg_binary(),
             )
-            return StudioExport(store=self.session.store, engine=TtsEngine()).run(req, StudioCallbacks())
+            cbs = StudioCallbacks(
+                notify=self._processProgress.emit,
+                progress=lambda pct, msg: self._processProgress.emit(f"[{int(pct)}%] {msg}" if msg else f"កំពុងដំណើរការ {int(pct)}%..."),
+            )
+            return StudioExport(store=self.session.store, engine=TtsEngine()).run(req, cbs)
 
         def on_done(res):
+            self.preview.stop_processing()
             self.topbar.export.setEnabled(self.doc.has_media)
             self.ai_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
             QMessageBox.information(
@@ -607,6 +629,7 @@ class EditorWindow(QMainWindow):
             )
 
         def on_error(exc: Exception):
+            self.preview.stop_processing()
             self.topbar.export.setEnabled(self.doc.has_media)
             self.ai_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
             self._message("error", f"នាំចេញមិនបាន៖ {exc}")

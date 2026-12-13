@@ -1081,7 +1081,7 @@ def apply_generated_script(
     q.timeline.voice.clips = []
     q.timeline.sub.clips = []
 
-    parsed: List[Tuple[int, str]] = []
+    parsed: List[Tuple[int, Optional[int], str]] = []
     for item in items:
         text = unicodedata.normalize("NFC", str(item.get("text") or "").strip())
         if not text:
@@ -1091,16 +1091,24 @@ def apply_generated_script(
             t_us = max(0, int(raw_t))
         else:
             raw_str = str(item.get("start") or item.get("time") or "00:00").strip()
-            try:
-                t_us = max(0, tc.parse_timecode(raw_str))
-            except Exception:
-                t_us = 0
-        parsed.append((t_us, text))
+            t_us = tc.parse_or(raw_str, 0)
+        end_us: Optional[int] = None
+        if item.get("end_us") is not None:
+            end_us = max(0, int(item["end_us"]))
+        elif item.get("end"):
+            end_us = tc.parse(str(item["end"]).strip())
+        parsed.append((t_us, end_us, text))
 
-    parsed.sort(key=lambda pair: pair[0])
+    parsed.sort(key=lambda row: row[0])
     total_len = timeline_length(q)
 
-    for idx, (start_us, text) in enumerate(parsed):
+    # If every segment parsed to 0 (no timestamps provided), spread evenly across the video
+    if len(parsed) > 1 and all(row[0] == 0 for row in parsed):
+        span = total_len if total_len > 0 else len(parsed) * 4_000_000
+        step = max(1_000_000, span // len(parsed))
+        parsed = [(i * step, (i + 1) * step, row[2]) for i, row in enumerate(parsed)]
+
+    for idx, (start_us, parsed_end_us, text) in enumerate(parsed):
         seg_id = q.next_id("segment")
         hit = timeline_to_source(q, start_us)
         if hit is not None:
@@ -1117,8 +1125,10 @@ def apply_generated_script(
             VoiceClip(id=vc_id, segment=seg_id, start_us=start_us, anchor_mode=anchor_mode)
         )
 
-        # Estimate subtitle span until next segment (or +3s / end of video)
-        if idx + 1 < len(parsed) and parsed[idx + 1][0] > start_us:
+        # Use explicit end time if valid, else up to next segment (or +4s / end of video)
+        if parsed_end_us is not None and parsed_end_us > start_us:
+            end_us = parsed_end_us
+        elif idx + 1 < len(parsed) and parsed[idx + 1][0] > start_us:
             end_us = parsed[idx + 1][0]
         elif total_len > start_us:
             end_us = min(total_len, start_us + 4_000_000)

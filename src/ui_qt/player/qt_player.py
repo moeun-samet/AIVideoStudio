@@ -1,15 +1,15 @@
 """Native QtMultimedia fallback preview player when libmpv is not bundled.
 
-Implements the same controller/view interface as PlayerController + MpvView so Play/Pause,
-timeline scrubbing, frame stepping, and live video+audio preview work out of the box on Windows
-using PySide6's built-in QMediaPlayer + QVideoWidget.
+Uses QMediaPlayer + QVideoSink painted on a pure QWidget so translucent overlays (like the
+AI scanning beam) composite cleanly over live video on Windows without native HWND z-order issues.
 """
 import os
 from typing import Optional
 
-from PySide6.QtCore import QObject, QUrl, Signal
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtCore import QObject, QRect, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoFrame, QVideoSink
+from PySide6.QtWidgets import QWidget
 
 
 def _first_local_path_from_edl(url: Optional[str]) -> Optional[str]:
@@ -43,16 +43,42 @@ def _first_local_path_from_edl(url: Optional[str]) -> Optional[str]:
     return None
 
 
-class QtVideoView(QVideoWidget):
-    """QVideoWidget matching MpvView's `failed` signal and `release()` hook."""
+class QtVideoView(QWidget):
+    """Pure QWidget video surface backed by QVideoSink so overlays paint cleanly on top."""
     failed = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("background: #000000;")
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self._image: Optional[QImage] = None
+        self.sink = QVideoSink(self)
+        self.sink.videoFrameChanged.connect(self._on_frame)
+
+    def _on_frame(self, frame: QVideoFrame) -> None:
+        if frame.isValid():
+            img = frame.toImage()
+            if not img.isNull():
+                self._image = img
+                self.update()
+
+    def clear(self) -> None:
+        self._image = None
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#000000"))
+        if self._image is not None and not self._image.isNull():
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            img_sz = self._image.size()
+            scaled = img_sz.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            x = (self.width() - scaled.width()) // 2
+            y = (self.height() - scaled.height()) // 2
+            p.drawImage(QRect(x, y, scaled.width(), scaled.height()), self._image)
+        p.end()
 
     def release(self) -> None:
-        pass
+        self._image = None
 
 
 class QtPlayerController(QObject):
@@ -72,7 +98,7 @@ class QtPlayerController(QObject):
         self._audio.setVolume(1.0)
         self._player = QMediaPlayer(self)
         self._player.setAudioOutput(self._audio)
-        self._player.setVideoOutput(view)
+        self._player.setVideoSink(view.sink)
 
         self._player.positionChanged.connect(self._on_pos)
         self._player.playbackStateChanged.connect(self._on_state)
@@ -94,9 +120,9 @@ class QtPlayerController(QObject):
         if not path:
             self._player.stop()
             self._player.setSource(QUrl())
+            self.view.clear()
             return
         self._player.setSource(QUrl.fromLocalFile(path))
-        # Pause at frame 0 so the first video frame renders immediately on import
         self._player.pause()
         self._player.setPosition(0)
 
@@ -121,7 +147,7 @@ class QtPlayerController(QObject):
             self._player.stop()
             if before_terminate is not None:
                 before_terminate()
-            self._player.setVideoOutput(None)
+            self._player.setVideoSink(None)
             self._player.setSource(QUrl())
         except Exception:
             pass

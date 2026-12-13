@@ -59,8 +59,9 @@ def test_voice_panel_updates_default_voice_speed_and_inspector(qtbot, tmp_path):
 def test_apply_generated_script_populates_segments_and_timeline(qtbot, tmp_path):
     win = _make_window(qtbot, tmp_path)
     items = [
-        {"time": "00:00", "text": "សួស្ដីបងប្អូនទាំងអស់គ្នា ថ្ងៃនេះខ្ញុំចង់ចែករំលែកគន្លឹះថ្មី។"},
-        {"time": "00:05", "text": "ជំហានទីមួយ សូមបើកកម្មវិធីហើយនាំចូលវីដេអូ។"},
+        {"start": "00:00", "end": "00:05", "text": "សួស្ដីបងប្អូនទាំងអស់គ្នា ថ្ងៃនេះខ្ញុំចង់ចែករំលែកគន្លឹះថ្មី។"},
+        {"start": "00:05", "end": "00:10", "text": "ជំហានទីមួយ សូមបើកកម្មវិធីហើយនាំចូលវីដេអូ។"},
+        {"start": "00:10", "end": "00:15", "text": "ជំហានទីពីរ សូមចុចបង្កើតស្គ្រីប និងនាំចេញ។"},
     ]
     ok = win.doc.do(
         timeline.apply_generated_script,
@@ -72,7 +73,19 @@ def test_apply_generated_script_populates_segments_and_timeline(qtbot, tmp_path)
     assert ok is True
     p = win.doc.project
     assert timeline.validate(p) == []
-    assert len(p.segments) == 2
-    assert len(p.timeline.voice.clips) == 2
-    assert len(p.timeline.sub.clips) == 2
-    assert win.ai_panel.header.meta.text() == "2 ឃ្លា"
+    assert len(p.segments) == 3
+    assert [c.start_us for c in p.timeline.voice.clips] == [0, 5_000_000, 10_000_000]
+    assert [(c.start_us, c.end_us) for c in p.timeline.sub.clips] == [
+        (0, 5_000_000),
+        (5_000_000, 10_000_000),
+        (10_000_000, 15_000_000),
+    ]
+    assert win.ai_panel.header.meta.text() == "3 ឃ្លា"
+
+    # Verify AI Scan Overlay activates & deactivates cleanly over the video frame
+    win.preview.set_has_media(True)
+    win.show()
+    win.preview.start_processing("AI កំពុងវិភាគ...", theme="ai")
+    assert win.preview.frame.scan_overlay.isVisible() is True
+    win.preview.stop_processing()
+    assert win.preview.frame.scan_overlay.isVisible() is False

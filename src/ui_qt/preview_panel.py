@@ -1,11 +1,12 @@
 """Preview area (plan 4.2): the frame (drop zone while the project has no media) and the
 transport bar. The player's picture (libmpv, P1-5) sits inside the frame at the canvas
 aspect; without a player the frame stays black and a banner says why."""
+import math
 import os
 from typing import List, Optional
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QStackedLayout,
                                QToolButton, QVBoxLayout, QWidget)
 
@@ -81,6 +82,148 @@ class DropZone(W.DashedFrame):
             self.filesDropped.emit(paths)
 
 
+class ScanOverlay(QWidget):
+    """Modern translucent AI scanner overlay drawn over the video preview while processing."""
+
+    THEMES = {
+        "ai": ("#6D5DFC", "#22D3EE"),      # Violet -> Cyan neon scan beam
+        "voice": ("#22C55E", "#38BDF8"),   # Emerald -> Sky neon scan beam
+        "export": ("#F59E0B", "#6D5DFC"),  # Amber -> Violet neon scan beam
+    }
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._phase = 0.0
+        self._message = ""
+        self._theme = "ai"
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)  # ~60fps smooth sweep
+        self._timer.timeout.connect(self._tick)
+        self.hide()
+
+    def start(self, message: str, theme: str = "ai") -> None:
+        self._message = message
+        self._theme = theme if theme in self.THEMES else "ai"
+        if not self._timer.isActive():
+            self._phase = 0.0
+            self._timer.start()
+        self.raise_()
+        self.show()
+        self.update()
+
+    def set_message(self, message: str) -> None:
+        self._message = message
+        if self.isVisible():
+            self.update()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self.hide()
+
+    def _tick(self) -> None:
+        self._phase = (self._phase + 0.022) % (2.0 * math.pi)
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        w, h = self.width(), self.height()
+        if w <= 10 or h <= 10:
+            return
+        c1_hex, c2_hex = self.THEMES.get(self._theme, self.THEMES["ai"])
+        c1, c2 = QColor(c1_hex), QColor(c2_hex)
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # 1. Subtle dark glass tint so the neon scan pops over bright videos
+        p.fillRect(self.rect(), QColor(12, 12, 18, 68))
+
+        # 2. Smooth sine-eased scanline position (top <-> bottom)
+        pos_norm = 0.5 - 0.5 * math.cos(self._phase)
+        going_down = math.sin(self._phase) >= 0
+        scan_y = int(pos_norm * h)
+
+        # 3. Trailing neon glow ribbon behind the scan line
+        trail_h = max(36, int(h * 0.22))
+        y0 = max(0, scan_y - trail_h) if going_down else scan_y
+        y1 = scan_y if going_down else min(h, scan_y + trail_h)
+        grad = QLinearGradient(0, y0, 0, y1)
+        glow_edge = QColor(c2)
+        glow_edge.setAlpha(115)
+        glow_mid = QColor(c1)
+        glow_mid.setAlpha(45)
+        glow_zero = QColor(c1)
+        glow_zero.setAlpha(0)
+        if going_down:
+            grad.setColorAt(0.0, glow_zero)
+            grad.setColorAt(0.65, glow_mid)
+            grad.setColorAt(1.0, glow_edge)
+        else:
+            grad.setColorAt(0.0, glow_edge)
+            grad.setColorAt(0.35, glow_mid)
+            grad.setColorAt(1.0, glow_zero)
+        p.fillRect(QRectF(0, y0, w, max(1, y1 - y0)), grad)
+
+        # 4. Crisp glowing horizontal laser line (horizontal gradient c1 -> c2 -> c1)
+        line_grad = QLinearGradient(0, scan_y, w, scan_y)
+        line_grad.setColorAt(0.0, QColor(c1.red(), c1.green(), c1.blue(), 60))
+        line_grad.setColorAt(0.2, c1)
+        line_grad.setColorAt(0.5, QColor("#FFFFFF"))
+        line_grad.setColorAt(0.8, c2)
+        line_grad.setColorAt(1.0, QColor(c2.red(), c2.green(), c2.blue(), 60))
+        p.setPen(QPen(line_grad, 2.5))
+        p.drawLine(0, scan_y, w, scan_y)
+
+        # 5. Four sleek neon corner scanner brackets
+        pad, arm = 12, 22
+        bracket_col = QColor(c2)
+        bracket_col.setAlpha(210)
+        p.setPen(QPen(bracket_col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        # Top-left
+        p.drawLine(pad, pad, pad + arm, pad)
+        p.drawLine(pad, pad, pad, pad + arm)
+        # Top-right
+        p.drawLine(w - pad, pad, w - pad - arm, pad)
+        p.drawLine(w - pad, pad, w - pad, pad + arm)
+        # Bottom-left
+        p.drawLine(pad, h - pad, pad + arm, h - pad)
+        p.drawLine(pad, h - pad, pad, h - pad - arm)
+        # Bottom-right
+        p.drawLine(w - pad, h - pad, w - pad - arm, h - pad)
+        p.drawLine(w - pad, h - pad, w - pad, h - pad - arm)
+
+        # 6. Floating frosted status pill at bottom-center
+        if self._message:
+            f = fonts.ui_font(tokens.TYPE_SIZE["body"], 600)
+            p.setFont(f)
+            fm = p.fontMetrics()
+            max_tw = max(120, w - 84)
+            elided = fm.elidedText(self._message, Qt.TextElideMode.ElideRight, max_tw)
+            tw = fm.horizontalAdvance(elided)
+            pill_w = min(w - 32, tw + 44)
+            pill_h = 34
+            px = (w - pill_w) // 2
+            py = h - pill_h - 18
+            pill_rect = QRectF(px, py, pill_w, pill_h)
+            p.setPen(QPen(QColor(c2.red(), c2.green(), c2.blue(), 170), 1.2))
+            p.setBrush(QColor(15, 15, 22, 220))
+            p.drawRoundedRect(pill_rect, 17, 17)
+
+            # Pulsing status dot inside pill
+            pulse = 0.55 + 0.45 * math.sin(self._phase * 2.5)
+            dot_c = QColor(c2)
+            dot_c.setAlpha(int(255 * pulse))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(dot_c)
+            p.drawEllipse(QRectF(px + 14, py + (pill_h - 8) / 2, 8, 8))
+
+            p.setPen(QColor("#F4F4F8"))
+            p.drawText(QRectF(px + 28, py, pill_w - 38, pill_h),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
+        p.end()
+
+
 class FramePlaceholder(QWidget):
     """The canvas-shaped preview frame (black), holding the player's picture when there is one."""
 
@@ -88,12 +231,14 @@ class FramePlaceholder(QWidget):
         super().__init__(parent)
         self.aspect = (16, 9)
         self.view: Optional[QWidget] = None
+        self.scan_overlay = ScanOverlay(self)
 
     def set_view(self, view: QWidget) -> None:
         self.view = view
         view.setParent(self)
         self._place()
         view.show()
+        self.scan_overlay.raise_()
 
     def set_canvas(self, w: int, h: int) -> None:
         self.aspect = (w or 16, h or 9)
@@ -101,8 +246,11 @@ class FramePlaceholder(QWidget):
         self.update()
 
     def _place(self) -> None:
+        rect = self.frame_rect()
         if self.view is not None:
-            self.view.setGeometry(*self.frame_rect())
+            self.view.setGeometry(*rect)
+        self.scan_overlay.setGeometry(*rect)
+        self.scan_overlay.raise_()
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
@@ -252,6 +400,15 @@ class PreviewPanel(QFrame):
         self.stack.setCurrentIndex(1 if has_media else 0)
         self.frame.set_canvas(*canvas)
         self.transport.set_time(0, total_us)
+
+    def start_processing(self, message: str, theme: str = "ai") -> None:
+        self.frame.scan_overlay.start(message, theme=theme)
+
+    def update_processing(self, message: str) -> None:
+        self.frame.scan_overlay.set_message(message)
+
+    def stop_processing(self) -> None:
+        self.frame.scan_overlay.stop()
 
     # dropping a file anywhere on the preview imports it
     def dragEnterEvent(self, event) -> None:

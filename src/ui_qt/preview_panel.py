@@ -794,6 +794,7 @@ class TransportBar(QFrame):
     safeAreaToggled = Signal(bool)
     fitRequested = Signal()
     zoomStepRequested = Signal(float)
+    replaceVideoRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -860,6 +861,15 @@ class TransportBar(QFrame):
         self.zoom_in.setStyleSheet(_zbtn_qss)
         self.zoom_in.clicked.connect(lambda: self.zoomStepRequested.emit(0.15))
         lay.addWidget(self.zoom_in)
+
+        self.replace_video_btn = QPushButton("ប្តូរវីដេអូ")
+        self.replace_video_btn.setFixedHeight(30)
+        self.replace_video_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.replace_video_btn.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
+        self.replace_video_btn.setToolTip("ជ្រើសវីដេអូថ្មីមកជំនួស (Replace Video)")
+        self.replace_video_btn.setStyleSheet(_zbtn_qss)
+        self.replace_video_btn.clicked.connect(self.replaceVideoRequested)
+        lay.addWidget(self.replace_video_btn)
         self._pos_us = 0
         self._total_us = 0
         self._playing = False
@@ -878,7 +888,7 @@ class TransportBar(QFrame):
             f" color: {C('text.icon')}; padding: 0 8px; min-height: 30px; max-height: 30px; }}"
             f"QPushButton:hover {{ background: {C('bg.hover')}; }}"
         )
-        for b in (self.zoom_out, self.fit, self.zoom_in):
+        for b in (self.zoom_out, self.fit, self.zoom_in, self.replace_video_btn):
             b.setStyleSheet(_zbtn_qss)
         self.set_playing(self._playing)
         self.set_time(self._pos_us, self._total_us)
@@ -896,7 +906,7 @@ class TransportBar(QFrame):
             b.setEnabled(on)
         self.play.setEnabled(on and can_play)
         self.safe.setEnabled(False)
-        for b in (self.zoom_out, self.fit, self.zoom_in):
+        for b in (self.zoom_out, self.fit, self.zoom_in, self.replace_video_btn):
             b.setEnabled(on)
 
     def set_playing(self, playing: bool) -> None:
@@ -980,6 +990,7 @@ class VideoSeekSlider(QSlider):
 
 class PreviewPanel(QFrame):
     importRequested = Signal()
+    replaceVideoRequested = Signal()
     filesDropped = Signal(list)
     seekRequested = Signal(int)                   # µs from video seek bar
     videoItemDropped = Signal(dict, float, float)
@@ -1039,6 +1050,7 @@ class PreviewPanel(QFrame):
         self.transport = TransportBar()
         self.transport.zoomStepRequested.connect(self._step_preview_zoom)
         self.transport.fitRequested.connect(self._reset_preview_zoom)
+        self.transport.replaceVideoRequested.connect(self.replaceVideoRequested)
         lay.addWidget(self.transport)
 
     def _step_preview_zoom(self, delta: float) -> None:

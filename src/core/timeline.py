@@ -16,6 +16,7 @@ No Tk or Qt here: both UIs and the services use this module, and pytest tests it
 from __future__ import annotations
 
 import copy
+import os
 import secrets
 import time
 import unicodedata
@@ -1028,6 +1029,70 @@ def import_media(p: Project, media: Media) -> Project:
                                                 src_out_us=m.duration_us, start_us=0))
     aspect = (q.settings.get("canvas") or {}).get("aspect", "original")
     q.settings["canvas"] = canvas_for(aspect, primary_media(q))
+    return check(q)
+
+
+def switch_active_media(p: Project, media_id: str, reset_script: bool = True) -> Project:
+    """Switch the active video track on the timeline to an existing media item.
+    When `reset_script` is True, clears stale scripts, subtitles, voice clips, takes, and
+    last export path so the new video starts completely fresh (undoable via Ctrl+Z)."""
+    _editable(p, "video")
+    q = p.copy()
+    m = q.media_by_id(media_id)
+    if m.status != "ok" or m.duration_us <= 0:
+        raise TimelineError(f"media {media_id!r} cannot be placed on the timeline")
+    q.timeline.video.clips = [
+        VideoClip(id=q.next_id("video_clip"), media=m.id, src_in_us=0, src_out_us=m.duration_us, start_us=0)
+    ]
+    q.timeline.markers = []
+    q.timeline.in_us = None
+    q.timeline.out_us = None
+    if reset_script:
+        q.segments = []
+        q.timeline.voice.clips = []
+        q.timeline.sub.clips = []
+        q.takes = {}
+        q.export.pop("last_output", None)
+    else:
+        resolve_anchors(q)
+    aspect = (q.settings.get("canvas") or {}).get("aspect", "original")
+    q.settings["canvas"] = canvas_for(aspect, m)
+    return check(q)
+
+
+def replace_primary_media(p: Project, media: Media, reset_script: bool = True) -> Project:
+    """Import (or reuse by path) `media` and immediately switch the active timeline video to it."""
+    _editable(p, "video")
+    q = p.copy()
+    m = copy.deepcopy(media)
+    if m.status != "ok" or m.duration_us <= 0:
+        raise TimelineError("វីដេអូថ្មីនេះមិនអាចអានបានទេ។")
+    norm_new = os.path.normcase(os.path.abspath(m.path)) if m.path else ""
+    existing = None
+    if norm_new:
+        for item in q.media:
+            if item.path and os.path.normcase(os.path.abspath(item.path)) == norm_new and item.status == "ok":
+                existing = item
+                break
+    if existing is not None:
+        target_id = existing.id
+    else:
+        m.id = q.next_id("media")
+        q.media.append(m)
+        target_id = m.id
+    return switch_active_media(q, target_id, reset_script=reset_script)
+
+
+def remove_media(p: Project, media_id: str) -> Project:
+    """Remove an inactive media file from the project's media bin."""
+    q = p.copy()
+    q.media_by_id(media_id)
+    if any(c.media == media_id for c in q.timeline.video.clips):
+        raise TimelineError("មិនអាចលុបវីដេអូដែលកំពុងប្រើលើ Timeline បានទេ! សូមប្តូរទៅវីដេអូផ្សេងជាមុនសិន។")
+    q.media = [m for m in q.media if m.id != media_id]
+    for s in q.segments:
+        if s.anchor and s.anchor.media == media_id:
+            s.anchor = None
     return check(q)
 
 

@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
+    QCheckBox,
     QColorDialog,
     QFrame,
     QGridLayout,
@@ -184,6 +185,79 @@ class ColorPickerRow(QFrame):
         self._apply_swatch_style()
 
 
+class StorageBucketRow(QFrame):
+    """One storage category row showing title, hint, live size badge, and 1-click Clear button."""
+    clearClicked = Signal(str)
+
+    def __init__(self, key: str, title: str, hint: str, danger: bool = False, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.key = key
+        self._danger = danger
+        self.setObjectName("StorageBucketRow")
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 8, 10, 8)
+        outer.setSpacing(4)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(6)
+        self.title_lbl = W.label(title, tokens.TYPE_SIZE["meta"], 600, "text.primary")
+        self.title_lbl.setWordWrap(True)
+        top.addWidget(self.title_lbl, 1)
+
+        self.size_lbl = W.label("0 B", tokens.TYPE_SIZE["meta"], 700, "accent.link", mono=True)
+        top.addWidget(self.size_lbl)
+        outer.addLayout(top)
+
+        bot = QHBoxLayout()
+        bot.setContentsMargins(0, 0, 0, 0)
+        bot.setSpacing(6)
+        self.hint_lbl = W.label(hint, 11, 400, "text.tertiary")
+        self.hint_lbl.setWordWrap(True)
+        bot.addWidget(self.hint_lbl, 1)
+
+        self.clear_btn = QPushButton("សម្អាត")
+        self.clear_btn.setFixedHeight(24)
+        self.clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clear_btn.setFont(fonts.ui_font(11, 600))
+        self.clear_btn.clicked.connect(lambda: self.clearClicked.emit(self.key))
+        bot.addWidget(self.clear_btn)
+        outer.addLayout(bot)
+
+        self.retheme()
+
+    def set_bucket(self, label_km: str, formatted_size: str, file_count: int, bytes_size: int) -> None:
+        self.title_lbl.setText(label_km)
+        self.size_lbl.setText(formatted_size)
+        self.size_lbl.setToolTip(f"{file_count} ឯកសារ")
+        self.clear_btn.setEnabled(bytes_size > 0 or file_count > 0)
+
+    def retheme(self) -> None:
+        self.setStyleSheet(
+            f"#StorageBucketRow {{ background: {C('bg.input')}; border: 1px solid {C('border.default')};"
+            f" border-radius: {tokens.RADIUS['control']}px; }}"
+        )
+        if self._danger:
+            self.clear_btn.setStyleSheet(
+                f"QPushButton {{ background: {C('toast.error.bg')}; color: {C('danger.fg')};"
+                f" border: 1px solid {C('danger.border')}; border-radius: {tokens.RADIUS['control']}px;"
+                f" padding: 0 10px; min-height: 24px; max-height: 24px; }}"
+                f"QPushButton:hover {{ background: {C('danger.hover.bg')}; color: {C('danger.hover.fg')}; }}"
+                f"QPushButton:disabled {{ background: transparent; color: {C('text.disabled')};"
+                f" border-color: {C('border.subtle')}; }}"
+            )
+        else:
+            self.clear_btn.setStyleSheet(
+                f"QPushButton {{ background: {C('bg.surface')}; color: {C('text.primary')};"
+                f" border: 1px solid {C('border.strong')}; border-radius: {tokens.RADIUS['control']}px;"
+                f" padding: 0 10px; min-height: 24px; max-height: 24px; }}"
+                f"QPushButton:hover {{ background: {C('bg.hover')}; border-color: {C('accent')}; }}"
+                f"QPushButton:disabled {{ background: transparent; color: {C('text.disabled')};"
+                f" border-color: {C('border.subtle')}; }}"
+            )
+
+
 class SettingsPanel(Panel):
     keysSaved = Signal(str, str)       # (gemini_key, groq_key)
     installVoxcpmRequested = Signal()
@@ -192,9 +266,12 @@ class SettingsPanel(Panel):
     themeChanged = Signal(dict)        # {"preset": ..., "accent": ..., "bg": ..., "panel": ..., "surface": ..., "text": ...}
     themePreviewed = Signal(dict)      # live drag preview (no disk write until accepted)
     themeResetRequested = Signal()
+    storageRefreshRequested = Signal()
+    storageClearRequested = Signal(list)   # list of category keys
+    autoCleanToggled = Signal(bool)
 
     def __init__(self, config: Optional[Dict[str, Any]] = None, parent: Optional[QWidget] = None):
-        super().__init__("ការកំណត់ (Settings)", "Theme & API", parent)
+        super().__init__("ការកំណត់ (Settings)", "Theme · API · Data", parent)
         self._installing = False
         self._theme_cfg: Dict[str, str] = tokens.current_theme_config()
 
@@ -202,15 +279,15 @@ class SettingsPanel(Panel):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Top 2-tab sub-navbar: ពណ៌កម្មវិធី (Theme) | API & VoxCPM
+        # Top 3-tab sub-navbar: ពណ៌ (Theme) | API & VoxCPM | សម្អាត (Storage)
         nav_wrap = QWidget()
         nav_wrap.setObjectName("SettingsNavWrap")
         nav_wrap.setStyleSheet("#SettingsNavWrap { background: transparent; }")
         nav_lay = QVBoxLayout(nav_wrap)
-        nav_lay.setContentsMargins(12, 10, 12, 6)
+        nav_lay.setContentsMargins(10, 10, 10, 6)
         nav_lay.setSpacing(0)
         self.nav_seg = W.Segmented(
-            [("theme", "ពណ៌កម្មវិធី (Theme)"), ("api", "API & VoxCPM")],
+            [("theme", "ពណ៌"), ("api", "API & VoxCPM"), ("storage", "សម្អាត Data")],
             value="theme",
             height=30,
         )
@@ -223,6 +300,7 @@ class SettingsPanel(Panel):
         self.nav_stack.setStyleSheet("#SettingsStack { background: transparent; }")
         self.nav_stack.addWidget(self._build_theme_page())
         self.nav_stack.addWidget(self._build_api_page())
+        self.nav_stack.addWidget(self._build_storage_page())
         outer.addWidget(self.nav_stack, 1)
 
         if config is not None:
@@ -432,9 +510,127 @@ class SettingsPanel(Panel):
         scroll.setWidget(content)
         return scroll
 
+    # ------------------------------------------------------------------ Page 3: Storage & Clear Data
+    def _build_storage_page(self) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        content = QWidget()
+        content.setObjectName("ScrollBody")
+        content.setStyleSheet("#ScrollBody { background: transparent; }")
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(12, 8, 12, 16)
+        lay.setSpacing(10)
+
+        # Summary card
+        self.storage_summary_card = QFrame()
+        self.storage_summary_card.setObjectName("StorageSummaryCard")
+        sc_lay = QVBoxLayout(self.storage_summary_card)
+        sc_lay.setContentsMargins(12, 10, 12, 10)
+        sc_lay.setSpacing(4)
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.addWidget(W.label("ទំហំទិន្នន័យសរុប (PC Storage)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        top_row.addStretch(1)
+        self.storage_refresh_btn = W.ghost_button("ពិនិត្យឡើងវិញ", height=24)
+        self.storage_refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.storage_refresh_btn.clicked.connect(self.storageRefreshRequested)
+        top_row.addWidget(self.storage_refresh_btn)
+        sc_lay.addLayout(top_row)
+
+        self.storage_total_lbl = W.label("កំពុងគណនា...", 18, 700, "text.primary", mono=True)
+        sc_lay.addWidget(self.storage_total_lbl)
+        self.storage_files_lbl = W.label("0 ឯកសារ", 11, 400, "text.tertiary")
+        sc_lay.addWidget(self.storage_files_lbl)
+        lay.addWidget(self.storage_summary_card)
+
+        # 1-click primary Clear All Cache & Temp button
+        self.clear_all_cache_btn = W.primary_button("សម្អាត Cache & Temp ទាំងអស់ (Clear Data)", height=36)
+        self.clear_all_cache_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clear_all_cache_btn.setToolTip("សម្អាត TTS Cache, Proxy វីដេអូ និង Temp ទាំងអស់ដោយសុវត្ថិភាព")
+        self.clear_all_cache_btn.clicked.connect(
+            lambda: self.storageClearRequested.emit(["tts_cache", "project_caches", "temp_files"])
+        )
+        lay.addWidget(self.clear_all_cache_btn)
+
+        # Per-category breakdown rows
+        lay.addWidget(W.label("លម្អិតតាមប្រភេទទិន្នន័យ", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.storage_rows: Dict[str, StorageBucketRow] = {}
+        specs = (
+            ("project_caches", "Cache វីដេអូ & សំឡេងគម្រោង", "Proxy វីដេអូ, Thumbnail និង Take សំឡេង", False),
+            ("tts_cache", "សំឡេង TTS Cache", "សំឡេង ពិសិដ្ឋ / ស្រីមុំ / Clone ដែលរក្សាទុក", False),
+            ("temp_files", "ឯកសារបណ្តោះអាសន្ន & Logs", "ឯកសារ Temp Export និងកំណត់ហេតុ", False),
+            ("old_projects", "គម្រោងចាស់ៗ (Old Projects)", "លុបគម្រោងចាស់ៗ លើកលែងគម្រោងកំពុងបើក", True),
+        )
+        for key, title, hint, is_danger in specs:
+            row = StorageBucketRow(key, title, hint, danger=is_danger)
+            row.clearClicked.connect(lambda k: self.storageClearRequested.emit([k]))
+            lay.addWidget(row)
+            self.storage_rows[key] = row
+
+        # Full Deep Clean button (Cache + Temp + Old Projects)
+        self.clear_deep_btn = QPushButton("សម្អាតជ្រៅ (Cache + គម្រោងចាស់ៗទាំងអស់)")
+        self.clear_deep_btn.setFixedHeight(34)
+        self.clear_deep_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clear_deep_btn.setStyleSheet(_danger_btn_qss())
+        self.clear_deep_btn.clicked.connect(
+            lambda: self.storageClearRequested.emit(["tts_cache", "project_caches", "temp_files", "old_projects"])
+        )
+        lay.addWidget(self.clear_deep_btn)
+
+        # Auto-clean temp on startup checkbox
+        self.auto_clean_chk = QCheckBox("សម្អាត Temp ចាស់ៗស្វ័យប្រវត្តិពេលបើកកម្មវិធី")
+        self.auto_clean_chk.setChecked(True)
+        self.auto_clean_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_clean_chk.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 500))
+        self.auto_clean_chk.toggled.connect(self.autoCleanToggled)
+        lay.addWidget(self.auto_clean_chk)
+
+        self.storage_status = W.label("", tokens.TYPE_SIZE["meta"], 500, "status.ready.fg")
+        self.storage_status.setWordWrap(True)
+        lay.addWidget(self.storage_status)
+
+        safety_note = W.label(
+            "សុវត្ថិភាព៖ ការសម្អាតមិនលុប API Keys, ពណ៌កម្មវិធី, សំឡេង Clone ឬវីដេអូដែលបាន Export រួចឡើយ។",
+            11,
+            400,
+            "text.tertiary",
+        )
+        safety_note.setWordWrap(True)
+        lay.addWidget(safety_note)
+
+        lay.addStretch(1)
+        scroll.setWidget(content)
+        self._style_storage_card()
+        return scroll
+
+    def _style_storage_card(self) -> None:
+        self.storage_summary_card.setStyleSheet(
+            f"#StorageSummaryCard {{ background: {C('bg.input')}; border: 1px solid {C('border.strong')};"
+            f" border-radius: {tokens.RADIUS['card']}px; }}"
+        )
+
+    def update_storage_report(self, report, status_msg: str = "") -> None:
+        self.storage_total_lbl.setText(report.total_formatted)
+        self.storage_files_lbl.setText(
+            f"{report.total_files} ឯកសារ · Cache អាចសម្អាតបាន៖ {report.safe_cache_formatted}"
+        )
+        for key, row in self.storage_rows.items():
+            b = report.buckets.get(key)
+            if b is not None:
+                row.set_bucket(b.label_km, b.formatted, b.file_count, b.bytes_size)
+        self.clear_all_cache_btn.setEnabled(report.safe_cache_bytes > 0)
+        self.clear_deep_btn.setEnabled(report.total_bytes > 0)
+        if status_msg:
+            self.storage_status.setText(status_msg)
+
     # ------------------------------------------------------------------ Theme actions & live sync
     def _on_nav_changed(self, key: str) -> None:
-        self.nav_stack.setCurrentIndex(0 if key == "theme" else 1)
+        idx = {"theme": 0, "api": 1, "storage": 2}.get(key, 0)
+        self.nav_stack.setCurrentIndex(idx)
+        if key == "storage":
+            self.storageRefreshRequested.emit()
 
     def select_preset(self, preset_id: str) -> None:
         preset = tokens.get_theme_preset(preset_id)
@@ -519,6 +715,8 @@ class SettingsPanel(Panel):
         self.gemini_input.setStyleSheet(_input_qss())
         self.groq_input.setStyleSheet(_input_qss())
         self.cancel_install_btn.setStyleSheet(_danger_btn_qss())
+        self.clear_deep_btn.setStyleSheet(_danger_btn_qss())
+        self._style_storage_card()
         self._style_vox_progress()
         self.refresh_engine_status()
 
@@ -526,6 +724,9 @@ class SettingsPanel(Panel):
     def load_config(self, cfg: Dict[str, Any]) -> None:
         self.gemini_input.setText(str(cfg.get("gemini_api_key") or ""))
         self.groq_input.setText(str(cfg.get("groq_api_key") or ""))
+        self.auto_clean_chk.blockSignals(True)
+        self.auto_clean_chk.setChecked(bool(cfg.get("auto_clean_temp", True)))
+        self.auto_clean_chk.blockSignals(False)
 
     def refresh_engine_status(self) -> None:
         loc = vox_inst.resolve_engine()

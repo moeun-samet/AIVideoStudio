@@ -505,3 +505,135 @@ def test_khmer_tooltip_popup_fonts_and_direct_48khz_studio_tts(qapp, tmp_path, m
     dur_us, peak_dbfs = tts_engine.level_to_take(out_wav, take_dst)
     assert dur_us >= 500_000 and peak_dbfs is not None
     assert take_dst.is_file()
+
+
+def test_replace_and_switch_video_resets_stale_script_and_supports_undo(qtbot, tmp_path):
+    import pytest
+    from src.core import timeline
+    from src.core.timeline import Media, VideoInfo
+
+    win = _make_window(qtbot, tmp_path)
+    m1 = Media(id="m_new", path=str(tmp_path / "video_a.mp4"), duration_us=10_000_000,
+               video=VideoInfo(1280, 720, (30, 1), codec="h264"), status="ok")
+    m2 = Media(id="m_new", path=str(tmp_path / "video_b.mp4"), duration_us=25_000_000,
+               video=VideoInfo(1920, 1080, (30, 1), codec="h264"), status="ok")
+
+    # Import first video & generate a script for it
+    assert win.doc.do(timeline.import_media, m1, label="Import A")
+    assert win.doc.do(
+        timeline.apply_generated_script,
+        [{"start": "00:00", "end": "00:05", "text": "ស្គ្រីបវីដេអូចាស់"}],
+        goal="តេស្ត",
+        label="Script",
+    )
+    assert len(win.doc.project.segments) == 1
+    assert timeline.primary_media(win.doc.project).path.endswith("video_a.mp4")
+
+    # Import second video into Media bin (stays inactive until switched)
+    assert win.doc.do(timeline.import_media, m2, label="Import B")
+    assert len(win.media_panel.rows) == 2
+    row_a, row_b = win.media_panel.rows
+    assert row_a._active is True and not row_a.use_btn.isVisible()
+    assert row_b._active is False and row_b.use_btn.isHidden() is False
+
+    # Clicking "ប្រើវីដេអូនេះ (Switch)" on row B swaps Timeline/Canvas to video_b & clears stale script!
+    row_b.use_btn.click()
+    p = win.doc.project
+    assert timeline.primary_media(p).path.endswith("video_b.mp4")
+    assert timeline.timeline_length(p) == 25_000_000
+    assert p.settings["canvas"]["w"] == 1920 and p.settings["canvas"]["h"] == 1080
+    assert p.segments == [] and p.timeline.sub.clips == [] and p.timeline.voice.clips == []
+    assert win.media_panel.rows[1]._active is True
+    assert win.media_panel.rows[0]._active is False
+
+    # Undo cleanly restores video_a AND its old script!
+    win.doc.undo()
+    assert timeline.primary_media(win.doc.project).path.endswith("video_a.mp4")
+    assert len(win.doc.project.segments) == 1
+
+    # replace_primary_media imports & switches in 1 step, and remove_media removes inactive item
+    m3 = Media(id="m_new", path=str(tmp_path / "video_c.mp4"), duration_us=15_000_000,
+               video=VideoInfo(1080, 1920, (30, 1), codec="h264"), status="ok")
+    assert win.doc.do(timeline.replace_primary_media, m3, label="Replace C")
+    assert timeline.primary_media(win.doc.project).path.endswith("video_c.mp4")
+    assert win.doc.project.segments == []
+    assert win.preview.transport.replace_video_btn.isEnabled()
+
+    # Inactive row A can be removed; active row C refuses removal with TimelineError
+    inactive_id = win.media_panel.rows[0].media_id
+    active_id = timeline.primary_media(win.doc.project).id
+    assert win.doc.do(timeline.remove_media, inactive_id, label="Remove A")
+    assert all(m.id != inactive_id for m in win.doc.project.media)
+    with pytest.raises(timeline.TimelineError):
+        timeline.remove_media(win.doc.project, active_id)
+
+
+def test_storage_cleaner_scans_clears_safely_and_updates_settings_ui(qtbot, tmp_path):
+    import json
+    import os
+    import time
+    from src.services.storage_cleaner import auto_clean_stale_temp, clear_storage, scan_storage
+
+    c_dir = tmp_path / "Cache"
+    p_dir = tmp_path / "projects"
+    l_dir = tmp_path / "Logs"
+    t_dir = tmp_path / "Temp"
+    p_file = tmp_path / "projects.json"
+
+    # Populate synthetic caches, active project, inactive old project, logs & temp files
+    (c_dir / "tts_cache").mkdir(parents=True)
+    (c_dir / "tts_cache" / "tts_1.wav").write_bytes(b"X" * 4096)
+    (p_dir / "proj_active" / "cache").mkdir(parents=True)
+    (p_dir / "proj_active" / "project.json").write_text('{"id":"proj_active"}', encoding="utf-8")
+    (p_dir / "proj_active" / "cache" / "proxy.mp4").write_bytes(b"P" * 8192)
+    (p_dir / "proj_old" / "audio").mkdir(parents=True)
+    (p_dir / "proj_old" / "project.json").write_text('{"id":"proj_old"}', encoding="utf-8")
+    (p_dir / "proj_old" / "audio" / "take.wav").write_bytes(b"T" * 2048)
+    p_file.write_text(json.dumps([{"id": "proj_active"}, {"id": "proj_old"}]), encoding="utf-8")
+    l_dir.mkdir(parents=True)
+    (l_dir / "app.log").write_text("log line\n" * 100, encoding="utf-8")
+    t_dir.mkdir(parents=True)
+    stale_tmp = t_dir / "aivs_old_export.mp4"
+    stale_tmp.write_bytes(b"S" * 3000)
+    old_ts = time.time() - 48 * 3600
+    os.utime(stale_tmp, (old_ts, old_ts))
+    fresh_tmp = t_dir / "aivs_fresh.wav"
+    fresh_tmp.write_bytes(b"F" * 1000)
+    unrelated = t_dir / "other_app.tmp"
+    unrelated.write_bytes(b"U" * 500)
+
+    # 1. Scan accurately categorises sizes & skips active project from old_projects
+    rep = scan_storage("proj_active", c_dir, p_dir, l_dir, t_dir)
+    assert rep.buckets["tts_cache"].bytes_size == 4096
+    assert rep.buckets["project_caches"].bytes_size == 8192 + 2048
+    assert rep.buckets["temp_files"].bytes_size >= 4000
+    assert rep.buckets["old_projects"].bytes_size >= 2048
+    assert rep.total_bytes >= 18000
+
+    # 2. Auto-clean removes ONLY stale aivs_* (>24h), preserving fresh aivs_* & unrelated temp files
+    freed_auto = auto_clean_stale_temp(24.0, temp_dir=t_dir)
+    assert freed_auto == 3000
+    assert not stale_tmp.exists() and fresh_tmp.exists() and unrelated.exists()
+
+    # 3. Safe Clear Cache removes tts_cache, project_caches & temp_files while keeping projects intact
+    res1 = clear_storage(["tts_cache", "project_caches", "temp_files"], "proj_active", c_dir, p_dir, l_dir, t_dir, p_file)
+    assert res1.freed_bytes >= 4096 + 8192 + 2048 + 1000
+    assert (p_dir / "proj_active" / "project.json").is_file()
+    assert (p_dir / "proj_old" / "project.json").is_file()
+    assert unrelated.is_file()
+
+    # 4. Clear Old Projects deletes proj_old + updates index while NEVER touching proj_active!
+    res2 = clear_storage(["old_projects"], "proj_active", c_dir, p_dir, l_dir, t_dir, p_file)
+    assert res2.removed_projects == 1
+    assert not (p_dir / "proj_old").exists()
+    assert (p_dir / "proj_active" / "project.json").is_file()
+    assert [r["id"] for r in json.loads(p_file.read_text(encoding="utf-8"))] == ["proj_active"]
+
+    # 5. SettingsPanel 3-tab UI displays storage report & emits clear signal
+    win = _make_window(qtbot, tmp_path)
+    sp = win.settings_panel
+    sp.nav_seg.button("storage").click()
+    assert sp.nav_stack.currentIndex() == 2
+    sp.update_storage_report(rep, status_msg="រួចរាល់")
+    assert sp.storage_total_lbl.text() == rep.total_formatted
+    assert sp.storage_status.text() == "រួចរាល់"

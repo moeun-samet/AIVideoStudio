@@ -302,6 +302,9 @@ class EditorWindow(QMainWindow):
         self.topbar.projectsRequested.connect(self.close)
         self.topbar.exportRequested.connect(self._export)
         self.media_panel.importRequested.connect(self.browse_import)
+        self.media_panel.replaceRequested.connect(self.browse_replace_video)
+        self.media_panel.useMediaRequested.connect(self._switch_active_media)
+        self.media_panel.removeMediaRequested.connect(self._remove_media)
         self.script_panel.segmentSelected.connect(lambda _sid, us: self.seek(us))
         self.script_panel.segmentTextChanged.connect(self._edit_segment_text)
         self.script_panel.addSegmentRequested.connect(self._add_segment)
@@ -348,6 +351,9 @@ class EditorWindow(QMainWindow):
         self.settings_panel.themeChanged.connect(lambda cfg: self._apply_ui_theme(cfg, persist=True))
         self.settings_panel.themePreviewed.connect(lambda cfg: self._apply_ui_theme(cfg, persist=False))
         self.settings_panel.themeResetRequested.connect(self._reset_ui_theme)
+        self.settings_panel.storageRefreshRequested.connect(self._refresh_storage_report)
+        self.settings_panel.storageClearRequested.connect(self._clear_storage_data)
+        self.settings_panel.autoCleanToggled.connect(self._set_auto_clean_temp)
         self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
         self.timeline.headers.flagToggled.connect(self._on_track_flag_toggled)
         self.timeline.lanes.clipMoved.connect(self._on_timeline_clip_moved)
@@ -366,6 +372,7 @@ class EditorWindow(QMainWindow):
         self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
         self._voxProgress.connect(self._on_vox_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
+        self.preview.replaceVideoRequested.connect(self.browse_replace_video)
         self.preview.filesDropped.connect(self.doc.import_paths)
         self.preview.seekRequested.connect(self.seek)
         self.preview.videoItemDropped.connect(self._on_video_item_dropped)
@@ -399,6 +406,10 @@ class EditorWindow(QMainWindow):
         _apply_window_branding(self)
         self.refresh()
         self.indexer.schedule()             # an opened project may still need its derived files
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            if bool((self.config or {}).get("auto_clean_temp", True)):
+                from src.services.storage_cleaner import auto_clean_stale_temp
+                call_async(lambda: auto_clean_stale_temp(24.0), lambda _n: None, lambda _e: None)
 
     def _on_doc_changed(self, _event: str) -> None:
         self._has_user_edits = True
@@ -625,6 +636,8 @@ class EditorWindow(QMainWindow):
     # actions ---------------------------------------------------------------
     def show_panel(self, key: str, save: bool = True) -> None:
         self.left.setCurrentWidget(self.panels[key])
+        if key == "settings" and self.settings_panel.nav_stack.currentIndex() == 2:
+            self._refresh_storage_report()
         if save:
             self.prefs.set("rail", key)
             self._prefs_timer.start()
@@ -1516,6 +1529,136 @@ class EditorWindow(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(self, "ជ្រើសរើសវីដេអូ", start, VIDEO_FILTER)
         if paths:
             self.doc.import_paths(paths)
+
+    def _prepare_video_switch(self) -> None:
+        """Stop active playback/prefetch before swapping to a new video."""
+        self._prefetch_timer.stop()
+        if self._prefetch_cancel is not None:
+            self._prefetch_cancel.set()
+        if self.player is not None and hasattr(self.player, "set_playing"):
+            try:
+                self.player.set_playing(False)
+            except Exception:
+                pass
+        self._stop_audio_preview()
+
+    def _after_video_switched(self, video_name: str) -> None:
+        self.seek(0)
+        self.ai_panel.status_label.setText(f"បានប្តូរវីដេអូទៅ «{video_name}» — សូមបង្កើតស្គ្រីប AI ថ្មី។")
+        self.export_panel.status_label.setText("")
+        self.timeline.toolbar.set_status(f"បានប្តូរវីដេអូថ្មី៖ {video_name} (Ctrl+Z ដើម្បីត្រឡប់ក្រោយ)")
+        self.indexer.schedule()
+
+    def browse_replace_video(self) -> None:
+        start = os.path.expanduser("~")
+        primary = timeline.primary_media(self.doc.project)
+        if primary is not None and primary.path and os.path.isdir(os.path.dirname(primary.path)):
+            start = os.path.dirname(primary.path)
+        path, _ = QFileDialog.getOpenFileName(self, "ជ្រើសវីដេអូថ្មីដើម្បីប្តូរ (Replace Video)", start, VIDEO_FILTER)
+        if not path:
+            return
+        self._prepare_video_switch()
+
+        def _on_replaced(_ids):
+            try:
+                self.doc.importFinished.disconnect(_on_replaced)
+            except Exception:
+                pass
+            if _ids:
+                self._after_video_switched(os.path.basename(path))
+
+        self.doc.importFinished.connect(_on_replaced)
+        self.doc.replace_video_path(path, reset_script=True)
+
+    def _switch_active_media(self, media_id: str) -> None:
+        p = self.doc.project
+        primary = timeline.primary_media(p)
+        if primary is not None and primary.id == media_id:
+            return
+        try:
+            target = p.media_by_id(media_id)
+        except timeline.TimelineError:
+            return
+        self._prepare_video_switch()
+        ok = self.doc.do(
+            timeline.switch_active_media,
+            media_id,
+            reset_script=True,
+            label="ប្តូរវីដេអូលើ Timeline (Switch Video)",
+        )
+        if ok:
+            self._after_video_switched(os.path.basename(target.path) or target.id)
+
+    def _remove_media(self, media_id: str) -> None:
+        self.doc.do(timeline.remove_media, media_id, label="លុបវីដេអូពីមេឌៀ (Remove Media)")
+
+    # Storage & Clear Data ----------------------------------------------------
+    def _set_auto_clean_temp(self, enabled: bool) -> None:
+        from src.core.config import config_manager
+        val = bool(enabled)
+        config_manager.set("auto_clean_temp", val)
+        if isinstance(self.config, dict):
+            self.config["auto_clean_temp"] = val
+
+    def _refresh_storage_report(self, status_msg: str = "") -> None:
+        from src.services.storage_cleaner import scan_storage
+        active_id = self.doc.project.id if self.doc.persisted else None
+        projects_dir = self.session.store.root
+        projects_file = self.session.store.index_file
+
+        def work():
+            return scan_storage(active_project_id=active_id, projects_dir=projects_dir)
+
+        def on_done(report):
+            self.settings_panel.update_storage_report(report, status_msg=status_msg)
+
+        call_async(work, on_done, lambda _e: None)
+
+    def _clear_storage_data(self, categories: list) -> None:
+        cats = list(categories or [])
+        if not cats:
+            return
+        if "old_projects" in cats:
+            if not self._ask_yes_no(
+                "សម្អាតគម្រោងចាស់ៗ (Clear Old Projects)",
+                "តើបងពិតជាចង់លុបគម្រោងចាស់ៗទាំងអស់ចេញពីកុំព្យូទ័រមែនទេ?\n"
+                "(គម្រោងកំពុងបើក, API Keys, ពណ៌កម្មវិធី, សំឡេង Clone និងវីដេអូ Export មិនត្រូវបានលុបឡើយ។)",
+            ):
+                return
+        from src.services.storage_cleaner import clear_storage, scan_storage
+        active_id = self.doc.project.id if self.doc.persisted else None
+        projects_dir = self.session.store.root
+        projects_file = self.session.store.index_file
+        self.settings_panel.storage_status.setText("កំពុងសម្អាតទិន្នន័យ...")
+
+        def work():
+            res = clear_storage(
+                cats,
+                active_project_id=active_id,
+                projects_dir=projects_dir,
+                projects_file=projects_file,
+            )
+            report = scan_storage(active_project_id=active_id, projects_dir=projects_dir)
+            return res, report
+
+        def on_done(pair):
+            res, report = pair
+            if "project_caches" in cats:
+                try:
+                    self.assets.clear()
+                except Exception:
+                    pass
+                self.indexer.schedule()
+            extra = f" (គម្រោងចាស់ {res.removed_projects})" if res.removed_projects else ""
+            msg = f"បានសម្អាតជោគជ័យ៖ រំដោះទំហំបាន {res.freed_formatted} ({res.removed_files} ឯកសារ){extra}!"
+            self.settings_panel.update_storage_report(report, status_msg=msg)
+            self.timeline.toolbar.set_status(msg)
+
+        def on_err(exc: Exception):
+            self.settings_panel.storage_status.setText(f"សម្អាតមិនបាន៖ {exc}")
+            self._message("error", f"សម្អាតមិនបាន៖ {exc}")
+
+        call_async(work, on_done, on_err)
 
     def _export(self, quality: Optional[str] = None) -> None:
         p = self.doc.project

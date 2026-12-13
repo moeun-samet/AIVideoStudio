@@ -385,3 +385,57 @@ def test_live_custom_text_overlay_progress_hud_voice_player_timeline_scroll_and_
     ef_dir = Path(_prepare_export_fonts_dir())
     assert (ef_dir / "KantumruyPro-Bold.ttf").is_file()
     assert not (ef_dir / "KantumruyPro-Regular.ttf").exists()
+
+
+def test_avatar_export_lip_sync_moves_mouth_and_keeps_full_video_duration(qtbot, tmp_path):
+    import subprocess
+    import wave
+    import numpy as np
+    from PIL import Image
+    from src.ui_qt.avatar_renderer import (
+        _audio_envelope_per_frame,
+        composite_avatar_on_mp4,
+        prerender_avatar_sprites,
+    )
+    from src.utils.ffmpeg_utils import get_ffmpeg_binary, probe_video
+
+    ff = get_ffmpeg_binary()
+    sr = 16000
+    dur = 2.5
+    t = np.linspace(0, dur, int(sr * dur), endpoint=False)
+    # First 0.8s silent, then 1.2s loud speech, then 0.5s silent
+    sig = np.where((t >= 0.8) & (t <= 2.0), 0.65 * np.sin(2 * np.pi * 260 * t), 0.0)
+    wav_p = str(tmp_path / "narration.wav")
+    with wave.open(wav_p, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((sig * 32767).astype(np.int16).tobytes())
+
+    env = _audio_envelope_per_frame(wav_p, 16, 40)
+    assert min(env[:8]) == 0.0
+    assert max(env[16:30]) >= 0.85
+
+    in_mp4 = str(tmp_path / "in.mp4")
+    out_mp4 = str(tmp_path / "out.mp4")
+    subprocess.run(
+        [ff, "-y", "-f", "lavfi", "-i", f"color=c=0x1e293b:s=640x360:r=24:d={dur}",
+         "-i", wav_p, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", in_mp4],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+    )
+    cfg = {"enabled": True, "character": "piseth_cute", "shape": "card", "size": 120, "x": 0.2, "y": 0.75, "mic_glow": True}
+    pack = prerender_avatar_sprites(cfg, 640, 360)
+    assert len(pack["sprites"]) == 16
+    composite_avatar_on_mp4(ff, in_mp4, wav_p, out_mp4, cfg, 640, 360, dur, prerendered=pack)
+
+    meta = probe_video(out_mp4)
+    assert float(meta.get("duration") or 0.0) >= 2.2
+
+    # Verify exported video pixels actually change between silent (0.2s) and speaking (1.4s) frames!
+    f0, f1 = str(tmp_path / "f0.png"), str(tmp_path / "f1.png")
+    subprocess.run([ff, "-y", "-ss", "0.2", "-i", out_mp4, "-frames:v", "1", f0],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    subprocess.run([ff, "-y", "-ss", "1.4", "-i", out_mp4, "-frames:v", "1", f1],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    diff = np.abs(np.array(Image.open(f0)).astype(int) - np.array(Image.open(f1)).astype(int)).max()
+    assert diff > 120

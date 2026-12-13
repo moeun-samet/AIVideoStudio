@@ -1487,6 +1487,13 @@ class EditorWindow(QMainWindow):
             cand_png = os.path.join(tempfile.gettempdir(), f"aivs_qt_overlays_{p.id}.png")
             overlay_png_tmp = render_overlays_png(overlays_cfg, out_w, out_h, cand_png)
 
+        # Pre-render all 16 Cute Studio Avatar lip-sync sprites on the GUI thread (~20ms)
+        # so the worker thread NEVER touches Qt QFont/QPainter!
+        avatar_sprites_pack: Optional[dict] = None
+        if avatar_cfg.get("enabled"):
+            from src.ui_qt.avatar_renderer import prerender_avatar_sprites
+            avatar_sprites_pack = prerender_avatar_sprites(avatar_cfg, out_w, out_h)
+
         def work():
             import subprocess
             from src.core.voice_manager import voice_manager
@@ -1543,6 +1550,7 @@ class EditorWindow(QMainWindow):
                 ffmpeg=ffmpeg_bin,
                 extra_vf=extra_vf,
                 overlay_png=overlay_png_tmp,
+                keep_narration=has_avatar,
             )
             cbs = StudioCallbacks(
                 notify=on_notify,
@@ -1567,16 +1575,25 @@ class EditorWindow(QMainWindow):
                 self._processProgress.emit(80, "កំពុងភ្ជាប់តុក្កតា Studio Cute ហើបមាត់តាមសំឡេង...")
                 env_wav = os.path.join(tempfile.gettempdir(), f"aivs_qt_env_{p.id}.wav")
                 try:
-                    subprocess.run(
-                        [ffmpeg_bin, "-y", "-i", res.output, "-vn", "-ac", "1", "-ar", "16000", env_wav],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        creationflags=no_window_flags(),
-                        timeout=60,
-                    )
+                    # Prefer pure narration master WAV for 100% clean speech lip-sync (no BG music bleed!)
+                    lip_wav = narration_tmp if os.path.isfile(narration_tmp) else env_wav
+                    if lip_wav == env_wav:
+                        subprocess.run(
+                            [ffmpeg_bin, "-y", "-i", res.output, "-vn", "-ac", "1", "-ar", "16000", env_wav],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=no_window_flags(),
+                            timeout=60,
+                        )
                     meta = probe_video(res.output)
-                    vw = int(meta.get("width") or meta.get("w") or out_w)
-                    vh = int(meta.get("height") or meta.get("h") or out_h)
+                    vw, vh = out_w, out_h
+                    res_str = str(meta.get("resolution") or "")
+                    if "x" in res_str:
+                        try:
+                            rw_s, rh_s = res_str.lower().split("x", 1)
+                            vw, vh = int(rw_s), int(rh_s)
+                        except ValueError:
+                            pass
                     vdur = float(meta.get("duration") or res.duration_s or 10.0)
 
                     def on_avatar_prog(f: float) -> None:
@@ -1586,7 +1603,7 @@ class EditorWindow(QMainWindow):
                     composite_avatar_on_mp4(
                         ffmpeg_bin=ffmpeg_bin,
                         input_mp4=res.output,
-                        narration_wav=env_wav,
+                        narration_wav=lip_wav,
                         output_mp4=out_path,
                         avatar_cfg=avatar_cfg,
                         video_w=vw,
@@ -1594,15 +1611,21 @@ class EditorWindow(QMainWindow):
                         duration_s=vdur,
                         cancel_check=cancel_ev.is_set,
                         progress_cb=on_avatar_prog,
+                        prerendered=avatar_sprites_pack,
                     )
                     res.output = out_path
                 finally:
-                    for tmpf in (render_target, env_wav):
+                    for tmpf in (render_target, env_wav, narration_tmp):
                         try:
                             if tmpf != out_path and os.path.isfile(tmpf):
                                 os.remove(tmpf)
                         except OSError:
                             pass
+            elif os.path.isfile(narration_tmp):
+                try:
+                    os.remove(narration_tmp)
+                except OSError:
+                    pass
             self._processProgress.emit(100, "នាំចេញវីដេអូសម្រេច 100%!")
             return res
 

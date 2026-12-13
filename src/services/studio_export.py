@@ -63,6 +63,7 @@ class StudioExportRequest:
     ffmpeg: str = ""
     extra_vf: Optional[str] = None
     overlay_png: Optional[str] = None
+    keep_narration: bool = False
 
 
 @dataclass
@@ -150,7 +151,7 @@ class StudioExport:
         try:
             out = self.export(project, req, ass_path, cb)
         finally:
-            _remove(ass_path, req.narration_path)
+            _remove(ass_path, None if req.keep_narration else req.narration_path)
         project.export["last_output"] = out
         self.store.save(project, update_index=False)
         cb.progress(0.98, "កំពុងរក្សាទុកវីដេអូសម្រេច...")

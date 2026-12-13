@@ -293,18 +293,18 @@ def draw_cute_studio_avatar(
     p.drawEllipse(QRectF(60, 96, 16, 9))
     p.drawEllipse(QRectF(124, 96, 16, 9))
 
-    # 9. ANIMATED LIP-SYNC MOUTH (ហើបមាត់និយាយ!)
-    mouth_y = 109.0 if character in ("bear_cute", "cat_cute") else 107.0
+    # 9. ANIMATED LIP-SYNC MOUTH (ហើបមាត់និយាយ!) — placed cleanly above the condenser mic
+    mouth_y = 105.0 if character in ("bear_cute", "cat_cute") else 103.5
     if mouth < 0.08:
         # Relaxed cute smile
-        p.setPen(QPen(QColor("#5C2D2D"), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(QColor("#5C2D2D"), 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawArc(QRectF(90, mouth_y - 5, 20, 12), 200 * 16, 140 * 16)
+        p.drawArc(QRectF(89, mouth_y - 4, 22, 12), 200 * 16, 140 * 16)
     else:
-        # Talking mouth opens dynamically from subtle 'o' to wide happy speaking 'D'
-        mw = 13.0 + 11.0 * mouth
-        mh = 5.0 + 13.5 * mouth
-        mrect = QRectF(100.0 - mw / 2.0, mouth_y - 2.0, mw, mh)
+        # Talking mouth opens dynamically from subtle 'o' to wide expressive speaking 'D'
+        mw = 14.0 + 13.0 * mouth
+        mh = 6.0 + 15.5 * mouth
+        mrect = QRectF(100.0 - mw / 2.0, mouth_y - 2.5, mw, mh)
         p.setPen(QPen(QColor("#4A1D1D"), 1.8))
         p.setBrush(QColor("#7F1D1D"))
         p.drawRoundedRect(mrect, mw * 0.45, mh * 0.48)
@@ -312,48 +312,48 @@ def draw_cute_studio_avatar(
         if mh > 8.5:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#FB7185"))
-            p.drawEllipse(QRectF(100.0 - mw * 0.30, mrect.bottom() - mh * 0.44, mw * 0.60, mh * 0.42))
+            p.drawEllipse(QRectF(100.0 - mw * 0.32, mrect.bottom() - mh * 0.44, mw * 0.64, mh * 0.44))
         # Upper teeth highlight
-        if mh > 10.0:
+        if mh > 10.5:
             p.setBrush(QColor("#FFFFFF"))
-            p.drawRoundedRect(QRectF(100.0 - mw * 0.32, mrect.top() + 1.0, mw * 0.64, 3.0), 1.5, 1.5)
+            p.drawRoundedRect(QRectF(100.0 - mw * 0.34, mrect.top() + 1.0, mw * 0.68, 3.2), 1.5, 1.5)
 
     p.restore()  # end character bob
 
-    # 10. STUDIO CONDENSER MICROPHONE RIGHT IN FRONT OF CHARACTER!
+    # 10. STUDIO CONDENSER MICROPHONE RIGHT IN FRONT OF CHARACTER (positioned cleanly below mouth!)
     # Boom arm coming cleanly from bottom-right desk to front-center-bottom
     p.setPen(QPen(QColor("#334155"), 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-    p.drawLine(QPointF(178, 194), QPointF(146, 152))
-    p.drawLine(QPointF(146, 152), QPointF(112, 142))
+    p.drawLine(QPointF(178, 195), QPointF(146, 158))
+    p.drawLine(QPointF(146, 158), QPointF(112, 149))
 
     # Shock-mount ring
     p.setPen(QPen(QColor("#64748B"), 2.2))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawEllipse(QRectF(88, 134, 24, 18))
+    p.drawEllipse(QRectF(88, 140, 24, 18))
 
     # Condenser microphone body & grille right in front of the speaker
     p.setPen(QPen(QColor("#94A3B8"), 1.5))
     p.setBrush(QColor("#1E293B"))
-    p.drawRoundedRect(QRectF(91, 121, 18, 28), 9, 9)
+    p.drawRoundedRect(QRectF(91, 128, 18, 27), 9, 9)
     # Metallic mesh lines on mic capsule
     p.setPen(QPen(QColor("#64748B"), 1.1))
-    for my in (126, 130, 134):
+    for my in (133, 137, 141):
         p.drawLine(94, my, 106, my)
 
     # Glowing Live ON-AIR / Voice LED ring on the microphone!
     led_col = QColor("#22C55E") if (mouth > 0.08 and mic_glow) else QColor("#64748B")
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(led_col)
-    p.drawEllipse(QRectF(97.5, 140, 5, 5))
+    p.drawEllipse(QRectF(97.5, 146.5, 5, 5))
 
     # Pulsing voice soundwave arcs around the mic while talking!
     if mouth > 0.12 and mic_glow:
-        wave_alpha = int(min(220, 90 + 130 * mouth))
-        p.setPen(QPen(QColor(34, 211, 238, wave_alpha), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        wave_alpha = int(min(235, 110 + 125 * mouth))
+        p.setPen(QPen(QColor(34, 211, 238, wave_alpha), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        spread = 4.0 * mouth
-        p.drawArc(QRectF(77 - spread, 121, 12, 20), 120 * 16, 120 * 16)
-        p.drawArc(QRectF(111 + spread, 121, 12, 20), -60 * 16, 120 * 16)
+        spread = 4.5 * mouth
+        p.drawArc(QRectF(77 - spread, 128, 12, 20), 120 * 16, 120 * 16)
+        p.drawArc(QRectF(111 + spread, 128, 12, 20), -60 * 16, 120 * 16)
 
     # Small glowing "ON AIR" studio pill in top-left corner of studio booth
     p.setPen(Qt.PenStyle.NoPen)
@@ -382,7 +382,8 @@ def draw_cute_studio_avatar(
 
 
 def _audio_envelope_per_frame(wav_path: str, fps: int, total_frames: int) -> List[float]:
-    """Compute normalized [0.0..1.0] speech loudness per video frame from a WAV file for lip-sync."""
+    """Compute crisp, syllable-responsive [0.0..1.0] speech loudness per video frame from WAV
+    so the exported avatar opens and closes its mouth expressively on every spoken syllable."""
     if not wav_path or not os.path.isfile(wav_path):
         return [0.0] * total_frames
     try:
@@ -393,25 +394,45 @@ def _audio_envelope_per_frame(wav_path: str, fps: int, total_frames: int) -> Lis
             raw = wf.readframes(wf.getnframes())
         if sw != 2 or not raw:
             return [0.0] * total_frames
-        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
         if ch > 1:
             samples = samples.reshape(-1, ch).mean(axis=1)
-        samples = np.abs(samples) / 32768.0
         spf = max(1, int(round(sr / float(fps))))
-        env: List[float] = []
-        peak = float(np.percentile(samples, 98)) if len(samples) else 1.0
-        norm = max(0.05, peak)
-        prev = 0.0
+
+        # Compute per-frame RMS first so normalization uses real speech RMS (not raw sample peaks!)
+        rms_vals = np.zeros(total_frames, dtype=np.float32)
+        n_samp = len(samples)
         for i in range(total_frames):
             a = i * spf
-            b = min(len(samples), a + spf)
-            if a >= len(samples):
+            if a >= n_samp:
+                break
+            b = min(n_samp, a + spf)
+            seg = samples[a:b]
+            rms_vals[i] = float(np.sqrt(np.mean(seg * seg)))
+
+        active = rms_vals[rms_vals > 0.004]
+        if len(active) == 0:
+            return [0.0] * total_frames
+
+        # Normalize against 88th percentile of active speech RMS so syllables hit full 0.7..1.0 open!
+        noise_floor = float(np.percentile(rms_vals, 15))
+        speech_ref = max(0.015, float(np.percentile(active, 88)))
+        gate = max(0.008, noise_floor + (speech_ref - noise_floor) * 0.14)
+
+        env: List[float] = []
+        prev = 0.0
+        for i in range(total_frames):
+            r = float(rms_vals[i])
+            if r <= gate:
                 val = 0.0
             else:
-                rms = float(np.sqrt(np.mean(samples[a:b] ** 2)))
-                val = min(1.0, max(0.0, (rms / norm - 0.06) * 1.45))
-            # Smooth envelope slightly so lip movement looks natural
-            sm = 0.55 * val + 0.45 * prev
+                norm = min(1.0, (r - gate) / max(0.008, speech_ref - gate))
+                # Gentle power curve makes mid-level syllables clearly visible & expressive
+                val = min(1.0, max(0.0, norm ** 0.72))
+            # Snappy smoothing preserves rapid syllable open/close rhythm without jitter
+            sm = 0.72 * val + 0.28 * prev
+            if sm < 0.06:
+                sm = 0.0
             prev = sm
             env.append(sm)
         return env
@@ -528,22 +549,12 @@ def build_video_edits_vf(edits: Optional[dict], duration_s: float = 0.0) -> str:
     return ",".join(vf)
 
 
-def composite_avatar_on_mp4(
-    ffmpeg_bin: str,
-    input_mp4: str,
-    narration_wav: str,
-    output_mp4: str,
-    avatar_cfg: dict,
-    video_w: int,
-    video_h: int,
-    duration_s: float,
-    cancel_check=None,
-    progress_cb=None,
-) -> str:
-    """Burn the real-time audio lip-synced Cute Studio Avatar directly onto the exported MP4.
-    Uses a 12-frame pre-rendered sprite cache + NVIDIA NVENC GPU encoding (10x faster!)."""
-    fps = 12
-    total_frames = max(1, int(math.ceil(duration_s * fps)))
+AVATAR_MOUTH_LEVELS = (0.0, 0.16, 0.30, 0.45, 0.60, 0.75, 0.88, 1.0)
+
+
+def prerender_avatar_sprites(avatar_cfg: dict, video_w: int, video_h: int) -> dict:
+    """Pre-render all 16 avatar lip-sync sprites (8 mouth openness levels x 2 blink states)
+    on the GUI thread (~20ms) so the FFmpeg export worker thread never touches Qt QFont/QPainter."""
     scale = max(0.5, min(2.0, video_w / 1280.0))
     px_size = int(round(max(80, min(260, int(avatar_cfg.get("size", 150)))) * scale))
     px_size = max(80, px_size - (px_size % 2))  # even dimension for FFmpeg
@@ -556,13 +567,12 @@ def composite_avatar_on_mp4(
     char_id = str(avatar_cfg.get("character", "piseth_cute"))
     shape = str(avatar_cfg.get("shape", "card"))
     mic_glow = bool(avatar_cfg.get("mic_glow", True))
-    env = _audio_envelope_per_frame(narration_wav, fps, total_frames)
 
-    # Pre-render 12 cached sprite frames (6 mouth openness levels x 2 blink states) in ~15ms!
-    mouth_levels = (0.0, 0.20, 0.40, 0.60, 0.80, 1.0)
-    sprite_cache: Dict[tuple, bytes] = {}
+    sprites: Dict[tuple, bytes] = {}
     img = QImage(px_size, px_size, QImage.Format.Format_RGBA8888)
-    for m_idx, m_val in enumerate(mouth_levels):
+    row_bytes = px_size * 4
+    bpl = img.bytesPerLine()
+    for m_idx, m_val in enumerate(AVATAR_MOUTH_LEVELS):
         for blink in (False, True):
             img.fill(Qt.GlobalColor.transparent)
             painter = QPainter(img)
@@ -573,18 +583,65 @@ def composite_avatar_on_mp4(
                 shape=shape,
                 mouth_open=m_val,
                 blink=blink,
-                bob_phase=m_idx * 0.55,
+                bob_phase=m_idx * 0.65,
                 mic_glow=mic_glow,
             )
             painter.end()
-            sprite_cache[(m_idx, blink)] = img.constBits().tobytes()
+            raw = img.constBits().tobytes()
+            if bpl == row_bytes:
+                sprites[(m_idx, blink)] = raw[: row_bytes * px_size]
+            else:
+                # Strip any scanline padding safely
+                sprites[(m_idx, blink)] = b"".join(
+                    raw[r * bpl : r * bpl + row_bytes] for r in range(px_size)
+                )
+    return {
+        "px_size": px_size,
+        "ox": ox,
+        "oy": oy,
+        "mouth_levels": AVATAR_MOUTH_LEVELS,
+        "sprites": sprites,
+    }
+
+
+def composite_avatar_on_mp4(
+    ffmpeg_bin: str,
+    input_mp4: str,
+    narration_wav: str,
+    output_mp4: str,
+    avatar_cfg: dict,
+    video_w: int,
+    video_h: int,
+    duration_s: float,
+    cancel_check=None,
+    progress_cb=None,
+    prerendered: Optional[dict] = None,
+) -> str:
+    """Burn the real-time audio lip-synced Cute Studio Avatar directly onto the exported MP4.
+    Uses GUI-pre-rendered RGBA sprites, non-truncating overlay (eof_action=repeat),
+    async stderr draining (no pipe deadlock!), and NVIDIA NVENC GPU encoding."""
+    import threading
+
+    fps = 16
+    # Generate 0.5s extra margin past duration_s so the avatar NEVER ends before the video!
+    total_frames = max(1, int(math.ceil((max(0.5, float(duration_s)) + 0.5) * fps)))
+
+    pack = prerendered if prerendered is not None else prerender_avatar_sprites(avatar_cfg, video_w, video_h)
+    px_size = int(pack["px_size"])
+    cx = int(round(float(avatar_cfg.get("x", 0.84)) * video_w))
+    cy = int(round(float(avatar_cfg.get("y", 0.74)) * video_h))
+    ox = max(8, min(max(8, video_w - px_size - 8), cx - px_size // 2))
+    oy = max(8, min(max(8, video_h - px_size - 8), cy - px_size // 2))
+    mouth_levels = pack["mouth_levels"]
+    sprite_cache = pack["sprites"]
+
+    env = _audio_envelope_per_frame(narration_wav, fps, total_frames)
 
     from src.utils.ffmpeg_utils import detect_hardware_encoder
     from src.utils.platform_utils import no_window_flags
     hw = detect_hardware_encoder()
     codec_attempts = []
     if hw.get("is_hw") and hw.get("codec"):
-        # Fast GPU NVENC / QSV / AMF pass (5x-10x faster than CPU libx264!)
         hw_args = list(hw.get("extra_args") or [])
         if hw["codec"] == "h264_nvenc":
             hw_args = ["-preset", "p1", "-rc", "vbr", "-cq", "21", "-b:v", "0"]
@@ -592,16 +649,17 @@ def composite_avatar_on_mp4(
     codec_attempts.append(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "0"])
 
     last_err = ""
+    n_levels = len(mouth_levels)
     for v_args in codec_attempts:
         cmd = [
-            ffmpeg_bin, "-y",
+            ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "warning",
             "-i", input_mp4,
             "-f", "rawvideo", "-pix_fmt", "rgba",
             "-s", f"{px_size}x{px_size}", "-r", str(fps), "-i", "pipe:0",
-            "-filter_complex", f"[0:v][1:v]overlay={ox}:{oy}:shortest=1[vout]",
+            "-filter_complex", f"[0:v][1:v]overlay={ox}:{oy}:eof_action=repeat:shortest=0[vout]",
             "-map", "[vout]", "-map", "0:a?",
             *v_args,
-            "-c:a", "copy", "-movflags", "+faststart",
+            "-c:a", "copy", "-t", f"{max(0.5, float(duration_s)):.3f}", "-movflags", "+faststart",
             output_mp4,
         ]
         proc = subprocess.Popen(
@@ -611,18 +669,37 @@ def composite_avatar_on_mp4(
             stderr=subprocess.PIPE,
             creationflags=no_window_flags(),
         )
+        # Continuously drain stderr in a background thread so FFmpeg NEVER deadlocks on long videos!
+        err_chunks: List[bytes] = []
+
+        def _drain_stderr(pipe=proc.stderr, out_list=err_chunks):
+            try:
+                if pipe is not None:
+                    while True:
+                        chunk = pipe.read(4096)
+                        if not chunk:
+                            break
+                        out_list.append(chunk)
+                        if len(out_list) > 32:
+                            out_list.pop(0)
+            except Exception:
+                pass
+
+        err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        err_thread.start()
+
         try:
             assert proc.stdin is not None
-            step_report = max(1, total_frames // 20)
+            step_report = max(1, total_frames // 25)
             for fi in range(total_frames):
                 if cancel_check and cancel_check():
                     proc.terminate()
                     raise InterruptedError("បានបោះបង់ការនាំចេញវីដេអូ")
                 blink = (fi % (fps * 4)) in (0, 1)
-                m_idx = min(len(mouth_levels) - 1, int(round(env[fi] * (len(mouth_levels) - 1))))
+                m_idx = min(n_levels - 1, int(round(env[fi] * (n_levels - 1))))
                 try:
                     proc.stdin.write(sprite_cache[(m_idx, blink)])
-                except BrokenPipeError:
+                except (BrokenPipeError, OSError):
                     break
                 if progress_cb and (fi % step_report == 0 or fi == total_frames - 1):
                     progress_cb((fi + 1) / float(total_frames))
@@ -630,10 +707,11 @@ def composite_avatar_on_mp4(
                 proc.stdin.close()
             except Exception:
                 pass
-            _, err = proc.communicate(timeout=180)
-            if proc.returncode == 0:
+            proc.wait(timeout=300)
+            err_thread.join(timeout=2.0)
+            if proc.returncode == 0 and os.path.isfile(output_mp4) and os.path.getsize(output_mp4) > 1024:
                 return output_mp4
-            last_err = (err or b"").decode("utf-8", "ignore")[-250:]
+            last_err = b"".join(err_chunks).decode("utf-8", "ignore")[-300:]
         finally:
             if proc.poll() is None:
                 proc.kill()

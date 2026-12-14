@@ -78,6 +78,7 @@ ISCC.exe /DAppVersion=1.0.0 packaging\windows\AIVideoStudio.iss
 - **Verified Tests & Live Feature Checks (Zero Features Lost):**
   - Full repository suite (`python -m pytest tests -q`): **`735 passed, 6 skipped`** (0 failures).
   - Live feature verification: `EditorWindow` all panels (`media`, `script`, `ai`, `voice`, `edit`, `export`, `settings`), live FFmpeg `probe_video` (`55.57s` on `dbfree.mp4`), numpy `peaks_from_pcm` (`200` peaks), and live Edge Neural TTS (`piseth` `359,502` bytes, `sreymom` `368,718` bytes, `authentic=True`).
+  - Live E2E full-feature MP4 render onto Desktop (`C:\Users\SAMET\Desktop\dbfree_ai_test.mp4`, `7.17 MB`, `55.6s`, `1918x1078`): Bilingual Khmer+English + Explicit Timestamp prompt (`10` segments, `FOREIGN_CHARS: []`) -> Edge Neural TTS `sreymom` -> `Kantumruy Pro` Subtitle burn-in + `Neon Console` badge overlay + Video Edits + Sidechain 15% Audio Ducking + Cute Studio Avatar (`sreymom_cute`) lip-sync via NVIDIA NVENC GPU.
   - Frozen `dist\AIVideoStudio\AIVideoStudio.exe --smoke-test` (`exit 0`) & `packaging/make_notices.py --check` (`59 components`).
 
 ### 2026-12-14 — Bilingual (Khmer + English) Goal Support, All-Tone Sync & Slimmed EXE Bundle

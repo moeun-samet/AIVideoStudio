@@ -80,7 +80,7 @@ ISCC.exe /DAppVersion=1.0.0 packaging\windows\AIVideoStudio.iss
 - **Verified Tests & Checks:**
   - `272 passed` in `pytest` (`tests/test_qt_ai_voice_panels.py`, `test_licences.py`, `test_qt_shell.py`, `test_qt_app.py`, `test_qt_theme.py`, `test_core_timecode.py`, `test_studio_export.py`, `test_tts_engine.py`, including new `test_bilingual_english_and_all_voice_tones_goal_support`).
   - Live `dbfree.mp4` bilingual verification: Pure English + Storytelling Male (`11` segments, `FOREIGN: []`) and Mixed Khmer+English + Marketing Female (`11` segments, `FOREIGN: []`).
-  - `packaging/make_notices.py --check` (`59 components`), zero UI emojis check (`EMOJI_HITS: []`), `main.py --smoke-test`, and frozen `dist\AIVideoStudio\AIVideoStudio.exe --smoke-test` (`SMOKE_EXIT=0`, `ok: true`, `109` modules checked, `errors: []`).
+  - `packaging/make_notices.py --check` (`59 components`), zero UI emojis check (`EMOJI_HITS: []`), `main.py --smoke-test`, frozen `dist\AIVideoStudio\AIVideoStudio.exe --smoke-test` (`SMOKE_EXIT=0`, `ok: true`, `109` modules checked, `errors: []`), and Inno Setup 6 installer `dist\AIVideoStudio-Setup-1.0.0-x64.exe` compiled cleanly at **102.20 MB** (down from **142.06 MB** — saved **39.86 MB**, ~28% smaller with zero features removed).
 
 ### 2026-12-14 — Packaging & Setup Pipeline Documentation Correction
 - **Completed:**

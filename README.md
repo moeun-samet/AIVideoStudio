@@ -34,8 +34,10 @@
 ```text
 suport/
 ├── main.py                              # Entrypoint ចម្បង (PySide6 Qt Studio)
-├── run.bat                              # Script សម្រាប់ Run កម្មវិធីលើ Windows
-├── build_exe.py / setup_installer.iss   # បង្កើត .exe និង Windows Installer
+├── run.bat / setup_windows11.bat        # Script សម្រាប់ Setup និង Run កម្មវិធីលើ Windows
+├── packaging/build_windows.ps1          # Pipeline Build (.exe + Inno Setup Installer)
+├── packaging/AIVideoStudio.spec         # PyInstaller onedir Bundle Spec
+├── packaging/windows/AIVideoStudio.iss  # Inno Setup 6 Script បង្កើត AIVideoStudio_Setup.exe
 ├── PROJECT_STATE.md                     # ឯកសារតាមដានស្ថានភាពគម្រោង (Token-Saver Ledger)
 ├── AGENTS.md / GEMINI.md                # ច្បាប់សម្រាប់ AI Agent & Handoff Protocol
 ├── .agents/skills/aivs-project-context/ # Skill សម្រាប់រក្សាទុក Context និង Update State
@@ -79,9 +81,9 @@ $env:QT_QPA_PLATFORM="offscreen"; python -m pytest tests/test_qt_ai_voice_panels
 
 ### 3. Build Windows Executable & Installer
 ```powershell
-python build_exe.py
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
 ```
-ឯកសារ Setup (`AIVideoStudio_Setup.exe`) ត្រូវបានបង្កើតតាម `setup_installer.iss` (ត្រូវ Build ពេលត្រូវការ Deploy)។
+Script នេះប្រើ **PyInstaller (`packaging/AIVideoStudio.spec`)** បង្កើត `dist/AIVideoStudio/AIVideoStudio.exe` រួច Compile ជា **Windows Installer** តាម **Inno Setup 6 (`packaging/windows/AIVideoStudio.iss`)**។
 
 ---
 

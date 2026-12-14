@@ -30,7 +30,10 @@ from src.core.migrate_v1 import mark_v2
 from src.core.paths import PROJECTS_DIR, PROJECTS_FILE
 from src.core.project_store import ProjectStore
 from PIL import Image, ImageTk
-import cv2
+try:
+    import cv2
+except ImportError:
+    cv2 = None  # optional when bundled with PySide6 Qt editor
 from src.utils.ffmpeg_utils import probe_video, extract_video_thumbnail, get_ffmpeg_binary
 from src.utils.script_utils import (
     get_tone_preset, parse_timecode_sec, format_sec_timecode, format_timecode_precise, parse_timecode_input,
@@ -2562,6 +2565,8 @@ class StudioTab(ctk.CTkFrame):
                 self.vcap.release()
             except Exception:
                 pass
+        if cv2 is None:
+            return
         self.vcap = cv2.VideoCapture(video_path)
         if not self.vcap.isOpened():
             app_logger.warning(f"Could not open video with cv2: {video_path}")
@@ -2813,14 +2818,23 @@ class StudioTab(ctk.CTkFrame):
         def _load_worker():
             try:
                 sz = os.path.getsize(f)
-                cap = cv2.VideoCapture(f)
-                fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-                fc = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-                vw = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-                vh = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-                ret_f, first_frame = cap.read()
-                cap.release()
-                if not ret_f:
+                if cv2 is not None:
+                    cap = cv2.VideoCapture(f)
+                    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+                    fc = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                    vw = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+                    vh = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+                    ret_f, first_frame = cap.read()
+                    cap.release()
+                    if not ret_f:
+                        first_frame = None
+                else:
+                    info = probe_video(f) or {}
+                    dur_p = float(info.get("duration") or 0.0)
+                    fps = float(info.get("fps") or 30.0)
+                    fc = int(round(dur_p * fps))
+                    vw = int(info.get("width") or 0)
+                    vh = int(info.get("height") or 0)
                     first_frame = None
 
                 if fc > 0 and fps > 0 and vw > 0 and vh > 0:

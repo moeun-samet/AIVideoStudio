@@ -129,9 +129,14 @@ class AiPanel(Panel):
         lay.addLayout(chip_grid)
 
         self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
-        self.goal_edit.setPlaceholderText("សរសេរគោលបំណងវីដេអូ ឬប្រធានបទដែលចង់ឱ្យ AI អត្ថាធិប្បាយ...")
-        self.goal_edit.setMinimumHeight(68)
-        self.goal_edit.setMaximumHeight(98)
+        self.goal_edit.setPlaceholderText(
+            "សរសេរគោលដៅជាភាសាខ្មែរ ឬ English (ឧ. 00:00-00:15 ណែនាំ... ឬ Explain step by step)..."
+        )
+        self.goal_edit.setToolTip(
+            "គាំទ្រទាំងភាសាខ្មែរ និង English រួមទាំងម៉ោងកំណត់ (00:00-00:15, 10s-30s) សម្រាប់គ្រប់ទម្រង់សំឡេង"
+        )
+        self.goal_edit.setMinimumHeight(82)
+        self.goal_edit.setMaximumHeight(160)
         self.goal_edit.edited.connect(self._on_goal_edited)
         lay.addWidget(self.goal_edit)
 

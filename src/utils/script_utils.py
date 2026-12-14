@@ -43,13 +43,25 @@ def effective_voice_params(tone: str, speech_speed: float) -> Tuple[float, str]:
 
 
 def get_tone_preset(tone: str) -> Dict[str, Any]:
-    """Return the closest NARRATION_TONE_PRESETS entry safely."""
+    """Return the closest NARRATION_TONE_PRESETS entry safely for Khmer or English tone labels."""
     if tone in NARRATION_TONE_PRESETS:
         return NARRATION_TONE_PRESETS[tone]
-    t_low = (tone or "").lower()
-    for key, val in NARRATION_TONE_PRESETS.items():
-        if key.lower() == t_low or (t_low and t_low in key.lower()):
-            return val
+    t_low = (tone or "").lower().strip()
+    if t_low:
+        for key, val in NARRATION_TONE_PRESETS.items():
+            if key.lower() == t_low or t_low in key.lower():
+                return val
+        keyword_map = (
+            (("story", "dramatic", "recap", "សម្រាយ", "និទាន"), "សម្រាយរឿង / និទាន (Storytelling & Dramatic)"),
+            (("marketing", "review", "promo", "engaging", "ផ្សព្វផ្សាយ", "ទាក់ទាញ"), "ផ្សព្វផ្សាយ / ទាក់ទាញ (Marketing & Engaging)"),
+            (("formal", "professional", "news", "documentary", "ផ្លូវការ", "ព័ត៌មាន"), "ធម្មជាតិ / ផ្លូវការ (Formal & Professional)"),
+            (("fun", "energetic", "comedy", "vlog", "សប្បាយ", "កំប្លែង"), "សប្បាយរីករាយ / កំប្លែង (Fun & Energetic)"),
+            (("sharing", "tip", "ចែករំលែក", "គន្លឹះ", "ចំណេះដឹង"), "ចែករំលែក / ចំណេះដឹង (Sharing & Tips)"),
+            (("educational", "tutorial", "step", "បង្រៀន", "អប់រំ"), "បង្រៀន / អប់រំ (Educational & Step-by-Step)"),
+        )
+        for words, preset_key in keyword_map:
+            if any(w in t_low for w in words):
+                return NARRATION_TONE_PRESETS[preset_key]
     return NARRATION_TONE_PRESETS[NARRATION_STYLES[0]]
 
 
@@ -218,13 +230,14 @@ def build_khmer_script_prompts(
         )
 
     goal_rule = (
-        "RULE #1 — USER GOAL & ORDERING ARE THE HIGHEST PRIORITY (OBEY 100% — NEVER IGNORE):\n"
-        "- The User Goal below is the creator's DIRECT COMMAND. Read EVERY single question, sub-topic, and request inside it "
-        "(for example: what a tool is used for, its pros/គុណសម្បត្តិ, its cons/គុណវិបត្តិ, how it works, practical tips, detailed explanation).\n"
-        "- STRICT ORDERING CUES: If the User Goal specifies an order using words like 'សិន', 'ដំបូង', 'មុន', 'បន្ទាប់', 'ចាំ...ក្រោយ' "
-        "(e.g. 'ប្រាប់ពីរបៀបចូលសិន ចាំនិយាយចែករំលែកក្រោយ'), you MUST obey that EXACT order — put Part 1 FIRST (aligned with opening/navigation screens) "
-        "and Part 2 SECOND (aligned with the main explanation window). Ignore accidental duplicate copy-pasted text.\n"
-        "- You MUST explicitly, thoroughly, and deeply answer EVERY SINGLE POINT asked in the User Goal.\n"
+        "RULE #1 — BILINGUAL USER GOAL & ORDERING ARE THE HIGHEST PRIORITY (OBEY 100% — NEVER IGNORE):\n"
+        "- The User Goal below may be written in **Khmer**, **English**, or **Mixed Khmer+English** (including casual spelling or abbreviations). "
+        "Read and obey EVERY single English or Khmer requirement, question, sub-topic, and request inside it "
+        "(for example: what a tool does, its pros/គុណសម្បត្តិ, cons/គុណវិបត្តិ, pricing, step-by-step instructions, story arc, or tips).\n"
+        "- EVEN IF the User Goal is written 100% in English, ALWAYS understand it completely and deliver the spoken voiceover (`title`, `summary`, `full_script`, `segments[].text`) "
+        "in **natural, fluent spoken Cambodian Khmer** matching the selected Narration Tone and speaker gender (keeping only well-known English technical/product names like API, Cloud, Neon, Dashboard, Free Tier where natural).\n"
+        "- STRICT ORDERING CUES: Obey Khmer cues ('សិន', 'ដំបូង', 'មុន', 'បន្ទាប់', 'ចាំ...ក្រោយ') AND English cues ('First', 'Then', 'Finally', 'Step 1/2/3', or timestamps) exactly in order.\n"
+        "- You MUST explicitly, thoroughly, and deeply cover EVERY SINGLE POINT requested in the User Goal.\n"
         "- NEVER sacrifice the User Goal just to describe random mouse movements, browser menus, search autocomplete suggestions, or irrelevant URL hashes/IDs (e.g. NEVER read internal IDs like 'org-bitter-lab-96716175' or state your own English voice ID 'Piseth')."
     )
 
@@ -250,14 +263,16 @@ def build_khmer_script_prompts(
         "- Double-check EVERY single word before emitting JSON so ZERO Thai letters appear anywhere!"
     )
 
+    effective_style = tone_directive or f"TONE ADAPTATION ({tone}): Speak in natural Cambodian Khmer fully embodying '{tone}'."
+
     system_instruction = (
         "You are an award-winning Cambodian scriptwriter, tech communicator, and voiceover director. "
-        "Your mission is to write spoken Khmer narration that obeys the creator's User Goal 100%, "
+        "Your mission is to write spoken Khmer narration that obeys the creator's User Goal 100% (whether written in Khmer, English, or Mixed), "
         "sounds completely authentic and captivating in pure Cambodian Khmer, and flows continuously from 00:00 to the end of the video with zero dead-air gaps.\n\n"
         f"{goal_rule}\n\n"
         f"{visual_rule}\n\n"
         f"{khmer_purity_rule}\n\n"
-        f"{tone_directive}\n\n"
+        f"{effective_style}\n\n"
         f"{speaker_rule}\n\n"
         "CONTINUOUS STORYTELLING & PACING RULES (STRICT):\n"
         "1. RICH, THOROUGH SPOKEN EXPLANATION — NEVER SKIMPY OR DRY: "

@@ -956,3 +956,78 @@ def test_explicit_timestamp_and_multi_genre_prompt_cues():
     assert "00:25" in usr_msg
     assert "Review" in usr_msg or "KHMER" in sys_msg or "បង្រៀន" in sys_msg or len(sys_msg) > 100
 
+
+def test_bilingual_english_and_all_voice_tones_goal_support(qtbot):
+    """English, Khmer, and Mixed prompts must plan cleanly and sync across ALL 6 tones & voice modes."""
+    from src.core.constants import NARRATION_STYLES
+    from src.ui_qt.panels.ai import AiPanel
+    from src.ui_qt.panels.voice import VoicePanel
+    from src.utils.prompt_planner import extract_explicit_timestamp_cues, plan_smart_prompt
+    from src.utils.script_utils import (
+        build_khmer_script_prompts,
+        effective_voice_params,
+        get_tone_preset,
+    )
+
+    # 1. Pure English timestamp shorthand (0s-15s, 15s to 45s, 45s-end)
+    en_ts = "0s-15s introduce Neon. from 15s to 45s explain pros & cons. 45s-end summarize."
+    cues = extract_explicit_timestamp_cues(en_ts, video_duration_sec=60.0)
+    assert len(cues) == 3
+    assert cues[0]["start"] == "00:00" and cues[0]["end"] == "00:15" and cues[0]["pinned"] is True
+    assert cues[1]["start"] == "00:15" and cues[1]["end"] == "00:45" and "pros & cons" in cues[1]["instruction"]
+    assert cues[2]["start"] == "00:45" and cues[2]["end"] == "01:00"
+
+    # 2. Pure English sequential prompt with typos ("explane", "sumarize", "First... then... finally...")
+    en_seq = "First explane how to log in, then sumarize pricing and pros & cons, finally give daily tips."
+    plan = plan_smart_prompt(en_seq, video_duration_sec=55.0, tone=NARRATION_STYLES[3])
+    assert plan["source"] == "heuristic"
+    assert "explain" in plan["normalized_goal"].lower()
+    assert "summarize" in plan["normalized_goal"].lower()
+    assert len(plan["sequence_steps"]) == 3
+    assert "log in" in plan["sequence_steps"][0]["instruction"].lower()
+
+    # 3. Every tone preset & all voice genders work seamlessly with English + Mixed goals
+    for style in NARRATION_STYLES:
+        preset = get_tone_preset(style)
+        assert preset.get("llm_directive")
+        rate, pitch = effective_voice_params(style, 1.08)
+        assert rate > 0.5 and pitch.endswith("Hz")
+        for gender in ("male", "female", "neutral"):
+            sys_msg, usr_msg = build_khmer_script_prompts(
+                en_seq,
+                video_duration_sec=55.0,
+                tone=style,
+                voice_gender=gender,
+                has_video=True,
+                speech_speed=1.08,
+                prompt_plan=plan,
+            )
+            assert "English" in sys_msg
+            assert style in usr_msg
+            assert "summarize" in usr_msg.lower()
+
+    # 4. English keyword shorthand tone lookup (e.g. 'story', 'marketing', 'sharing')
+    assert "STORYTELLING" in get_tone_preset("Storytelling")["llm_directive"]
+    assert "MARKETING" in get_tone_preset("Product Review & Marketing")["llm_directive"]
+    assert "SHARING" in get_tone_preset("Sharing Tips")["llm_directive"]
+
+    # 5. AiPanel & VoicePanel both accept English/Khmer goal input across all tones cleanly
+    ai = AiPanel()
+    voice = VoicePanel()
+    qtbot.addWidget(ai)
+    qtbot.addWidget(voice)
+    assert ai.tone_combo.count() == len(NARRATION_STYLES)
+    assert voice.tone_combo.count() == len(NARRATION_STYLES)
+
+    en_goal = "00:00-00:15 Introduce Neon. 00:15-00:45 Explain benefits and limits."
+    ai.goal_edit.set_text(en_goal)
+    voice.goal_edit.set_text(en_goal)
+    assert ai.current_goal() == en_goal
+    assert voice.goal_edit.text().strip() == en_goal
+    for idx, style in enumerate(NARRATION_STYLES):
+        ai.tone_combo.setCurrentIndex(idx)
+        voice.tone_combo.setCurrentIndex(idx)
+        assert ai.current_tone() == style
+        assert voice.tone_combo.currentText() == style
+
+

@@ -23,7 +23,7 @@ from src.utils.script_utils import (
     sanitize_khmer_only,
 )
 
-# Frequent casual / phonetic Khmer typing errors ordered longest-first (regex-safe so fixes never double-apply)
+# Frequent casual / phonetic Khmer & English typing errors ordered longest-first (regex-safe)
 _KHMER_TYPO_FIXES: Tuple[Tuple[str, str, str], ...] = (
     (r"បចែករំលែងក្រៅ|ចែករំលែងក្រៅ|ចែករំលែកក្រៅ", "ចែករំលែកក្រោយ", "ចែករំលែងក្រៅ → ចែករំលែកក្រោយ"),
     (r"បចែករំលែង|ចែករំលែង|បចែករំលែក", "ចែករំលែក", "ចែករំលែង → ចែករំលែក"),
@@ -36,6 +36,11 @@ _KHMER_TYPO_FIXES: Tuple[Tuple[str, str, str], ...] = (
     (r"សំលេង", "សំឡេង", "សំលេង → សំឡេង"),
     (r"អោយ", "ឱ្យ", "អោយ → ឱ្យ"),
     (r"ខ្ញ(?=បង្រៀន|ចង់|នឹង|សូម|បាទ)", "ខ្ញុំ", "ខ្ញ → ខ្ញុំ"),
+    (r"\bexplane\b", "explain", "explane → explain"),
+    (r"\bsumarize\b|\bsummarizee\b", "summarize", "sumarize → summarize"),
+    (r"\btutrial\b|\btutorail\b", "tutorial", "tutrial → tutorial"),
+    (r"\bintroduc\b|\bintroduse\b", "introduce", "introduse → introduce"),
+    (r"\bpros\s*&\s*cons\b", "pros and cons", "pros & cons"),
 )
 
 
@@ -74,18 +79,19 @@ def extract_explicit_timestamp_cues(raw_goal: str, video_duration_sec: float) ->
 
     tc_pat = r"\d{1,2}[:：]\d{2}(?:[:：]\d{2})?"
     range_re = re.compile(
-        rf"(?:\[)?(?:ចាប់ពី|ពី|នៅ|នាទីទី|នាទី|ម៉ោង|at|from)?\s*({tc_pat})\s*"
+        rf"(?:\[)?(?:ចាប់ពី|ពី|នៅ|នាទីទី|នាទី|ម៉ោង|at|from|between)?\s*({tc_pat})\s*"
         rf"(?:-|–|—|->|ដល់|ទៅ|to)\s*"
         rf"(?:នាទីទី|នាទី|ចុងវីដេអូ)?\s*({tc_pat}|ចុង(?:វីដេអូ)?|end)?(?:\])?\s*[:៖\-]?\s*",
         flags=re.IGNORECASE,
     )
     single_tc_re = re.compile(
-        rf"(?:នៅ|ត្រង់|ចាប់ពី|នាទីទី|នាទី|ម៉ោង|at)\s*({tc_pat})\s*[:៖\-]?\s*"
+        rf"(?:នៅ|ត្រង់|ចាប់ពី|នាទីទី|នាទី|ម៉ោង|at|minute|min)\s*({tc_pat})\s*[:៖\-]?\s*"
         rf"|(?:\b({tc_pat})\s*(?=[\u1780-\u17FFa-zA-Z]))",
         flags=re.IGNORECASE,
     )
     sec_re = re.compile(
-        r"(?:នៅ|ចាប់ពី|ត្រង់|ពី)?\s*វិនាទី(?:ទី)?\s*(\d{1,4})(?:\s*(?:-|–|ដល់|ទៅ)\s*(\d{1,4}))?\s*[:៖\-]?\s*",
+        r"(?:\[)?(?:នៅ|ចាប់ពី|ត្រង់|ពី|at|from)?\s*(?:វិនាទី(?:ទី)?\s*(\d{1,4})|(\d{1,4})\s*(?:s|sec|secs|seconds?)\b)"
+        r"(?:\s*(?:-|–|—|->|ដល់|ទៅ|to)\s*(?:វិនាទី(?:ទី)?\s*)?(?:(\d{1,4})\s*(?:s|sec|secs|seconds?)?\b|(ចុង(?:វីដេអូ)?|end)))?(?:\])?\s*[:៖\-]?\s*",
         flags=re.IGNORECASE,
     )
 
@@ -106,8 +112,15 @@ def extract_explicit_timestamp_cues(raw_goal: str, video_duration_sec: float) ->
     for m in sec_re.finditer(txt):
         if _overlaps(m.start()):
             continue
-        s_sec = float(int(m.group(1)))
-        e_sec = float(int(m.group(2))) if m.group(2) else None
+        s_raw = m.group(1) or m.group(2)
+        if not s_raw:
+            continue
+        s_sec = float(int(s_raw))
+        e_sec: Optional[float] = None
+        if m.group(3):
+            e_sec = float(int(m.group(3)))
+        elif m.group(4):
+            e_sec = dur
         spans.append((m.start(), m.end(), s_sec, e_sec))
 
     for m in single_tc_re.finditer(txt):
@@ -220,7 +233,7 @@ def deduplicate_and_clean_goal(raw_goal: str) -> Tuple[str, List[str]]:
     seen = set()
     removed_dup = False
     for p in parts:
-        key = re.sub(r"[\s។.,!?]+", "", p)
+        key = re.sub(r"[\s។.,!?]+", "", p).lower()
         if key and key in seen and len(key) >= 12:
             removed_dup = True
             continue
@@ -231,9 +244,9 @@ def deduplicate_and_clean_goal(raw_goal: str) -> Tuple[str, List[str]]:
         fixes.append("លុបឃ្លាស្ទួនចេញ")
     txt = " ".join(deduped).strip() if deduped else txt
 
-    # 3. Apply common Khmer spelling & phonetic typo fixes (single regex pass per pattern)
+    # 3. Apply common Khmer & English spelling/typo fixes (single regex pass per pattern)
     for pattern, right, note in _KHMER_TYPO_FIXES:
-        new_txt, count = re.subn(pattern, right, txt)
+        new_txt, count = re.subn(pattern, right, txt, flags=re.IGNORECASE)
         if count > 0:
             txt = new_txt
             if note not in fixes and len(fixes) < 6:
@@ -313,12 +326,25 @@ def _polish_plan_steps(
     return steps
 
 
-def heuristic_prompt_plan(raw_goal: str, video_duration_sec: float = 60.0) -> Dict[str, Any]:
-    """Instant offline fallback normalizer, timestamp cue extractor, and sequence detector."""
+def _tone_closing_instruction(tone: str) -> str:
+    t = (tone or "").lower()
+    if any(k in t for k in ("story", "សម្រាយ", "និទាន")):
+        return "បិទបញ្ចប់សាច់រឿងឱ្យមានអារម្មណ៍ជក់ចិត្ត និងចងចាំ"
+    if any(k in t for k in ("marketing", "review", "ផ្សព្វផ្សាយ", "ទាក់ទាញ")):
+        return "សង្ខេបអត្ថប្រយោជន៍ខ្លាំងបំផុត និង Call-to-Action"
+    if any(k in t for k in ("formal", "ផ្លូវការ", "ព័ត៌មាន")):
+        return "សង្ខេបខ្លឹមសារសំខាន់ៗប្រកបដោយភាពផ្លូវការ"
+    if any(k in t for k in ("fun", "សប្បាយ", "កំប្លែង")):
+        return "បិទបញ្ចប់បែបរស់រវើក និងរួសរាយជាមួយអ្នកទស្សនា"
+    return "សង្ខេប និងគន្លឹះប្រើប្រាស់ល្អៗប្រចាំថ្ងៃ"
+
+
+def heuristic_prompt_plan(raw_goal: str, video_duration_sec: float = 60.0, tone: str = "") -> Dict[str, Any]:
+    """Instant offline fallback normalizer, timestamp cue extractor, and bilingual sequence detector."""
     cleaned, fixes = deduplicate_and_clean_goal(raw_goal)
     dur = max(6.0, float(video_duration_sec or 30.0))
 
-    # Priority 1: Explicit user minute/second timestamp instructions ("00:00-00:15 ... 00:15-00:40 ...")
+    # Priority 1: Explicit user minute/second timestamp instructions (Khmer or English)
     ts_steps = extract_explicit_timestamp_cues(cleaned, dur)
     if ts_steps:
         if "កំណត់តាមម៉ោង/នាទីក្នុង Prompt ១០០%" not in fixes:
@@ -331,12 +357,18 @@ def heuristic_prompt_plan(raw_goal: str, video_duration_sec: float = 60.0) -> Di
             "source": "timestamp_cues",
         }
 
-    # Priority 2: Look for explicit Khmer "do X first, then Y afterwards" (already normalized or raw)
+    # Priority 2: Look for explicit Khmer or English sequential steps
     norm_seq = re.search(r"ដំបូង\s*\(ជំហានទី\s*១\):\s*([^។]+)[។.]\s*បន្ទាប់មក\s*\(ជំហានទី\s*២\):\s*(.+)", cleaned)
     seq_match = re.search(
         r"(?:សូម)?ប្រាប់ពី([^។]+?)សិន\s*(?:រួច)?(?:ចាំ|ហើយចាំ|ទើប)?(?:និយាយ|ចែករំលែក|បន្ត)([^។]*)",
         cleaned,
     )
+    en_seq = re.search(
+        r"\bfirst[,:\s]+([^.;]+?)[.;,]?\s*(?:and\s+)?then[,:\s]+([^.;]+)(?:[.;,]?\s*(?:and\s+)?(?:finally|lastly)[,:\s]+(.+))?",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    closing_instr = _tone_closing_instruction(tone)
     if norm_seq or seq_match:
         if norm_seq:
             first_inst = norm_seq.group(1).strip(" ។.,")
@@ -371,24 +403,38 @@ def heuristic_prompt_plan(raw_goal: str, video_duration_sec: float = 60.0) -> Di
                 "phase": "បិទបញ្ចប់",
                 "start": format_sec_timecode(split2),
                 "end": format_sec_timecode(dur),
-                "instruction": "សង្ខេបចំណុចសំខាន់ និងគន្លឹះប្រើប្រាស់ប្រចាំថ្ងៃ",
+                "instruction": closing_instr,
             },
         ]
         norm_goal = f"១) {raw_steps[0]['instruction']} ២) {raw_steps[1]['instruction']}"
+    elif en_seq:
+        p1 = en_seq.group(1).strip(" .,;")
+        p2 = en_seq.group(2).strip(" .,;")
+        p3 = (en_seq.group(3) or closing_instr).strip(" .,;")
+        if "រៀបលំដាប់តាម First → Then" not in fixes:
+            fixes.append("រៀបលំដាប់តាម First → Then")
+        split1 = dur * 0.30
+        split2 = dur * 0.80
+        raw_steps = [
+            {"order": 1, "phase": "ដំបូង", "start": "00:00", "end": format_sec_timecode(split1), "instruction": p1},
+            {"order": 2, "phase": "បន្ទាប់", "start": format_sec_timecode(split1), "end": format_sec_timecode(split2), "instruction": p2},
+            {"order": 3, "phase": "បិទបញ្ចប់", "start": format_sec_timecode(split2), "end": format_sec_timecode(dur), "instruction": p3},
+        ]
+        norm_goal = f"1) {p1} -> 2) {p2} -> 3) {p3}"
     else:
         split1 = dur * 0.25
         split2 = dur * 0.85
         raw_steps = [
-            {"order": 1, "phase": "ដំបូង", "start": "00:00", "end": format_sec_timecode(split1), "instruction": "បើកក្បាលណែនាំប្រធានបទតាមអេក្រង់"},
+            {"order": 1, "phase": "ដំបូង", "start": "00:00", "end": format_sec_timecode(split1), "instruction": f"បើកក្បាលតាមទម្រង់សំឡេង៖ {cleaned}"},
             {"order": 2, "phase": "បន្ទាប់", "start": format_sec_timecode(split1), "end": format_sec_timecode(split2), "instruction": cleaned},
-            {"order": 3, "phase": "បិទបញ្ចប់", "start": format_sec_timecode(split2), "end": format_sec_timecode(dur), "instruction": "សង្ខេប និងគន្លឹះប្រើប្រាស់ល្អៗ"},
+            {"order": 3, "phase": "បិទបញ្ចប់", "start": format_sec_timecode(split2), "end": format_sec_timecode(dur), "instruction": closing_instr},
         ]
         norm_goal = cleaned
 
     return {
         "normalized_goal": norm_goal,
         "sequence_steps": _polish_plan_steps(raw_steps, dur, cleaned),
-        "detected_fixes": fixes or ["កែសម្រួលប្រយោគរួចរាល់"],
+        "detected_fixes": fixes or ["រៀបចំគោលបំណងរួចរាល់"],
         "source": "heuristic",
     }
 
@@ -403,19 +449,19 @@ def build_smart_prompt_parser_messages(
     dur = max(6.0, float(video_duration_sec or 30.0))
     dur_fmt = format_sec_timecode(dur)
     sys_msg = (
-        "You are a Universal Khmer Prompt Normalization & Video Sequencing Assistant (Stage 1 Pre-Parser) for ANY video genre "
-        "(Tutorial, Storytelling/Movie Recap, Product Review, News, Sharing Tips, Vlog, Comedy).\n"
-        "The creator may write casual, misspelled, copy-pasted/repeated, timestamped, or out-of-order Khmer text.\n"
+        "You are a Universal Bilingual (Khmer + English) Prompt Normalization & Video Sequencing Assistant (Stage 1 Pre-Parser) for ANY video genre "
+        "(Tutorial, Storytelling/Movie Recap, Product Review, News/Formal, Sharing Tips, Vlog, Comedy).\n"
+        "The creator may write their prompt in **Khmer**, **English**, or **Mixed Khmer+English** — including casual spelling, abbreviations, "
+        "copy-pasted duplicates, explicit timestamps, or out-of-order sentences.\n"
         "YOUR JOB:\n"
-        "1. Understand the creator's TRUE intent across ANY genre even if Khmer words are misspelled "
-        "(e.g. 'ប្រាប'->'ប្រាប់', 'បចែករំលែងក្រៅ'->'ចែករំលែកក្រោយ', 'លំអិត'->'លម្អិត', 'ចូលអ្នក'->'សូមអ្នក').\n"
+        "1. Understand the creator's TRUE intent 100% whether written in English, Khmer, or mixed Khmer+English across ANY selected Tone, "
+        "fixing accidental spelling/phonetic typos (both Khmer like 'ប្រាប'->'ប្រាប់', 'លំអិត'->'លម្អិត' and casual English typos).\n"
         "2. Remove duplicated sentences/phrases cleanly.\n"
         "3. EXPLICIT TIMESTAMP PRIORITY (NON-NEGOTIABLE): If the prompt specifies what to say at ANY specific minute/second "
-        "(e.g. '00:00-00:15', 'នាទី 0:20 ដល់ 0:45', 'វិនាទីទី 10'), preserve those EXACT [start -> end] timestamps and instructions "
+        "(e.g. '00:00-00:15', 'from 0:15 to 0:45', 'at 15s', 'នាទី 0:20 ដល់ 0:45', 'វិនាទីទី 10'), preserve those EXACT [start -> end] timestamps and instructions "
         "in sequence_steps, while filling any remaining uncovered time slots smoothly from 00:00 to total duration!\n"
-        "4. SEQUENCE ORDERING: If no timestamps are given, obey words like '...សិន ចាំ...ក្រោយ', 'ដំបូង', 'បន្ទាប់មក' "
-        "so Step 1 comes FIRST starting at 00:00 and Step 2 comes AFTERWARDS.\n"
-        "5. Write strictly pure Cambodian Khmer Unicode (ក–អ) + essential English tool/brand names. ZERO Thai/Lao/Chinese/Burmese characters!\n"
+        "4. SEQUENCE ORDERING: If no timestamps are given, obey order cues in Khmer ('...សិន ចាំ...ក្រោយ', 'ដំបូង') or English ('First... then... finally...', 'Step 1... Step 2...').\n"
+        "5. Express the normalized plan clearly in pure Cambodian Khmer Unicode (ក–អ) + essential English technical/brand terms. ZERO Thai/Lao/Chinese/Burmese characters!\n"
         "6. Output strictly valid JSON with exact keys: normalized_goal, detected_fixes, sequence_steps (2 to 6 ordered steps covering 00:00 to total duration)."
     )
     ctx_block = f"\n\nVIDEO VISUAL ANCHORS:\n{visual_context[:900]}" if visual_context else ""
@@ -567,7 +613,7 @@ def plan_smart_prompt(
         except Exception as exc:
             app_logger.debug(f"Gemini smart prompt parser note: {exc}")
 
-    return heuristic_prompt_plan(raw_goal, dur)
+    return heuristic_prompt_plan(raw_goal, dur, tone=tone)
 
 
 def format_plan_for_generator(plan: Optional[Dict[str, Any]]) -> str:

@@ -60,13 +60,32 @@
 # Run fast core test suite
 $env:QT_QPA_PLATFORM="offscreen"; python -m pytest tests/test_qt_ai_voice_panels.py tests/test_qt_shell.py tests/test_qt_app.py tests/test_qt_theme.py tests/test_core_timecode.py tests/test_studio_export.py tests/test_tts_engine.py -q
 
-# Build EXE / Installer (only when user requests deployment)
-python build_exe.py
+# Build Windows EXE (PyInstaller onedir) + Inno Setup 6 Installer
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+
+# Or compile Installer only after PyInstaller:
+ISCC.exe /DAppVersion=1.0.0 packaging\windows\AIVideoStudio.iss
 ```
 
 ---
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
+
+### 2026-12-14 — Bilingual (Khmer + English) Goal Support, All-Tone Sync & Slimmed EXE Bundle
+- **Completed:**
+  - Upgraded `src/utils/prompt_planner.py` (`extract_explicit_timestamp_cues`, `deduplicate_and_clean_goal`, `heuristic_prompt_plan`, `plan_smart_prompt`, `build_smart_prompt_parser_messages`) to support **English, Khmer, and Mixed Khmer+English** prompts, English seconds shorthand (`0s-15s`, `15s to 45s`, `45s-end`), casual English/Khmer typo repair, English `First... then... finally...` ordering, and tone-aware planning across all 6 tones.
+  - Upgraded `src/utils/script_utils.py` (`get_tone_preset`, `build_khmer_script_prompts`) with robust English/Khmer tone keyword matching and explicit bilingual goal -> natural spoken Khmer rules across male/female/clone voices.
+  - Enhanced `AiPanel.goal_edit` (`src/ui_qt/panels/ai.py`) and `VoicePanel.goal_edit` (`src/ui_qt/panels/voice.py`) sizing, tooltips, and bilingual placeholder hints.
+  - Reduced frozen EXE bundle size (`dist/AIVideoStudio/`: **489.87 MB → 331.84 MB**, saving **158.03 MB**) in `packaging/AIVideoStudio.spec` by excluding `cv2` (~125.57 MB, made optional in legacy `src/ui/components/library_tab.py` and `studio_tab.py`), unused PySide6 QML/Quick/PDF/translation modules, and `PIL/_avif`, plus `optimize=1`.
+- **Verified Tests & Checks:**
+  - `272 passed` in `pytest` (`tests/test_qt_ai_voice_panels.py`, `test_licences.py`, `test_qt_shell.py`, `test_qt_app.py`, `test_qt_theme.py`, `test_core_timecode.py`, `test_studio_export.py`, `test_tts_engine.py`, including new `test_bilingual_english_and_all_voice_tones_goal_support`).
+  - Live `dbfree.mp4` bilingual verification: Pure English + Storytelling Male (`11` segments, `FOREIGN: []`) and Mixed Khmer+English + Marketing Female (`11` segments, `FOREIGN: []`).
+  - `packaging/make_notices.py --check` (`59 components`), zero UI emojis check (`EMOJI_HITS: []`), `main.py --smoke-test`, and frozen `dist\AIVideoStudio\AIVideoStudio.exe --smoke-test` (`SMOKE_EXIT=0`, `ok: true`, `109` modules checked, `errors: []`).
+
+### 2026-12-14 — Packaging & Setup Pipeline Documentation Correction
+- **Completed:**
+  - Corrected packaging/installer references in `PROJECT_STATE.md` and `README.md` to point to the actual Windows build pipeline (`packaging/build_windows.ps1`, `packaging/AIVideoStudio.spec`, `packaging/windows/AIVideoStudio.iss`, `setup_windows11.bat`, and `src/services/voxcpm_engine_installer.py`).
+- **Tests:** Doc accuracy check only (no code logic modified).
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

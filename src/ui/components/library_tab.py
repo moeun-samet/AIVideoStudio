@@ -3,7 +3,10 @@ import sys
 import hashlib
 import subprocess
 import threading
-import cv2
+try:
+    import cv2
+except ImportError:
+    cv2 = None  # optional when bundled with PySide6 Qt editor
 from pathlib import Path
 from typing import Callable, Optional, List, Dict, Any
 from PIL import Image
@@ -316,7 +319,7 @@ class LibraryTab(ctk.CTkFrame):
                 pass
 
         frame = None
-        if video_path and os.path.exists(video_path):
+        if cv2 is not None and video_path and os.path.exists(video_path):
             try:
                 cap = cv2.VideoCapture(video_path)
                 total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))

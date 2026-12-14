@@ -386,9 +386,14 @@ class VoicePanel(Panel):
         lay.addLayout(chip_grid)
 
         self.goal_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["body"])
-        self.goal_edit.setPlaceholderText("សរសេរគោលបំណងវីដេអូ ដើម្បីឱ្យ AI សរសេរស្គ្រីបបានច្បាស់ និងមិនងាយខុស...")
-        self.goal_edit.setMinimumHeight(68)
-        self.goal_edit.setMaximumHeight(108)
+        self.goal_edit.setPlaceholderText(
+            "សរសេរគោលដៅជាភាសាខ្មែរ ឬ English (ឧ. 00:00-00:15 ណែនាំ... ឬ Explain pros & cons)..."
+        )
+        self.goal_edit.setToolTip(
+            "គាំទ្រទាំងភាសាខ្មែរ និង English រួមទាំងម៉ោងកំណត់ សម្រាប់គ្រប់ទម្រង់សំឡេង និងសំឡេង Clone"
+        )
+        self.goal_edit.setMinimumHeight(80)
+        self.goal_edit.setMaximumHeight(145)
         self.goal_edit.edited.connect(self._on_goal_edited)
         lay.addWidget(self.goal_edit)
 

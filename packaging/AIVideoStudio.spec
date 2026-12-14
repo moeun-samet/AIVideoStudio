@@ -131,8 +131,20 @@ EXCLUDES = [
     "torch", "torchvision", "torchaudio", "voxcpm", "VoxCPM",
     "scipy", "sklearn", "matplotlib", "onnxruntime", "tensorflow", "numba",
     "pandas", "IPython", "jupyter", "notebook", "funasr", "modelscope",
-    "pytest", "PyInstaller",
+    "pytest", "PyInstaller", "unittest", "pydoc", "doctest",
+    # Unused PySide6 submodules that inflate dist size without being imported by src/ui_qt
+    "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidgets",
+    "PySide6.QtPdf", "PySide6.QtPdfWidgets", "PySide6.QtSql", "PySide6.QtTest",
+    "PySide6.QtDesigner", "PySide6.QtHelp", "PySide6.QtPrintSupport",
+    "PySide6.QtPositioning", "PySide6.QtBluetooth", "PySide6.QtNfc",
+    "PySide6.QtSensors", "PySide6.QtSerialPort", "PySide6.QtWebSockets",
+    "PySide6.QtWebChannel", "PySide6.QtXml", "PySide6.QtCharts",
+    "PySide6.QtDataVisualization", "PySide6.QtScxml", "PySide6.QtStateMachine",
+    "PySide6.QtRemoteObjects",
 ]
+if HAS_QT:
+    # Qt Studio uses libmpv + FFmpeg + PIL instead of legacy OpenCV (~125 MB saved)
+    EXCLUDES += ["cv2"]
 
 a = Analysis(
     [str(ROOT / "main.py")],
@@ -149,8 +161,15 @@ a = Analysis(
     # enforces this.
     module_collection_mode={"edge_tts": "py", "edge_playback": "py", "mpv": "py"},
     noarchive=False,
-    optimize=0,
+    optimize=1,
 )
+# Strip redundant/unused Qt QML/PDF/translation assets & heavy AVIF plugin to keep EXE/Setup compact
+_BLOAT_RE = re.compile(
+    r"(?:^|[/\\])(?:PySide6[/\\](?:qml|translations)|Qt6(?:Qml|Quick|Pdf)|Qt(?:Qml|Quick|Pdf)|_avif\.cp)",
+    re.IGNORECASE,
+)
+a.binaries = [x for x in a.binaries if not _BLOAT_RE.search(x[0]) and not _BLOAT_RE.search(x[1])]
+a.datas = [x for x in a.datas if not _BLOAT_RE.search(x[0]) and not _BLOAT_RE.search(x[1])]
 if FFMPEG_CLI.is_file():
     # PyInstaller's own imageio-ffmpeg hook collects its binary too; ours replaces it
     imageio_bin = re.compile(r"imageio_ffmpeg[/\\]binaries[/\\]ffmpeg")

@@ -79,7 +79,7 @@ def _apply_window_branding(win: QMainWindow) -> None:
             icon.addFile(str(fpath))
     if not icon.isNull():
         win.setWindowIcon(icon)
-        app = QGuiApplication.instance()
+        app = QGuiApplication.instance() if hasattr(QGuiApplication, "instance") else None
         if app is not None:
             app.setWindowIcon(icon)
     if sys.platform == "win32" and QGuiApplication.platformName() not in ("offscreen", "minimal"):

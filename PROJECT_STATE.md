@@ -71,6 +71,15 @@ ISCC.exe /DAppVersion=1.0.0 packaging\windows\AIVideoStudio.iss
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-14 — Desktop Setup Deployment (`102.20 MB`), Full Feature Test & Branding Guard Fix
+- **Completed:**
+  - Fixed `_apply_window_branding` in `src/ui_qt/editor_window.py` (`hasattr(QGuiApplication, "instance")`) so `test_help_menu_on_macos_only` passes cleanly.
+  - Rebuilt slimmed PyInstaller EXE (`dist\AIVideoStudio\`, `331.84 MB`), compiled Inno Setup 6 (`dist\AIVideoStudio-Setup-1.0.0-x64.exe`, `102.20 MB`), and deployed `AIVideoStudio_Setup.exe` (`102.20 MB`, `Ver=1.0.0`) to Desktop and repo root.
+- **Verified Tests & Live Feature Checks (Zero Features Lost):**
+  - Full repository suite (`python -m pytest tests -q`): **`735 passed, 6 skipped`** (0 failures).
+  - Live feature verification: `EditorWindow` all panels (`media`, `script`, `ai`, `voice`, `edit`, `export`, `settings`), live FFmpeg `probe_video` (`55.57s` on `dbfree.mp4`), numpy `peaks_from_pcm` (`200` peaks), and live Edge Neural TTS (`piseth` `359,502` bytes, `sreymom` `368,718` bytes, `authentic=True`).
+  - Frozen `dist\AIVideoStudio\AIVideoStudio.exe --smoke-test` (`exit 0`) & `packaging/make_notices.py --check` (`59 components`).
+
 ### 2026-12-14 — Bilingual (Khmer + English) Goal Support, All-Tone Sync & Slimmed EXE Bundle
 - **Completed:**
   - Upgraded `src/utils/prompt_planner.py` (`extract_explicit_timestamp_cues`, `deduplicate_and_clean_goal`, `heuristic_prompt_plan`, `plan_smart_prompt`, `build_smart_prompt_parser_messages`) to support **English, Khmer, and Mixed Khmer+English** prompts, English seconds shorthand (`0s-15s`, `15s to 45s`, `45s-end`), casual English/Khmer typo repair, English `First... then... finally...` ordering, and tone-aware planning across all 6 tones.

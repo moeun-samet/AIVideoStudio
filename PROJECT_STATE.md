@@ -71,6 +71,12 @@ ISCC.exe /DAppVersion=1.0.0 packaging\windows\AIVideoStudio.iss
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-15 — Production Release Deploy (`AIVideoStudio.exe` + `AIVideoStudio_Setup.exe`)
+- **Completed & Deployed:**
+  - Ran clean release build (`packaging/make_notices.py --check` -> `59` components, `PyInstaller` onedir `packaging/AIVideoStudio.spec`, secret leak scan on `dist/`, `Inno Setup 6` `packaging/windows/AIVideoStudio.iss`).
+  - Deployed [`AIVideoStudio_Setup.exe`](file:///C:/Users/SAMET/Desktop/AIVideoStudio_Setup.exe) (`102.22 MB`, SHA-256 `HASH_MATCH=True`) to Desktop and repo root (`D:\project_pos\tools\suport\AIVideoStudio_Setup.exe`), with portable/unpacked bundle `dist\AIVideoStudio\AIVideoStudio.exe` (`17.45 MB`, `dist\AIVideoStudio\` total `331.84 MB`).
+- **Verified Checks:** `FROZEN_SMOKE_EXIT=0` (`build\smoke_deploy.json`) and zero leaked secrets in `dist\`.
+
 ### 2026-12-14 — Desktop Setup Deployment (`102.20 MB`), Full Feature Test & Branding Guard Fix
 - **Completed:**
   - Fixed `_apply_window_branding` in `src/ui_qt/editor_window.py` (`hasattr(QGuiApplication, "instance")`) so `test_help_menu_on_macos_only` passes cleanly.

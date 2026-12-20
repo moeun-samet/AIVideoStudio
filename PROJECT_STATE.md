@@ -93,7 +93,13 @@ python build_exe.py
   - Autosave: `project_store.Autosaver` ticked by a 1 s timer writes `project.autosave.json` after 5 s of unsaved changes (saves still happen 400 ms after each edit; this covers failed saves and crashes). `EditorDocument.dirty` added.
   - New `src/ui_qt/dialogs/recovery.py`: on open, an autosave newer than `project.json` offers Restore (one undo step, then saved) or Discard.
   - Tests: new `tests/test_qt_toasts_recovery.py` (10); `test_qt_shell`/`test_qt_snapping` now check error toasts. Full suite: 787 passed.
-- **Next:** P2-5 markers, In/Out, multi-select, marquee, copy/paste; then P2-6 to P2-9.
+  - Follow-up fix on the same branch: the macOS CI smoke run segfaulted intermittently after the app tests that open and close a window at once (reproduced locally about 1 in 3 runs). The recovery check's single-shot timer now has the window as its context, and toasts report their own dismissal instead of a Python lambda on `destroyed`; 6 clean runs after.
+- **Completed (P2-5a, branch `feat/p2-5a-markers-in-out`, stacked on P2-4):** P2-5 is split in two PRs.
+  - `src/core/timeline.py`: `toggle_marker`, `remove_marker`, `set_in_point`, `set_out_point` (In/Out stay ordered).
+  - Timeline: markers draw an 8 px accent triangle on the ruler and a 1 px accent line through the tracks (`items.MarkerLineItem`); the In/Out range is accent at 15% over the ruler. Markers were already snap targets (P2-2).
+  - Editor keys: M toggles a marker at the playhead, I / O set In / Out (pressed again on the same spot, cleared), and S, Delete, Shift+Delete are now bound (they were in the registry but had no handler, so Delete did nothing). The Delete keys act on the selection only.
+  - Tests: new `tests/test_qt_markers_in_out.py` (6); `test_qt_shortcuts` uses `regenerate` as its unbound example. Full suite: 793 passed.
+- **Next:** P2-5b multi-select, marquee, multi-select inspector, copy/paste; then P2-6 to P2-9.
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

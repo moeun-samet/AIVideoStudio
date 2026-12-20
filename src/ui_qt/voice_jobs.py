@@ -59,6 +59,7 @@ class VoiceJobs(QObject):
         self.queue = queue
         self._owners: Dict[str, Set[str]] = {}     # take hash -> segment ids (live jobs)
         self._progress: Dict[str, float] = {}      # take hash -> 0..1 (live jobs)
+        self._dropped: Set[str] = set()            # cancelled by the user, events still due
         self.batch_total = 0
         self.batch_done = 0
         self._closed = False
@@ -79,6 +80,7 @@ class VoiceJobs(QObject):
         h = takes.spec_hash(req.spec)
         if h in project.takes and (project_dir is None or (Path(project_dir) / takes.take_rel_path(h)).is_file()):
             return None
+        self._dropped.discard(h)                   # wanted again: its events count
         new_job = h not in self._owners
         self._owners.setdefault(h, set()).add(segment_id)
         self._progress.setdefault(h, QUEUED_PROGRESS)
@@ -92,6 +94,35 @@ class VoiceJobs(QObject):
         """Stop what has not started; running takes finish (they are valid audio)."""
         n = self.queue.cancel_all()
         return n
+
+    def cancel_segments(self, segment_ids) -> int:
+        """The user cancelled these segments' voices (the toast's "បោះបង់", P3-3): they stop
+        generating at once. A job nobody else wants is dropped, or told to stop when it is
+        running; if it still finishes, its file stays cached but is not attached."""
+        wanted = set(segment_ids)
+        n = 0
+        for h, owners in list(self._owners.items()):
+            mine = owners & wanted
+            if not mine:
+                continue
+            for sid in mine:
+                owners.discard(sid)
+                self.queue.cancel(owner=sid, take_hash=h, stop_running=True)
+            if not owners:
+                self._owners.pop(h, None)
+                self._progress.pop(h, None)
+                self._dropped.add(h)
+                self.batch_total = max(self.batch_done, self.batch_total - 1)
+            n += 1
+        if n:
+            self.changed.emit()
+        return n
+
+    def segment_progress(self, segment_id: str) -> Optional[float]:
+        for h, owners in self._owners.items():
+            if segment_id in owners:
+                return self._progress.get(h, QUEUED_PROGRESS)
+        return None
 
     def shutdown(self) -> None:
         if self._closed:
@@ -135,6 +166,10 @@ class VoiceJobs(QObject):
         if self._closed:
             return
         h = ev.take_hash
+        if h in self._dropped and h not in self._owners:
+            if ev.kind in ("done", "failed", "cancelled"):
+                self._dropped.discard(h)
+            return
         if ev.kind == "started":
             self._progress[h] = max(self._progress.get(h, 0.0), STARTED_PROGRESS)
         elif ev.kind == "progress":

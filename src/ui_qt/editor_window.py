@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBo
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from src.__version__ import APP_NAME
+from src.core import segment_status as ss
 from src.core import timecode, timeline
 from src.core.logger import app_logger
 from src.core.media_info import fingerprint as media_fingerprint
@@ -199,6 +200,7 @@ def _notify_windows_shell_file(path: str) -> None:
 
 EXPORT_BLOCKED_TEXT = "រកមិនឃើញវីដេអូដើម។ សូមរកឯកសារវិញ (Relink) មុននឹងនាំចេញ។"
 RELINK_FAILED_TEXT = "រកឯកសារវិញមិនបាន (Relink failed)"
+CANCEL_VOICE_TEXT = "បោះបង់"
 
 def _sizes(value, count: int, default):
     if isinstance(value, list) and len(value) == count and all(isinstance(v, int) and v >= 0 for v in value):
@@ -379,6 +381,8 @@ class EditorWindow(QMainWindow):
                                                            label="ពេលវេលា (Timing)"))
         si.playRequested.connect(self._preview_segment)
         si.regenerateRequested.connect(self._regenerate_segment)
+        si.cancelRequested.connect(lambda sid: self._cancel_voices([sid]))
+        self.timeline.toolbar.generateAllRequested.connect(self._generate_all_voices)
         si.leaveRequested.connect(self._leave_segment_edit)
         self.ai_panel.goalChanged.connect(self._set_goal)
         self.ai_panel.toneChanged.connect(self._set_tone)
@@ -608,6 +612,7 @@ class EditorWindow(QMainWindow):
         self.timeline.set_project(p)
         self.script_panel.update_project(p, self.timeline.lanes.model.voice)
         self._sync_inspector()
+        self._update_voice_status()
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.set_time(self.timeline.lanes.playhead_us, length)
         self.preview.transport.set_enabled(self.doc.has_media, can_play=self.player is not None)
@@ -653,6 +658,7 @@ class EditorWindow(QMainWindow):
         sc.on("frame_step", lambda k: self.step_frames(-1 if k == "Left" else 1))
         sc.on("second_step", lambda k: self.step_us(-1_000_000 if k == "Shift+Left" else 1_000_000))
         sc.on("search", lambda _k: self.open_script_search())
+        sc.on("regenerate", lambda _k: self._regenerate_selection())
 
     def _build_menu(self) -> None:
         """macOS: a native Help menu (About also goes to the app menu). Elsewhere a menu bar
@@ -1276,18 +1282,46 @@ class EditorWindow(QMainWindow):
         if sid is not None and self.inspector_stack.currentWidget() is self.segment_inspector:
             view = next((v for v in self.timeline.lanes.model.voice if v.segment == sid), None)
             self.segment_inspector.update_segment(self.doc.project, sid, view)
-        done, total = vj.counts()
-        if vj.busy:
-            numbers = {s.id: i for i, s in enumerate(self.doc.project.segments, 1)}
+        self._update_voice_status()
+        self._show_gen_progress()
+        self._maybe_end_generation()
+
+    def voice_status_text(self) -> str:
+        """The timeline toolbar's voice status (designs editor-02/03/05):
+        while a script is generated "សំឡេង 4/14 រួចរាល់ · កំពុងផលិត #5, #6"; otherwise
+        "កំពុងផលិត #3 ឡើងវិញ · 3 ឃ្លាត្រូវការសំឡេង", or just the count of segments that need a
+        voice."""
+        p = self.doc.project
+        vj = self.voice_jobs
+        numbers = {s.id: i for i, s in enumerate(p.segments, 1)}
+        queued = set()
+        running: List[int] = []
+        if vj is not None:
+            queued = {sid for sid in vj.progress()}
             running = sorted(numbers[s] for s in vj.running_segments() if s in numbers)
+        need = [sid for sid in ss.needs_voice(p) if sid not in queued]
+        need_text = f"{len(need)} ឃ្លាត្រូវការសំឡេង" if need else ""
+        if self._gen is not None and vj is not None:
+            done, total = vj.counts()
             text = f"សំឡេង {done}/{total} រួចរាល់"
             if running:
                 text += " · កំពុងផលិត " + ", ".join(f"#{n}" for n in running[:3])
+            return text
+        if running:
+            text = "កំពុងផលិត " + ", ".join(f"#{n}" for n in running[:3]) + " ឡើងវិញ"
+            return f"{text} · {need_text}" if need_text else text
+        return need_text
+
+    def _update_voice_status(self) -> None:
+        """Toolbar status and Generate all. Set only when it changes, so a note the editor
+        just wrote there (Copy, Split) is not wiped by an unrelated refresh."""
+        text = self.voice_status_text()
+        need = bool(self.voice_jobs is not None and
+                    [s for s in ss.needs_voice(self.doc.project) if s not in self.voice_jobs.progress()])
+        self.timeline.toolbar.generate_all.setVisible(need and self._gen is None)
+        if text != getattr(self, "_voice_status", None):
+            self._voice_status = text
             self.timeline.toolbar.set_status(text)
-        elif total:
-            self.timeline.toolbar.set_status(f"សំឡេង {done}/{total} រួចរាល់")
-        self._show_gen_progress()
-        self._maybe_end_generation()
 
     def _cancel_active_task(self) -> None:
         if self._gen is not None:
@@ -1453,20 +1487,58 @@ class EditorWindow(QMainWindow):
         self.script_panel.open_search()
 
     def _regenerate_segment(self, sid: str) -> None:
-        """Regenerate: the segment's voice goes to the front of the queue (P3-3 adds the
-        progress button and cancel)."""
+        self._queue_voices([sid], now=True)
+
+    def _regenerate_selection(self) -> None:
+        """R: the selected segments' voices, at the front of the queue."""
+        p = self.doc.project
+        ids = timeline.selection_segments(p, list(self.timeline.lanes.selection))
+        if not ids and self.script_panel.selected_id:
+            ids = [self.script_panel.selected_id]
+        if ids:
+            self._queue_voices(ids, now=True)
+
+    def _generate_all_voices(self) -> None:
+        """"ផលិតទាំងអស់ (Generate all)": every draft, stale or failed segment."""
+        ids = ss.needs_voice(self.doc.project)
+        if ids:
+            self._queue_voices(ids, now=False)
+
+    def _queue_voices(self, ids: List[str], now: bool) -> List[str]:
+        """Queue voices (NOW for a regenerate, NORMAL for Generate all) and show the toast
+        with "បោះបង់": cancelling stops only these segments."""
         if self.voice_jobs is None:
             self._schedule_edge_tts_prefetch()
-            return
-        from src.ui_qt.voice_jobs import NOW
+            return []
+        from src.ui_qt.voice_jobs import NORMAL, NOW
+        p = self.doc.project
+        failed = [sid for sid in ids if p.segment_by_id(sid).last_error]
+        if failed:
+            self.doc.apply_system(timeline.set_segment_error, failed, None)
         try:
             project_dir = self.project_dir()
         except Exception:
             project_dir = None
-        if self.doc.project.segment_by_id(sid).last_error:
-            self.doc.apply_system(timeline.set_segment_error, [sid], None)
-        if self.voice_jobs.submit(self.doc.project, project_dir, sid, priority=NOW) is None:
-            self._message("info", "សំឡេងឃ្លានេះរួចរាល់ហើយ។")
+        if not self.voice_jobs.busy:
+            self.voice_jobs.reset_batch()
+        queued = [sid for sid in ids
+                  if self.voice_jobs.submit(self.doc.project, project_dir, sid, priority=NOW if now else NORMAL)]
+        if not queued:
+            if len(ids) == 1:
+                self._message("info", "សំឡេងឃ្លានេះរួចរាល់ហើយ។")
+            return []
+        numbers = {s.id: i for i, s in enumerate(self.doc.project.segments, 1)}
+        if len(queued) == 1:
+            text = f"កំពុងផលិតសំឡេងឃ្លា #{numbers.get(queued[0], '?')} ឡើងវិញ… ឃ្លាផ្សេងមិនប៉ះពាល់"
+        else:
+            text = f"កំពុងផលិតសំឡេង {len(queued)} ឃ្លា…"
+        self.toasts.show(text, toasts.INFO, CANCEL_VOICE_TEXT, lambda: self._cancel_voices(queued))
+        return queued
+
+    def _cancel_voices(self, ids: List[str]) -> None:
+        if self.voice_jobs is not None and self.voice_jobs.cancel_segments(ids):
+            self.timeline.toolbar.set_status("បានបោះបង់ការផលិតសំឡេង")
+            self._voice_status = None
 
     def _set_inspector_visible(self, visible: bool) -> None:
         stack = self.inspector_stack

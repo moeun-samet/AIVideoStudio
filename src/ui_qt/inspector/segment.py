@@ -45,6 +45,8 @@ SPEED_LABEL = "ល្បឿន (Speed)"
 TIMING_LABEL = "ពេលសំឡេងវែងជាងចន្លោះ (Timing)"
 START_LABEL, END_LABEL, AUDIO_LABEL = "ចាប់ផ្តើម", "បញ្ចប់", "សំឡេង"
 REGENERATE_TEXT = "ផលិតសំឡេងឡើងវិញ (Regenerate)"
+STALE_HINT = "អត្ថបទបានកែ · សំឡេងចាស់ត្រូវផលិតឡើងវិញ"
+CANCEL_TIP = "ចុចដើម្បីបោះបង់ (Cancel)"
 GENERATE_TEXT = "ផលិតសំឡេង (Generate)"
 DEFAULT_VOICE_TEXT = "លំនាំដើមគម្រោង (Project default)"
 NO_VALUE = "—"
@@ -52,6 +54,14 @@ NO_VALUE = "—"
 
 def segment_title(number: int) -> str:
     return f"ឃ្លា #{number} (Segment)"
+
+
+def generating_title(progress: Optional[float]) -> str:
+    return f"កំពុងផលិត {round(max(0.0, min(1.0, progress or 0.0)) * 100)}%"
+
+
+def regenerating_text(progress: Optional[float]) -> str:
+    return f"កំពុងផលិតឡើងវិញ… {round(max(0.0, min(1.0, progress or 0.0)) * 100)}%"
 
 
 def seconds_text(us: Optional[int]) -> str:
@@ -88,6 +98,7 @@ class SegmentInspector(Panel):
     policyChosen = Signal(str, str)
     playRequested = Signal(str)
     regenerateRequested = Signal(str)
+    cancelRequested = Signal(str)         # the progress button clicked while generating
     leaveRequested = Signal()             # Esc in the text
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -117,6 +128,17 @@ class SegmentInspector(Panel):
         self.text_edit.edited.connect(self._on_text)
         self.text_edit.installEventFilter(self)
         lay.addWidget(self.text_edit)
+        self.stale_hint = QWidget()
+        hl = QHBoxLayout(self.stale_hint)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(8)
+        self.stale_dot = QFrame()
+        self.stale_dot.setFixedSize(6, 6)
+        hl.addWidget(self.stale_dot)
+        self.stale_text = W.label(STALE_HINT, tokens.TYPE_SIZE["meta"], 400, "status.stale.fg")
+        hl.addWidget(self.stale_text, 1)
+        self.stale_hint.hide()
+        lay.addWidget(self.stale_hint)
 
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
@@ -169,9 +191,9 @@ class SegmentInspector(Panel):
         self.play = W.icon_button("play", "ស្តាប់ឃ្លានេះ (Play segment)", size=BUTTON_H, icon_px=12,
                                   color="text.primary")
         self.play.clicked.connect(lambda: self.segment_id and self.playRequested.emit(self.segment_id))
-        self.regenerate = W.primary_button(REGENERATE_TEXT, height=BUTTON_H)
+        self.regenerate = W.ProgressButton(REGENERATE_TEXT, height=BUTTON_H)
         self.regenerate.setObjectName("RegenerateButton")
-        self.regenerate.clicked.connect(lambda: self.segment_id and self.regenerateRequested.emit(self.segment_id))
+        self.regenerate.clicked.connect(self._on_regenerate)
         actions.addWidget(self.play)
         actions.addWidget(self.regenerate, 1)
         lay.addLayout(actions)
@@ -185,11 +207,10 @@ class SegmentInspector(Panel):
                                 f" {C('border.default')}; border-radius: {tokens.RADIUS['control']}px; }}"
                                 f"QToolButton:hover {{ background: {C('bg.hover')}; }}")
         self.play.setIcon(icons.icon("play", C("text.primary"), 12, disabled_color=C("text.disabled")))
-        self.regenerate.setStyleSheet(
-            f"#RegenerateButton {{ background: {C('bg.active')}; color: #FFFFFF; border: none;"
-            f" border-radius: {tokens.RADIUS['control']}px; font-weight: 600; padding: 0 12px; }}"
-            f"#RegenerateButton:hover {{ background: {C('bg.hover')}; }}"
-            f"#RegenerateButton:disabled {{ color: {C('text.disabled')}; }}")
+        self.regenerate.setStyleSheet("#RegenerateButton { border: none; background: transparent; }")
+        self.regenerate.update()
+        if hasattr(self, "stale_dot"):
+            self.stale_dot.setStyleSheet(f"background: {C('status.stale.border')}; border-radius: 3px;")
         for t in (getattr(self, "start_tile", None), getattr(self, "end_tile", None), getattr(self, "audio_tile", None)):
             if t is not None:
                 t.retheme()
@@ -212,6 +233,14 @@ class SegmentInspector(Panel):
         self.speed_value.setText(f"{value / 100:.2f}×")
         if not self._syncing and self.segment_id:
             self.speedChanged.emit(self.segment_id, value / 100.0)
+
+    def _on_regenerate(self) -> None:
+        if not self.segment_id:
+            return
+        if self.status == GENERATING:
+            self.cancelRequested.emit(self.segment_id)
+        else:
+            self.regenerateRequested.emit(self.segment_id)
 
     def begin_edit(self) -> None:
         """Enter on the segment: the caret goes to the end of its text."""
@@ -259,7 +288,9 @@ class SegmentInspector(Panel):
         self.segment_id = segment_id
         self.status = status
         self.header.title.setText(segment_title(number))
-        self.pill.setText(STATUS_TITLE.get(status, STATUS_TITLE[ss.DRAFT]))
+        progress = view.progress if view is not None else None
+        self.pill.setText(generating_title(progress) if status == GENERATING
+                          else STATUS_TITLE.get(status, STATUS_TITLE[ss.DRAFT]))
         self.pill.set_kind("error" if status == OVERFLOW else status)
 
         voice_clip = next((c for c in p.timeline.voice.clips if c.segment == segment_id), None)
@@ -283,10 +314,20 @@ class SegmentInspector(Panel):
             self._syncing = False
         self.start_tile.set_value(timecode.format_cc(start, always_cc=True) if start is not None else NO_VALUE)
         self.end_tile.set_value(timecode.format_cc(end, always_cc=True) if end is not None else NO_VALUE)
-        self.audio_tile.set_value(seconds_text(take.duration_us) if take is not None else NO_VALUE)
+        heard = take is not None and status in (ss.READY, OVERFLOW)
+        self.audio_tile.set_value(seconds_text(take.duration_us) if heard else NO_VALUE)
+        # the stale hint: the text (or voice) changed since the take was made; also while the
+        # new take is being made over an old one
+        self.stale_hint.setVisible(status == ss.STALE or (status == GENERATING and voice_clip is not None
+                                                          and voice_clip.take is not None))
         for w in (self.text_edit, self.voice, self.speed, self.policy):
             w.setEnabled(not locked)
-        self.regenerate.setText(GENERATE_TEXT if status == ss.DRAFT else REGENERATE_TEXT)
-        self.regenerate.setEnabled(bool(seg.text.strip()) and status != GENERATING and not locked)
+        if status == GENERATING:
+            self.regenerate.set_progress(progress or 0.0, regenerating_text(progress))
+            self.regenerate.setToolTip(CANCEL_TIP)
+        else:
+            self.regenerate.set_idle(GENERATE_TEXT if status == ss.DRAFT else REGENERATE_TEXT)
+            self.regenerate.setToolTip("R")
+        self.regenerate.setEnabled(bool(seg.text.strip()) and not locked)
         self.play.setEnabled(bool(seg.text.strip()))
         return True

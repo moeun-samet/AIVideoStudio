@@ -21,6 +21,7 @@ class TimelineToolbar(QFrame):
     snapToggled = Signal(bool)
     toolTriggered = Signal(str)
     generateAllRequested = Signal()
+    issuesRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -71,6 +72,11 @@ class TimelineToolbar(QFrame):
         zoom.addWidget(self.in_icon)
         lay.addLayout(zoom)
         lay.addStretch(1)
+        from src.ui_qt.issues import IssuesButton
+        self.issues = IssuesButton()
+        self.issues.clicked.connect(self.issuesRequested)
+        lay.addWidget(self.issues)
+        lay.addSpacing(8)
         self.status = W.elided_label("", tokens.TYPE_SIZE["body"], 400, "status.stale.fg")
         self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(self.status, 1)
@@ -90,6 +96,7 @@ class TimelineToolbar(QFrame):
         self.status.set_full_text(text)
 
     def retheme(self) -> None:
+        self.issues.retheme()
         self.setStyleSheet(f"#TimelineToolbar {{ background: {C('bg.surface')}; border: none;"
                            f" border-bottom: 1px solid {C('border.default')}; }}")
         self.snap.setIcon(icons.icon("snap", C("accent.soft.fg"), 14))

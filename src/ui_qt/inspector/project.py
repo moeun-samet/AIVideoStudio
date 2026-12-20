@@ -2,7 +2,7 @@
 original audio, the 2x2 segment-status tiles and a hint."""
 from typing import Dict, Optional
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from src.core import segment_status, timecode, timeline
@@ -59,6 +59,7 @@ class InfoRow(QWidget):
 
 class ProjectInspector(Panel):
     goalChanged = Signal(str)
+    issuesRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("គម្រោង (Project)", "", parent)
@@ -103,6 +104,10 @@ class ProjectInspector(Panel):
             tile = W.StatTile(caption, "0", color)
             grid.addWidget(tile, i // 2, i % 2)
             self.tiles[key] = tile
+            if key == segment_status.ERROR:              # the Issues popover (P3-4)
+                tile.setCursor(Qt.CursorShape.PointingHandCursor)
+                tile.setToolTip("បញ្ហា (Issues)")
+                tile.installEventFilter(self)
         lay.addLayout(grid)
         self.hint = W.label(HINT, tokens.TYPE_SIZE["body"], 400, "text.secondary")
         self.hint.setWordWrap(True)
@@ -110,6 +115,12 @@ class ProjectInspector(Panel):
         lay.addStretch(1)
         scroll.setWidget(content)
         outer.addWidget(scroll)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.tiles.get(segment_status.ERROR) and event.type() == QEvent.Type.MouseButtonRelease:
+            self.issuesRequested.emit()
+            return True
+        return super().eventFilter(obj, event)
 
     def _on_goal_edited(self, text: str) -> None:
         if not self._syncing:

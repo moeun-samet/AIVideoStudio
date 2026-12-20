@@ -47,6 +47,10 @@ START_LABEL, END_LABEL, AUDIO_LABEL = "ចាប់ផ្តើម", "បញ្�
 REGENERATE_TEXT = "ផលិតសំឡេងឡើងវិញ (Regenerate)"
 STALE_HINT = "អត្ថបទបានកែ · សំឡេងចាស់ត្រូវផលិតឡើងវិញ"
 CANCEL_TIP = "ចុចដើម្បីបោះបង់ (Cancel)"
+
+
+def overflow_hint(over_us: int) -> str:
+    return f"សំឡេងវែងជាងចន្លោះ +{over_us / 1_000_000:.1f}s · សាក Push next ឬ Allow overlap"
 GENERATE_TEXT = "ផលិតសំឡេង (Generate)"
 DEFAULT_VOICE_TEXT = "លំនាំដើមគម្រោង (Project default)"
 NO_VALUE = "—"
@@ -185,6 +189,10 @@ class SegmentInspector(Panel):
         self.policy.changed.connect(lambda v: None if self._syncing or not self.segment_id
                                     else self.policyChosen.emit(self.segment_id, v))
         lay.addWidget(self.policy)
+        self.overflow_hint = W.label("", tokens.TYPE_SIZE["meta"], 400, "status.error.fg")
+        self.overflow_hint.setWordWrap(True)
+        self.overflow_hint.hide()
+        lay.addWidget(self.overflow_hint)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
@@ -314,6 +322,10 @@ class SegmentInspector(Panel):
             self._syncing = False
         self.start_tile.set_value(timecode.format_cc(start, always_cc=True) if start is not None else NO_VALUE)
         self.end_tile.set_value(timecode.format_cc(end, always_cc=True) if end is not None else NO_VALUE)
+        over = (view.tail_end_us - view.end_us) if (view is not None and status == OVERFLOW
+                                                    and view.tail_end_us is not None) else 0
+        self.overflow_hint.setText(overflow_hint(over) if over > 0 else "")
+        self.overflow_hint.setVisible(over > 0)
         heard = take is not None and status in (ss.READY, OVERFLOW)
         self.audio_tile.set_value(seconds_text(take.duration_us) if heard else NO_VALUE)
         # the stale hint: the text (or voice) changed since the take was made; also while the

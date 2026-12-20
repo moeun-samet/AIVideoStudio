@@ -68,6 +68,19 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P3-4 timing policies + overflow, Issues popover
+- **Completed (P3-4, branch `feat/p3-4-timing-issues`, stacked on P3-3):** the layout policies were already in `narration_mixer.layout` (P0-9: fit, push, overlap, with overflow), and the striped tail in the clip items (P2-1). This task adds the UI.
+  - New `src/ui_qt/issues.py`:
+    - `issues_for(p, voices)` lists error and overflow segments in script order.
+    - `IssuesPopover`: a popup with the title "បញ្ហា (Issues) · N". Rows read "#6 · 00:58 · លើសពេល · +2.3s" plus the Khmer text; an error's tooltip is the error message. A row click emits `segmentChosen`. It shows an empty note when there are no issues.
+    - `IssuesButton` ("N បញ្ហា", error colours, hidden at 0).
+  - Rows are `QFrame`s, because the app QSS caps `QPushButton` heights.
+  - The timeline toolbar gets the issues button (`issuesRequested`). The Project inspector's "បញ្ហា (Error/Overflow)" tile is clickable (`issuesRequested`). That inspector stays hidden under show-on-selection, so the toolbar button is the reachable entry.
+  - Editor: `open_issues(anchor)`; `_go_to_issue` selects the clip and seeks. The issue count refreshes with each project change.
+  - `SegmentInspector`: the overflow hint "សំឡេងវែងជាងចន្លោះ +N.Ns · សាក Push next ឬ Allow overlap" (error fg) shows under the timing control.
+  - Tests: new `tests/test_qt_timing_issues.py` (10). They cover fit overflow + tail + hint, push clearing overflow and shifting the next take, overlap running into the next slot at tempo 1, undo, the popover open/select, errors joining the list, and the empty state. Full suite 884 passed locally.
+- **Next:** P3-5 (narration preview mixing: regenerated audio heard without a playhead jump; preview ducking matches export).
+
 ### 2026-12-20 — P3-3 status machine + queue UI
 - **Completed (P3-3, branch `feat/p3-3-status-queue`, stacked on P3-2):** design `editor-05`.
   - `src/core/segment_status.needs_voice(p)`: segments with text that are draft, stale or error.

@@ -68,6 +68,26 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P5-4 hardening and performance budgets
+- **Completed (P5-4, branch `feat/p5-4-perf`, stacked on P5-3):**
+  - **B5 open time:**
+    - `EditorWindow.__init__` builds its widgets top-down (stylesheet and central widget first, every container attached before its children). Bottom-up construction re-resolved stylesheets for the whole subtree on each reparent.
+    - Preview cues are built lazily (`_cues()`): only when the drag box shows or no mpv draws the subtitles.
+    - `segment_status.statuses(p)` computes all statuses in one O(n) pass, used by the timeline model, `status_counts` and `needs_voice`.
+    - `takes.spec_hash` is memoised (`TakeSpec` is frozen).
+  - **Per-edit refresh:** `subtitle_renderer.laid_out(p)` copies only the subtitle clips instead of deep-copying the whole project. Used by `preview_cues`, `preview_lines` and `export_srt_lines`.
+  - **Hardening:** `bridge._Job` ignores the "Signal source has been deleted" RuntimeError when a pool job finishes after its relay or the app is gone.
+- **Measured (macOS M-series, offscreen, 500 segments / 100 clips):**
+  - EditorWindow went from ~1.3 s to 0.63-0.69 s; launch total from ~1.5 s to 0.80-0.94 s (**B5 open: met**).
+  - Edit refresh went from ~100 ms to ~74 ms (most of what is left is the undo stack's `Project.copy`).
+  - 4-min 1080p export with 8 pieces and gaps: VideoToolbox 38 s (0.15x realtime), CPU 23 s (0.09x) (**B5 export: met**).
+  - B2 Edge regenerate (20-word Khmer, 10 runs): median 4-7.5 s. Almost all of it is the Edge WebSocket fetch (3-8 s); the local leveling takes 0.04 s. **Not met on this network**; only streaming playback during the fetch could improve it.
+  - B1 was measured in P1-5b (45 seeks/s on the Mac; the Windows laptop measurement is still open). B3/B4 are covered by tests.
+- **Files:** `src/ui_qt/editor_window.py`, `src/ui_qt/bridge.py`, `src/ui_qt/timeline/model.py`, `src/core/segment_status.py`, `src/core/takes.py`, `src/services/subtitle_renderer.py`; new `tests/test_qt_perf_open.py` (statuses equal `base_status`, memoised hash, `laid_out` leaves the project alone and matches a deep copy, cues built only when drawn, a job outliving its relay).
+- **Note:** a new Qt test that builds an `EditorWindow` must import `tmp_prefs` from `tests/test_qt_timeline.py`. Without it, the window reads (and on close writes) the real `editor_prefs.json`, and a saved theme leaks into `test_qt_theme`.
+- **Tests:** test_qt_perf_open 7 passed. Full suite 1006 passed (macOS, offscreen).
+- **Next:** P5-5 parity checklist and cut-over.
+
 ### 2026-12-20 — P5-3 quick preview (540p ultrafast) and the In/Out export range
 - **Completed (P5-3, branch `feat/p5-3-range-preview`, stacked on P5-2):**
   - **In/Out range:**

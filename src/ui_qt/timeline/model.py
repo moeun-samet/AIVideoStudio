@@ -131,11 +131,9 @@ def build(p: Optional[Project], progress: Optional[Dict[str, float]] = None) -> 
 
     placed = {pl.clip_id: pl for pl in narration_mixer.layout(p, length_us=length or None)}
     voices: List[VoiceView] = []
+    statuses = ss.statuses(p)
     for c in sorted(p.timeline.voice.clips, key=lambda c: c.start_us):
-        try:
-            status = ss.base_status(p, c.segment)
-        except Exception:
-            status = ss.DRAFT
+        status = statuses.get(c.segment, ss.DRAFT)
         pl = placed.get(c.id)
         tail = None
         audio_start, tempo = None, 1.0

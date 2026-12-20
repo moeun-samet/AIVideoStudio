@@ -106,7 +106,15 @@ python build_exe.py
   - Editor: multi inspector in the inspector stack while 2+ clips are selected; Delete / Shift+Delete on a selection; Copy (Ctrl/Cmd+C, status line) and Paste (Ctrl/Cmd+V at the playhead, pasted clips selected, toast with Undo; refused paste shows an error toast). `shortcuts.py`: `copy`, `paste`, and `TEXT_EDIT_KEYS` so Copy / Paste / Cut / Select All stay with a focused text field.
   - Tests: new `tests/test_qt_multiselect.py` (10). Full suite 803 passed locally. PRs #43 (P2-4) and #44 (P2-5a) merged on green.
 - **Completed (P2-6, branch `feat/p2-6-edl-preview`, stacked on P2-5b):** the EDL preview was already built in P1-5 (`src/ui_qt/player/edl.py`: inline `edl://` of the video track, proxy when current, black/silent lavfi filler for gaps; `PlayerController.set_source` reloads at the playhead, or after `RELOAD_IDLE_MS = 250` of edit idle while playing). P2-6 checks it through the editor (T-Q10). New `tests/test_qt_preview_edl.py` (4): paused split + delete loads the cut at once at the playhead, undo reloads, a plain delete leaves filler; playing edits reload within 300 ms of the last edit at the current position; ripple delete shortens the preview. No code change was needed.
-- **Next:** P2-7 track headers, original volume + Duck in the preview (the mpv controller has no `set_muted` / `set_volume` yet, so orig-audio mute only reaches the Qt fallback player; a hidden video track is not yet filler in the EDL); P2-8 relink banner + dialog; P2-9 performance pass.
+- **Completed (P2-7, branch `feat/p2-7-track-headers`, stacked on P2-6):** track headers and the original audio, reflected in the preview.
+  - `player/controller.py`: `set_muted` and `set_volume` for mpv (the track gain is linear as in export; mpv's volume is cubic, so `100 * gain ** (1/3)` is sent, only when it changes). Before, orig-audio mute and volume only reached the QtMultimedia fallback.
+  - `player/view.py` (MpvView) and `qt_player.py` (QtVideoView): `set_hidden`, which paints black while the sound goes on. The editor's `_apply_track_flags_to_preview` sets it from the video track's Hide.
+  - The video track has no `muted` in the schema: its header Mute now toggles and shows the original-audio Mute (it was silently dropped before).
+  - Lanes: clips on a hidden track draw at `HIDDEN_OPACITY` 0.3, on a muted voice track at `MUTED_OPACITY` 0.55; a locked track's clips select but do not start a move or trim.
+  - Header Muted chip uses the spec amber (`track.chip.muted.bg/fg`, plan 4.2).
+  - Tests: new `tests/test_qt_track_headers.py` (8). Full suite 815 passed locally.
+  - Not done here: Duck cannot be heard in the preview until narration is mixed into it (P3-5, `lavfi-complex`); Duck already shows in the orig-audio lane label and the inspector.
+- **Next:** P2-8 relink banner + dialog (flow 3.6 with batch relink); P2-9 performance pass.
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

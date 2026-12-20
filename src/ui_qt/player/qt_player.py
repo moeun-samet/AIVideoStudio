@@ -85,12 +85,18 @@ class QtVideoView(QWidget):
         self._image: Optional[QImage] = None
         self._edits: Dict[str, Any] = {}
         self._aspect_mode: str = "original"
+        self.hidden = False              # the video track is hidden: black picture, sound on
         self.sink = QVideoSink(self)
         self.sink.videoFrameChanged.connect(self._on_frame)
 
     def set_video_edits(self, edits: Dict[str, Any]) -> None:
         self._edits = dict(edits or {})
         self.update()
+
+    def set_hidden(self, hidden: bool) -> None:
+        if bool(hidden) != self.hidden:
+            self.hidden = bool(hidden)
+            self.update()
 
     def set_aspect_mode(self, aspect: str) -> None:
         mode = str(aspect or "original")
@@ -112,7 +118,7 @@ class QtVideoView(QWidget):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.fillRect(self.rect(), QColor("#000000"))
-        if self._image is not None and not self._image.isNull():
+        if self._image is not None and not self._image.isNull() and not self.hidden:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
             img = self._image
             fid = str(self._edits.get("filter") or "none")

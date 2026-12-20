@@ -42,6 +42,8 @@ def track_rows():
 
 
 ROWS = track_rows()
+HIDDEN_OPACITY = 0.3            # clips on a hidden track
+MUTED_OPACITY = 0.55            # clips on a muted voice track
 TRACKS_H = sum(h for _y, h in ROWS.values())
 
 
@@ -241,6 +243,8 @@ class TimelineView(QGraphicsView):
                     mode = "trim_r"
                 elif hit.kind in ("video", "voice"):
                     mode = "move"
+                if mode and self.area.track_locked(hit.kind):
+                    mode = ""                        # a locked track selects but does not drag
                 if mode:
                     self._begin_drag(mode, hit)
                     if mode == "move":
@@ -448,6 +452,7 @@ class TimelineArea(QWidget):
         self.out_us: Optional[int] = None
         self.snap_enabled = True
         self._orig_muted = False
+        self.track_flags: dict = {}            # track id -> (locked, muted, hidden)
         self.selected_kind = ""
         self.selected_id = ""
         self.selection: list = []
@@ -540,6 +545,8 @@ class TimelineArea(QWidget):
         self.in_us = p.timeline.in_us if p is not None else None
         self.out_us = p.timeline.out_us if p is not None else None
         self._orig_muted = bool(p.timeline.track("orig_audio").muted) if p is not None else False
+        self.track_flags = ({t.id: (t.locked, t.muted, t.hidden) for t in p.timeline.tracks}
+                            if p is not None else {})
         if self.model.empty:
             self._fitted_once = False
         elif was_empty or not self._fitted_once:
@@ -606,7 +613,23 @@ class TimelineArea(QWidget):
                 a, b,
             )
             oi.selected_flag = ("orig_audio", "orig_audio") in chosen
+        for it in self.clip_items:
+            track = "voice" if isinstance(it, I.OverflowTailItem) else it.kind
+            it.setOpacity(self.track_opacity(track))
         self._relayout()
+
+    def track_opacity(self, track_id: str) -> float:
+        """Clips on a hidden track draw faint, on a muted voice track dimmed (the
+        original-audio lane has its own muted look)."""
+        _locked, muted, hidden = self.track_flags.get(track_id, (False, False, False))
+        if hidden:
+            return HIDDEN_OPACITY
+        if muted and track_id == "voice":
+            return MUTED_OPACITY
+        return 1.0
+
+    def track_locked(self, track_id: str) -> bool:
+        return bool(self.track_flags.get(track_id, (False, False, False))[0])
 
     def _asset(self, kind: str, media_id: str):
         if self.assets is None:

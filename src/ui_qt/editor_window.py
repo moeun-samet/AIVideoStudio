@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBo
 
 from src.__version__ import APP_NAME
 from src.core import timecode, timeline
+from src.core.logger import app_logger
 from src.core.media_info import fingerprint as media_fingerprint
 from src.core.project_store import Autosaver
 from src.services import media_indexer as mi
@@ -205,12 +207,14 @@ def _sizes(value, count: int, default):
 
 class EditorWindow(QMainWindow):
     _processProgress = Signal(int, str)
+    _genSegment = Signal(int, int, object)      # run, index, segment dict (P3-1)
+    _genStage = Signal(int, str)                # run, "script"
     _promptPlanReady = Signal(object)
     _voxProgress = Signal(float, str)
 
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
-                 player=None, player_view=None, parent=None):
+                 player=None, player_view=None, voice_jobs=None, parent=None):
         super().__init__(parent)
         install_wheel_guard()
         self.session = session
@@ -443,6 +447,11 @@ class EditorWindow(QMainWindow):
         self._avatar_demo_timer.timeout.connect(lambda: self.preview.set_avatar_talking(False))
         self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
         self._promptPlanReady.connect(self.ai_panel.set_smart_plan, Qt.ConnectionType.QueuedConnection)
+        self._genSegment.connect(self._on_gen_segment, Qt.ConnectionType.QueuedConnection)
+        self._genStage.connect(self._on_gen_stage, Qt.ConnectionType.QueuedConnection)
+        self._gen: Optional[Dict[str, Any]] = None       # the running generation (P3-1)
+        self._gen_run = 0
+        self._init_voice_jobs(voice_jobs)
         self._voxProgress.connect(self._on_vox_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.replaceVideoRequested.connect(self.browse_replace_video)
@@ -945,6 +954,10 @@ class EditorWindow(QMainWindow):
         call_async(work, on_done, on_err)
 
     def _generate_script(self, goal: str, tone: str) -> None:
+        """Progressive generation (plan P3-1, design editor-02): Gemini streams the script and
+        each segment lands on the timeline as it is written, its voice queued at once. Groq,
+        or a model that does not stream, gives all segments at the end; their voices still
+        come one by one. Stop ends both."""
         p = self.doc.project
         goal_clean = (goal or str((p.generation or {}).get("goal") or "")).strip()
         if not goal_clean:
@@ -957,6 +970,8 @@ class EditorWindow(QMainWindow):
             self.show_panel("ai")
             self.ai_panel.goal_edit.setFocus()
             return
+        if self._gen is not None:
+            return
         primary = timeline.primary_media(p)
         video_path = primary.path if (primary and primary.path and os.path.isfile(primary.path)) else ""
         duration_sec = max(10.0, timeline.timeline_length(p) / 1_000_000.0) if p.media else 30.0
@@ -964,13 +979,22 @@ class EditorWindow(QMainWindow):
 
         self._cancel_event = threading.Event()
         cancel_ev = self._cancel_event
-        # Pause any unstarted background prefetch so Export gets 100% of Edge lanes (finished takes stay cached!)
+        # Pause any unstarted background prefetch so the new voices get the Edge lanes
         self._prefetch_timer.stop()
         if self._prefetch_cancel is not None:
             self._prefetch_cancel.set()
-        self.ai_panel.set_busy(True, "AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...")
+        self._gen_run += 1
+        run = self._gen_run
+        from src.utils.script_utils import ideal_segment_count
+        self._gen = {"run": run, "goal": goal_clean, "tone": tone, "cancel": cancel_ev,
+                     "t0": time.monotonic(), "analyzing": True, "analyze_s": 0.0,
+                     "expected": ideal_segment_count(duration_sec), "applied": [],
+                     "begun": False, "script_done": False}
+        if self.voice_jobs is not None:
+            self.voice_jobs.reset_batch()
+        self.ai_panel.start_generation()
         self.voice_panel.generate_btn.setEnabled(False)
-        self.preview.start_processing("AI កំពុងវិភាគវីដេអូ និងសរសេរស្គ្រីបខ្មែរ...", theme="ai", percent=8, creep_cap=88)
+        self._show_gen_progress()
         cfg = self.config if isinstance(self.config, dict) else {}
 
         smart_enabled = self.ai_panel.is_smart_prompt_enabled()
@@ -989,18 +1013,16 @@ class EditorWindow(QMainWindow):
             else:
                 gender = "male" if vid == "piseth" else ("female" if vid == "sreymom" else "neutral")
             last_err: Optional[Exception] = None
-            ai_step = [15]
 
             def emit_ai_msg(m: str) -> None:
-                ai_step[0] = min(84, ai_step[0] + 14)
-                self._processProgress.emit(ai_step[0], str(m))
+                # the progress card shows the stages; model notes go to the log only
+                app_logger.info(f"Script generation: {m}")
 
             def emit_plan(plan_obj: Dict[str, Any]) -> None:
                 self._promptPlanReady.emit(plan_obj)
 
             if video_path and gemini_key and not cancel_ev.is_set():
                 try:
-                    self._processProgress.emit(16, "Gemini AI កំពុងវិភាគសាច់រឿងវីដេអូ...")
                     from src.services.gemini_service import GeminiVideoAnalyzer
                     analyzer = GeminiVideoAnalyzer(api_key=gemini_key)
                     data = analyzer.analyze_and_generate(
@@ -1013,10 +1035,11 @@ class EditorWindow(QMainWindow):
                         plan_cb=emit_plan,
                         progress_cb=emit_ai_msg,
                         cancel_check=cancel_ev.is_set,
+                        segment_cb=lambda i, seg: self._genSegment.emit(run, i, seg),
+                        stage_cb=lambda st: self._genStage.emit(run, st),
                     )
                     items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                     if items:
-                        self._processProgress.emit(96, "កំពុងរៀបចំស្គ្រីបចូល Timeline...")
                         return items
                 except InterruptedError:
                     raise
@@ -1024,7 +1047,7 @@ class EditorWindow(QMainWindow):
                     last_err = exc
 
             if groq_key and not cancel_ev.is_set():
-                self._processProgress.emit(24, "Groq AI កំពុងអានរូបភាពវីដេអូ និងរៀបរៀង Script...")
+                self._genStage.emit(run, "script")
                 from src.services.groq_service import GroqScriptGenerator
                 gen = GroqScriptGenerator(api_key=groq_key)
                 data = gen.generate_script(
@@ -1041,7 +1064,6 @@ class EditorWindow(QMainWindow):
                 )
                 items = data.get("segments", []) if isinstance(data, dict) else (data or [])
                 if items:
-                    self._processProgress.emit(96, "កំពុងរៀបចំស្គ្រីបចូល Timeline...")
                     return items
 
             if cancel_ev.is_set():
@@ -1051,35 +1073,207 @@ class EditorWindow(QMainWindow):
             raise RuntimeError("សូមបញ្ចូល Groq ឬ Gemini API Key ក្នុងផ្ទាំង «កំណត់ (Settings)» ជាមុនសិន។")
 
         def on_done(items):
-            self._cancel_event = None
-            self.preview.stop_processing()
-            self.voice_panel.generate_btn.setEnabled(True)
-            if cancel_ev.is_set():
-                self.ai_panel.set_busy(False, "បានបោះបង់ការបង្កើតស្គ្រីប។")
+            if self._gen is None or self._gen["run"] != run:
                 return
-            self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបជោគជ័យ៖ {len(items)} ឃ្លា។")
-            self.doc.do(
-                timeline.apply_generated_script,
-                items,
-                goal=goal_clean,
-                tone=tone,
-                label="បង្កើតស្គ្រីប AI (Generate Script)",
-            )
-            self._start_edge_tts_prefetch()
+            if cancel_ev.is_set():
+                self._end_generation("បានបញ្ឈប់ការបង្កើតស្គ្រីប។")
+                return
+            self._finish_script(items)
 
         def on_error(exc: Exception):
-            self._cancel_event = None
-            self.preview.stop_processing()
-            self.voice_panel.generate_btn.setEnabled(True)
-            if isinstance(exc, InterruptedError) or cancel_ev.is_set():
-                self.ai_panel.set_busy(False, "បានបោះបង់ការបង្កើតស្គ្រីប។")
+            if self._gen is None or self._gen["run"] != run:
                 return
-            self.ai_panel.set_busy(False, f"បង្កើតស្គ្រីបមិនបាន៖ {exc}")
+            if isinstance(exc, InterruptedError) or cancel_ev.is_set():
+                self._end_generation("បានបញ្ឈប់ការបង្កើតស្គ្រីប។")
+                return
+            self._end_generation(f"បង្កើតស្គ្រីបមិនបាន៖ {exc}")
             self._message("error", str(exc))
 
+        self._gen_call_async(work, on_done, on_error)
+
+    def _gen_call_async(self, work, on_done, on_error) -> None:
+        """The generation's background call (tests replace it to feed a fake model)."""
         call_async(work, on_done, on_error)
 
+    # progressive generation (P3-1) ------------------------------------------------
+    def _gen_key(self):
+        return ("generate", self._gen["run"]) if self._gen is not None else None
+
+    def _on_gen_stage(self, run: int, stage: str) -> None:
+        g = self._gen
+        if g is None or g["run"] != run or not g["analyzing"]:
+            return
+        if stage == "script":
+            g["analyzing"] = False
+            g["analyze_s"] = time.monotonic() - g["t0"]
+            self._show_gen_progress()
+
+    def _gen_begin(self) -> bool:
+        """The old script goes when the first new segment arrives (not before: a failed run
+        leaves the project as it was)."""
+        g = self._gen
+        if g["begun"]:
+            return True
+        ok = self.doc.do(timeline.begin_generated_script, goal=g["goal"], tone=g["tone"],
+                         label="បង្កើតស្គ្រីប AI (Generate Script)", coalesce_key=self._gen_key(), merge=True)
+        g["begun"] = ok or not self.doc.project.segments
+        return g["begun"]
+
+    def _on_gen_segment(self, run: int, index: int, seg: Dict[str, Any]) -> None:
+        g = self._gen
+        if g is None or g["run"] != run or g["cancel"].is_set():
+            return
+        if g["analyzing"]:
+            self._on_gen_stage(run, "script")
+        applied = g["applied"]
+        if index < len(applied):                     # a fallback model writing again
+            sid, shown = applied[index]
+            if self.doc.do(timeline.reconcile_generated_segment, sid, seg, shown,
+                           label="បង្កើតស្គ្រីប AI (Generate Script)", coalesce_key=self._gen_key(), merge=True):
+                applied[index] = (sid, self._segment_text(sid, shown))
+                self._queue_voice(sid)
+            return
+        if not self._gen_begin():
+            return
+        if not self.doc.do(timeline.append_generated_segment, seg,
+                           label="បង្កើតស្គ្រីប AI (Generate Script)", coalesce_key=self._gen_key(), merge=True):
+            return
+        sid = self.doc.project.segments[-1].id
+        applied.append((sid, self.doc.project.segments[-1].text))
+        self._queue_voice(sid)
+        self._show_gen_progress()
+
+    def _segment_text(self, sid: str, default: str) -> str:
+        try:
+            return self.doc.project.segment_by_id(sid).text
+        except timeline.TimelineError:
+            return default
+
+    def _finish_script(self, items: List[Dict[str, Any]]) -> None:
+        """The whole script, after the unchanged pipeline (purity repair, polish): streamed
+        segments take its final text and times unless the user edited them; without a stream
+        the script lands now, in one step."""
+        g = self._gen
+        applied = g["applied"]
+        key = self._gen_key()
+        label = "បង្កើតស្គ្រីប AI (Generate Script)"
+        if not applied:
+            self.doc.do(timeline.apply_generated_script, items, goal=g["goal"], tone=g["tone"],
+                        label=label, coalesce_key=key, merge=True)
+            for s in self.doc.project.segments:
+                self._queue_voice(s.id)
+        else:
+            for i, item in enumerate(items):
+                if i < len(applied):
+                    sid, shown = applied[i]
+                    if self.doc.do(timeline.reconcile_generated_segment, sid, item, shown,
+                                   label=label, coalesce_key=key, merge=True):
+                        self._queue_voice(sid)
+                elif self.doc.do(timeline.append_generated_segment, item, label=label,
+                                 coalesce_key=key, merge=True):
+                    sid = self.doc.project.segments[-1].id
+                    applied.append((sid, self.doc.project.segments[-1].text))
+                    self._queue_voice(sid)
+        g["script_done"] = True
+        g["analyzing"] = False
+        g["written"] = len(self.doc.project.segments)
+        self._show_gen_progress()
+        if self.voice_jobs is None:
+            self._start_edge_tts_prefetch()
+        self._maybe_end_generation()
+
+    def _queue_voice(self, segment_id: str):
+        if self.voice_jobs is None:
+            return None
+        try:
+            project_dir = self.project_dir()
+        except Exception:
+            project_dir = None
+        return self.voice_jobs.submit(self.doc.project, project_dir, segment_id)
+
+    def _gen_state(self) -> Dict[str, Any]:
+        g = self._gen or {}
+        done, total = self.voice_jobs.counts() if self.voice_jobs is not None else (0, 0)
+        return {"analyzing": g.get("analyzing", False), "analyze_s": g.get("analyze_s", 0.0),
+                "written": len(g.get("applied", [])) if not g.get("script_done") else g.get("written", 0),
+                "expected": g.get("expected", 0), "script_done": g.get("script_done", False),
+                "voices_done": done, "voices_total": total}
+
+    def _show_gen_progress(self) -> None:
+        if self._gen is not None:
+            self.ai_panel.show_generation(self._gen_state())
+
+    def _maybe_end_generation(self) -> None:
+        g = self._gen
+        if g is None or not g["script_done"]:
+            return
+        if self.voice_jobs is not None and self.voice_jobs.busy:
+            return
+        n = len(self.doc.project.segments)
+        self._end_generation(f"បង្កើតស្គ្រីបជោគជ័យ៖ {n} ឃ្លា។")
+
+    def _end_generation(self, message: str) -> None:
+        self._gen = None
+        self._cancel_event = None
+        self.voice_panel.generate_btn.setEnabled(True)
+        self.ai_panel.end_generation(message)
+
+    def _stop_generation(self) -> None:
+        """Stop: the model call ends at its next chunk, queued voices are dropped (one being
+        made finishes: it is valid audio); segments already written stay."""
+        g = self._gen
+        if g is None:
+            return
+        g["cancel"].set()
+        if self.voice_jobs is not None:
+            self.voice_jobs.cancel_all()
+        self.ai_panel.stopping()
+        self._end_generation("បានបញ្ឈប់ការបង្កើតស្គ្រីប។")
+
+    # voice jobs -------------------------------------------------------------------
+    def _init_voice_jobs(self, voice_jobs) -> None:
+        """The TTS queue (plan 2.2). Given by tests; made here when the app has a display
+        (offscreen runs make no network voices unless a test gives a queue)."""
+        if voice_jobs is None and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            from src.ui_qt.voice_jobs import VoiceJobs
+            try:
+                voice_jobs = VoiceJobs(parent=self)
+            except Exception as exc:
+                app_logger.warning(f"Voice queue unavailable: {exc}")
+                voice_jobs = None
+        self.voice_jobs = voice_jobs
+        if voice_jobs is None:
+            return
+        voice_jobs.takeReady.connect(self._on_take_ready)
+        voice_jobs.jobFailed.connect(self._on_voice_failed)
+        voice_jobs.changed.connect(self._on_voice_jobs_changed)
+
+    def _on_take_ready(self, take_hash: str, take) -> None:
+        self.doc.apply_system(timeline.attach_take, take_hash, take)
+
+    def _on_voice_failed(self, take_hash: str, segment_ids, error: str) -> None:
+        self.doc.apply_system(timeline.set_segment_error, list(segment_ids), error or "TTS failed")
+
+    def _on_voice_jobs_changed(self) -> None:
+        vj = self.voice_jobs
+        self.timeline.lanes.set_voice_progress(vj.progress())
+        done, total = vj.counts()
+        if vj.busy:
+            numbers = {s.id: i for i, s in enumerate(self.doc.project.segments, 1)}
+            running = sorted(numbers[s] for s in vj.running_segments() if s in numbers)
+            text = f"សំឡេង {done}/{total} រួចរាល់"
+            if running:
+                text += " · កំពុងផលិត " + ", ".join(f"#{n}" for n in running[:3])
+            self.timeline.toolbar.set_status(text)
+        elif total:
+            self.timeline.toolbar.set_status(f"សំឡេង {done}/{total} រួចរាល់")
+        self._show_gen_progress()
+        self._maybe_end_generation()
+
     def _cancel_active_task(self) -> None:
+        if self._gen is not None:
+            self._stop_generation()
+            return
         if self._cancel_event is not None:
             self._cancel_event.set()
             self.preview.frame.scan_overlay.cancel_btn.setEnabled(False)
@@ -2532,6 +2726,8 @@ class EditorWindow(QMainWindow):
         self._stop_audio_preview()
         self.shortcuts.remove()
         self.indexer.cancel_all()
+        if self.voice_jobs is not None:
+            self.voice_jobs.shutdown()
         if self._sound_player is not None:
             self._sound_player.shutdown()
         if self.player is not None:

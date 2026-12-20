@@ -199,6 +199,7 @@ class UndoStack:
         self._macro: Optional[_Macro] = None
         self._listeners: List[Callable[[str, "UndoStack"], None]] = []
         self._no_coalesce_until_push = False
+        self._stepped = False                  # the last change was an undo or redo
 
     # state ----------------------------------------------------------
     @property
@@ -250,14 +251,20 @@ class UndoStack:
         self._current, self._doc = project, doc
 
     # editing ---------------------------------------------------------
-    def do(self, fn: Callable[..., Project], *args, label: str, coalesce_key: Any = None, **kwargs) -> bool:
+    def do(self, fn: Callable[..., Project], *args, label: str, coalesce_key: Any = None,
+           merge: bool = False, **kwargs) -> bool:
         """Run a pure edit on the current project and push it. A TimelineError leaves
         everything unchanged and propagates."""
         new = fn(self._current, *args, **kwargs)
-        return self.push(new, label=label, coalesce_key=coalesce_key)
+        return self.push(new, label=label, coalesce_key=coalesce_key, merge=merge)
 
-    def push(self, new: Project, label: str, coalesce_key: Any = None) -> bool:
-        """Make `new` current as one undo step. Returns False when nothing changed."""
+    def push(self, new: Project, label: str, coalesce_key: Any = None, merge: bool = False) -> bool:
+        """Make `new` current as one undo step. Returns False when nothing changed.
+
+        `merge` (with a coalesce_key) joins the top step whenever it has the same key, with no
+        time window and across saves: one long operation that edits in parts, such as a
+        script arriving segment by segment (P3-1), stays one undo step unless another edit
+        or an undo comes between its parts."""
         new_doc = new.to_dict()
         if self._macro is not None:
             self._set_current(Project.from_dict(new_doc), new_doc)
@@ -270,9 +277,12 @@ class UndoStack:
         if self._clean is not None and self._clean > self._index:
             self._clean = None                 # the saved state was on the dropped branch
         top = self._steps[-1] if self._steps else None
-        if (coalesce_key is not None and top is not None and top.coalesce_key == coalesce_key
-                and not self._no_coalesce_until_push and self._clean != self._index
-                and now - top.time_s <= COALESCE_WINDOW_S):
+        joins = coalesce_key is not None and top is not None and top.coalesce_key == coalesce_key
+        merging = joins and merge and not self._stepped        # a save does not stop a merge
+        if merging and self._clean == self._index:
+            self._clean = None                 # the saved state was this step's earlier part
+        if merging or (joins and not self._no_coalesce_until_push and self._clean != self._index
+                       and now - top.time_s <= COALESCE_WINDOW_S):
             before = revert_ops(copy.deepcopy(self._doc), top.ops)
             top.ops = diff(before, new_doc)
             top.time_s, top.merged = now, top.merged + 1
@@ -284,6 +294,7 @@ class UndoStack:
             self._index += 1
             self._trim()
         self._no_coalesce_until_push = False
+        self._stepped = False
         self._set_current(Project.from_dict(new_doc), new_doc)
         self._emit("push")
         return True
@@ -302,6 +313,7 @@ class UndoStack:
         doc = revert_ops(copy.deepcopy(self._doc), step.ops)
         self._index -= 1
         self._no_coalesce_until_push = True
+        self._stepped = True
         self._set_current(Project.from_dict(doc), doc)
         self._emit("undo")
         return self._current
@@ -313,6 +325,7 @@ class UndoStack:
         doc = apply_ops(copy.deepcopy(self._doc), step.ops)
         self._index += 1
         self._no_coalesce_until_push = True
+        self._stepped = True
         self._set_current(Project.from_dict(doc), doc)
         self._emit("redo")
         return self._current

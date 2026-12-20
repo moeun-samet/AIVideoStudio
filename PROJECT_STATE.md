@@ -68,6 +68,24 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — Editor rebuild Phase 3 started: P3-1 progressive generation
+- **Completed (P3-1, branch `feat/p3-1-progressive-generation`):** progressive script generation (plan 7.6, design `editor-02`).
+  - `src/utils/script_utils.py`: `SegmentStreamParser` (incremental UTF-8 JSON scanner; it reports each segment object as it closes; it handles `{"segments":[...]}`, bare lists, `[{"segments":[...]}]` and code fences); `polish_stream_segment` (the same zero-Thai clean-up `_clean_spoken_khmer` and ordering rules as the final polish); `ideal_segment_count` (used by the prompt builder, and its output is unchanged).
+  - `src/services/gemini_service.py`: `analyze_and_generate(..., segment_cb, stage_cb)` streams with `generate_content_stream`. If the stream fails before its first segment, it falls back to the plain call. The returned data still goes through the unchanged pipeline (purity repair layer 2, `polish_script_data`).
+  - `src/core/timeline.py`: `begin_generated_script`, `append_generated_segment`, `reconcile_generated_segment` (a user edit wins), `attach_take`, `set_segment_error`.
+  - `src/core/commands.py`: `push/do(..., merge=True)` joins the top step with the same key, with no time window and across saves (`_stepped` flag set by undo/redo), so a streamed script is one undo step. `EditorDocument.do` passes `merge` through.
+  - New `src/ui_qt/voice_jobs.py`: `VoiceJobs`, `TtsJobQueue` behind Qt signals (`takeReady`, `jobFailed`, `changed`). It provides per-segment progress and batch counts. It is created by the editor when a display is present, injected by tests, and off in offscreen runs.
+  - New `src/ui_qt/panels/generation_card.py`: `GenerationProgressCard`, which shows three stages (analyse with elapsed time, script N/M, voices N/M), a hint and Stop. It replaces the AI panel's footer bar while a script is generated (`AiPanel.start_generation/show_generation/end_generation`).
+  - `src/ui_qt/editor_window.py`:
+    - `_generate_script` rewrite: segments land on the timeline as they are written, and the old script is cleared on the first one. Each segment's voice is queued at once.
+    - At the end, the final script reconciles the streamed segments. Groq, or a model that does not stream, applies the script at the end, then queues every voice.
+    - Stop (the card button or `cancelRequested`) cancels the model call and queued voices and keeps the segments already written.
+    - Takes attach as system updates; failed voices set `last_error`.
+    - The timeline toolbar shows "សំឡេង N/M រួចរាល់ · កំពុងផលិត #n" and the clips show progress (`set_voice_progress`).
+    - Model notes go to the log, not the preview overlay. `voice_jobs.shutdown()` runs in closeEvent.
+  - Tests: new `tests/test_progressive_generation.py` (15: parser chunking fuzz, a cut inside an escape or a Khmer byte, Gemini stream and fallback with a fake client, editor flow, voices attach, card counts, one undo step, Stop, user edit wins, non-stream path, failed voice). `make_window(..., voice_jobs=)`. Full suite 848 passed locally.
+- **Next:** P3-2 (Script panel + Segment inspector, script search).
+
 ### 2026-12-20 — Editor rebuild Phase 2 started: P2-1 clip items
 - **Context:** Phase 1 of `docs/editor-redesign/IMPLEMENTATION_PLAN.md` is complete (PRs #25-#38). Phase 2 builds on the Qt editor code from the `develop` merge (6fdb3d3) and brings it up to the plan and the `editor-03`/`editor-04`/`editor-components` designs. PR #39 fixes `main` CI after that merge.
 - **Completed (P2-1, branch `feat/p2-1-clip-items`):**

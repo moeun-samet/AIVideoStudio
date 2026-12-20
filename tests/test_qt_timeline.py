@@ -40,7 +40,7 @@ def tmp_prefs(tmp_path, monkeypatch):
     monkeypatch.setattr(prefs_mod, "prefs_path", lambda: tmp_path / "editor_prefs.json")
 
 
-def make_window(qapp, qtbot, store, project=None, keep_paths=False):
+def make_window(qapp, qtbot, store, project=None, keep_paths=False, voice_jobs=None):
     """keep_paths=False: media files that do not exist (the fixtures' /videos/...) get a
     placeholder file with the same name, so the editor does not mark them missing (P2-8)."""
     qss.apply_theme(qapp)
@@ -56,7 +56,7 @@ def make_window(qapp, qtbot, store, project=None, keep_paths=False):
                     m.path = str(stand_in)
         session.project = project
     doc = EditorDocument(session, CONFIG, probe=fake_probe, run_async=sync_async, save_delay_ms=0)
-    w = EditorWindow(session, config=CONFIG, document=doc)
+    w = EditorWindow(session, config=CONFIG, document=doc, voice_jobs=voice_jobs)
     qtbot.addWidget(w)
     w.resize(1440, 900)
     w.show()

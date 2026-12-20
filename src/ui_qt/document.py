@@ -96,9 +96,9 @@ class EditorDocument(QObject):
 
     # edits ------------------------------------------------------------
     def do(self, fn: Callable[..., Project], *args, label: str, coalesce_key: Any = None,
-           **kwargs) -> bool:
+           merge: bool = False, **kwargs) -> bool:
         try:
-            pushed = self.stack.do(fn, *args, label=label, coalesce_key=coalesce_key, **kwargs)
+            pushed = self.stack.do(fn, *args, label=label, coalesce_key=coalesce_key, merge=merge, **kwargs)
         except TimelineError as exc:
             self.message.emit("error", str(exc))
             return False

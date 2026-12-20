@@ -14,10 +14,13 @@ from src.utils.platform_utils import no_window_flags
 from src.core.logger import app_logger
 from src.core.exceptions import GeminiServiceError, ConfigurationError
 from src.utils.script_utils import (
+    SegmentStreamParser,
     build_khmer_purity_repair_prompt,
     build_khmer_script_prompts,
     find_foreign_script_chars,
+    parse_timecode_sec,
     polish_script_data,
+    polish_stream_segment,
     script_has_foreign_chars,
 )
 
@@ -41,9 +44,17 @@ class GeminiVideoAnalyzer:
         smart_prompt: bool = True,
         plan_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         progress_cb: Optional[Callable[[str], None]] = None,
-        cancel_check: Optional[Callable[[], bool]] = None
+        cancel_check: Optional[Callable[[], bool]] = None,
+        segment_cb: Optional[Callable[[int, Dict[str, str]], None]] = None,
+        stage_cb: Optional[Callable[[str], None]] = None,
     ) -> Dict[str, Any]:
-        
+        """Upload, analyze and write the script. With `segment_cb(index, segment)` the script
+        streams (P3-1): each segment is reported as soon as it is complete, cleaned for
+        zero-Thai Khmer like the final result; the returned data is still the full result of
+        the unchanged pipeline (purity repair, polish), which the caller reconciles with what
+        it was shown. A model that fails to stream falls back to the plain call. `stage_cb`
+        reports "script" when the video is analysed and the script starts."""
+
         def notify(msg: str):
             app_logger.info(msg)
             if progress_cb:
@@ -166,10 +177,40 @@ class GeminiVideoAnalyzer:
 
             data = None
             last_gem_err = None
+            if stage_cb:
+                stage_cb("script")
+
+            def _stream_text(model_id: str, cfg) -> Optional[str]:
+                """The response text, reporting each segment as it completes; None when
+                the model does not stream (the caller makes the plain call)."""
+                parser = SegmentStreamParser()
+                prev_end, index = 0.0, 0
+                try:
+                    stream = self.client.models.generate_content_stream(
+                        model=model_id, contents=[uploaded_file, prompt], config=cfg)
+                    for chunk in stream:
+                        if cancel_check and cancel_check():
+                            raise InterruptedError("ដំណើរការត្រូវបានបោះបង់ដោយអ្នកប្រើប្រាស់ (Cancelled)")
+                        for raw_seg in parser.feed(getattr(chunk, "text", None) or ""):
+                            seg = polish_stream_segment(raw_seg, prev_end, v_dur, first=index == 0)
+                            if seg is None:
+                                continue
+                            prev_end = parse_timecode_sec(seg["end"])
+                            segment_cb(index, seg)
+                            index += 1
+                except InterruptedError:
+                    raise
+                except Exception as stream_err:
+                    if index == 0:
+                        app_logger.warning(f"Gemini streaming unavailable on {model_id}: {stream_err}")
+                        return None
+                    raise
+                return parser.text
 
             def _try_generate(model_id: str) -> Optional[Dict[str, Any]]:
                 nonlocal last_gem_err
                 notify(f"Gemini កំពុងរៀបរៀង Script ជាមួយ Model: {model_id}...")
+                streamed_text: Optional[str] = None
                 try:
                     cfg = types.GenerateContentConfig(
                         system_instruction=system_instruction,
@@ -178,7 +219,9 @@ class GeminiVideoAnalyzer:
                         media_resolution=types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
                         thinking_config=types.ThinkingConfig(thinking_budget=160),
                     )
-                    response = self.client.models.generate_content(
+                    if segment_cb is not None:
+                        streamed_text = _stream_text(model_id, cfg)
+                    response = None if streamed_text is not None else self.client.models.generate_content(
                         model=model_id,
                         contents=[uploaded_file, prompt],
                         config=cfg,
@@ -200,7 +243,7 @@ class GeminiVideoAnalyzer:
                         raise cfg_err
 
                 notify("Gemini បានឆ្លើយតប និងបង្កើត Script រួចរាល់!")
-                raw_text = response.text.strip()
+                raw_text = (streamed_text if streamed_text is not None else response.text).strip()
                 try:
                     parsed = json.loads(raw_text)
                 except Exception:

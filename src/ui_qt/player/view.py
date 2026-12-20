@@ -60,6 +60,7 @@ class MpvView(QOpenGLWidget):
         super().__init__(parent)
         self.renderer = GlRenderer(player)
         self.error: Optional[str] = None
+        self.hidden = False              # the video track is hidden: black picture, sound on
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.frameReady.connect(self.update, Qt.ConnectionType.QueuedConnection)
 
@@ -74,7 +75,19 @@ class MpvView(QOpenGLWidget):
         if ctx is not None:
             ctx.aboutToBeDestroyed.connect(self.release)
 
+    def set_hidden(self, hidden: bool) -> None:
+        if bool(hidden) != self.hidden:
+            self.hidden = bool(hidden)
+            self.update()
+
     def paintGL(self) -> None:
+        if self.hidden:
+            ctx = self.context()
+            if ctx is not None:
+                gl = ctx.functions()
+                gl.glClearColor(0.0, 0.0, 0.0, 1.0)
+                gl.glClear(0x00004000)            # GL_COLOR_BUFFER_BIT
+            return
         if self.renderer.ctx is None:
             return
         dpr = self.devicePixelRatioF()

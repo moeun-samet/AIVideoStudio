@@ -12,6 +12,8 @@ PlayerController (plan 5.1, 5.2): the editor's side of libmpv.
   at the next tick, so scrubbing runs as fast as mpv seeks.
 - `set_source(url)` loads the preview EDL. While playing, a changed EDL waits for 250 ms
   without edits, then reloads at the current position.
+- `set_muted` / `set_volume` carry the original audio's mute and gain (P2-7). The gain is
+  linear, as export applies it; mpv's `volume` is cubic, so the cube root is sent.
 
 The mpv object is passed in, so tests drive the controller with a fake (T-Q4).
 """
@@ -69,6 +71,8 @@ class PlayerController(QObject):
         self._pending: Optional[int] = None   # scrub target waiting for the seek in flight
         self._queued_url: Optional[str] = None
         self._closed = False
+        self._muted = False             # mpv starts unmuted at volume 100
+        self._volume = 100.0
 
         for name in OBSERVED:
             mpv.observe_property(name, self._observed)
@@ -141,6 +145,28 @@ class PlayerController(QObject):
         if self._pending is not None and self._inflight == 0 and not self._closed:
             target, self._pending = self._pending, None
             self._send_seek(target, exact=False)
+
+    # original audio (P2-7) ---------------------------------------------------------------
+    def set_muted(self, muted: bool) -> None:
+        muted = bool(muted)
+        if muted != self._muted:
+            self._muted = muted
+            self._set_prop("mute", muted)
+
+    def set_volume(self, gain: float) -> None:
+        """Linear gain 0..1 (the track's `gain`); mpv's volume 0..100 is cubic."""
+        vol = round(100.0 * max(0.0, min(1.0, float(gain))) ** (1.0 / 3.0), 2)
+        if vol != self._volume:
+            self._volume = vol
+            self._set_prop("volume", vol)
+
+    def _set_prop(self, name: str, value) -> None:
+        if self._closed:
+            return
+        try:
+            setattr(self.mpv, name, value)
+        except Exception:
+            pass
 
     def set_source(self, url: Optional[str]) -> None:
         """Load the preview EDL (None: nothing to play). Unchanged lists are not reloaded."""

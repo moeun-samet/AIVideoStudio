@@ -25,6 +25,14 @@ TRACK_BUTTONS = (
 )
 
 
+def _active_colors(key: str):
+    """(background, border) of a pressed header button: Muted is the amber chip of the
+    spec (plan 4.2), Lock and Hide the accent."""
+    if key == "mute":
+        return C("track.chip.muted.bg"), C("status.stale.border")
+    return C("accent.soft.bg"), C("accent")
+
+
 class TrackHeaderWidget(QFrame):
     flagToggled = Signal(str, str, bool)   # (track_id, "lock"|"mute"|"eye", checked)
 
@@ -59,8 +67,7 @@ class TrackHeaderWidget(QFrame):
             b.setToolTip(text)
             b.setAccessibleName(text)
             b.setCheckable(True)
-            active_bg = C("toast.error.bg") if icon_name == "mute" else C("accent.soft.bg")
-            active_bd = C("danger.hover.border") if icon_name == "mute" else C("accent")
+            active_bg, active_bd = _active_colors(icon_name)
             b.setStyleSheet(
                 f"QToolButton {{ padding: 0; min-height: 22px; border-radius: 4px; border: 1px solid transparent; }}"
                 f"QToolButton:hover {{ background: {C('bg.hover')}; }}"
@@ -80,7 +87,7 @@ class TrackHeaderWidget(QFrame):
 
     def _refresh_icon(self, key: str, checked: bool) -> None:
         if checked:
-            col = C("danger.fg") if key == "mute" else C("accent.soft.fg")
+            col = C("track.chip.muted.fg") if key == "mute" else C("accent.soft.fg")
         else:
             col = C("text.tertiary")
         self.buttons[key].setIcon(icons.icon(key, col, 13))
@@ -100,8 +107,7 @@ class TrackHeaderWidget(QFrame):
         border = "none" if self._last else f"1px solid {C('border.subtle')}"
         self.setStyleSheet(f"#TrackHeader {{ background: transparent; border: none; border-bottom: {border}; }}")
         for key, b in self.buttons.items():
-            active_bg = C("toast.error.bg") if key == "mute" else C("accent.soft.bg")
-            active_bd = C("danger.hover.border") if key == "mute" else C("accent")
+            active_bg, active_bd = _active_colors(key)
             b.setStyleSheet(
                 f"QToolButton {{ padding: 0; min-height: 22px; border-radius: 4px; border: 1px solid transparent; }}"
                 f"QToolButton:hover {{ background: {C('bg.hover')}; }}"
@@ -187,6 +193,8 @@ class TrackHeaderColumn(QFrame):
         for tid, w in self.headers.items():
             try:
                 tr = p.timeline.track(tid)
-                w.set_flags(tr.locked, tr.muted, tr.hidden)
+                # the video track has no sound of its own: its Mute is the original audio's
+                muted = p.timeline.track("orig_audio").muted if tid == "video" else tr.muted
+                w.set_flags(tr.locked, muted, tr.hidden)
             except Exception:
                 pass

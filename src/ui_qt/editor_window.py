@@ -573,17 +573,26 @@ class EditorWindow(QMainWindow):
             self.player_view.set_aspect_mode(aspect)
         if self.player is not None and hasattr(self.player, "set_playback_rate"):
             self.player.set_playback_rate(float(v_edits.get("speed", 1.0) or 1.0))
-        orig_tr = p.timeline.track("orig_audio")
-        if self.player is not None and hasattr(self.player, "set_muted"):
-            self.player.set_muted(bool(orig_tr.muted))
-        if self.player is not None and hasattr(self.player, "set_volume"):
-            self.player.set_volume(float(orig_tr.gain))
+        self._apply_track_flags_to_preview(p)
         self.timeline.set_project(p)
         self._sync_inspector()
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.set_time(self.timeline.lanes.playhead_us, length)
         self.preview.transport.set_enabled(self.doc.has_media, can_play=self.player is not None)
         self._update_player_source()
+
+    def _apply_track_flags_to_preview(self, p) -> None:
+        """Track headers and the original-audio volume, reflected in the preview (P2-7): mute
+        and gain of the original audio (the source sound), and a black picture while the video
+        track is hidden, with the sound going on."""
+        orig_tr = p.timeline.track("orig_audio")
+        video_tr = p.timeline.track("video")
+        if self.player is not None and hasattr(self.player, "set_muted"):
+            self.player.set_muted(bool(orig_tr.muted))
+        if self.player is not None and hasattr(self.player, "set_volume"):
+            self.player.set_volume(float(orig_tr.gain))
+        if self.player_view is not None and hasattr(self.player_view, "set_hidden"):
+            self.player_view.set_hidden(bool(video_tr.hidden))
 
     def project_dir(self):
         return self.session.store.project_dir(self.doc.project.id)
@@ -1076,6 +1085,8 @@ class EditorWindow(QMainWindow):
 
     # timeline editing tools (Select / Split / Delete / Ripple / Track flags / Drag / Trim / Context)
     def _on_track_flag_toggled(self, track_id: str, flag: str, checked: bool) -> None:
+        if track_id == "video" and flag == "mute":
+            track_id = "orig_audio"              # the video's sound is the original-audio track
         kw = {}
         if flag == "lock":
             kw["locked"] = checked

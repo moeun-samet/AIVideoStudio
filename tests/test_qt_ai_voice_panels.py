@@ -189,10 +189,12 @@ def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     win._delete_video_overlay(oid)
     assert len(win.doc.project.ui.get("video_overlays") or []) == 0
 
-    # Embedded Subtitle controls inside Edit Video panel still update project.subtitle_styles
-    win.subtitle_panel.swatch_btns["cyan"].click()
-    win.subtitle_panel.size_slider.setValue(44)
-    assert win.doc.project.subtitle_styles["default"]["highlight"] == "#5EEAD4"
+    # Subtitle panel presets and the Style inspector update the default subtitle style (P4-2)
+    win.subtitle_panel.cards["box_pill"].click()
+    assert win.doc.project.subtitle_styles["default"]["preset"] == "box_pill"
+    win.style_inspector.colors.swatches[2].click()
+    win.style_inspector.size.setValue(44)
+    assert win.doc.project.subtitle_styles["default"]["color"] == "#5EEAD4"
     assert win.doc.project.subtitle_styles["default"]["size_px"] == 44
 
     # Export panel updates orig_audio gain & aspect ratio

@@ -68,6 +68,25 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P4-2 Subtitle panel presets + Style inspector (editor-06a)
+- **Completed (P4-2, branch `feat/p4-2-subtitle-style`, stacked on P4-1):**
+  - The rail has a "អក្សររត់ (Subtitle)" tab after Voice (`rail.TABS`). The old subtitle sub-tab of Edit Video is gone, with its split and delete buttons; split and delete stay in the timeline menus.
+  - `src/ui_qt/panels/subtitle.py` rewritten:
+    - 2-column grid of `PresetCard`s (Clean, Bold Yellow, Box Pill, TikTok Center, Karaoke). Each draws "សួស្តី" with the preset's real font, colours, outline, box and karaoke split on a 52 px #3A3F4A frame.
+    - Drag hint; burn-in checkbox (`burnChanged`); SRT export footer.
+    - Header meta shows the aspect.
+    - Signal `presetChosen`.
+  - New `src/ui_qt/inspector/subtitle_style.py` (`SubtitleStyleInspector`):
+    - Size slider with a mono value, chars/line field.
+    - Text colour (5 swatches); highlight (4: yellow, the default preset's, plus the design's 3).
+    - Outline with px; Box with %; position buttons លើ / កណ្តាល / ក្រោម; X / Y readout.
+    - Emits `styleChanged(updates, coalesce_key)`: one undo step per control, and slider drags merge.
+  - Editor:
+    - `style_inspector` shows while the Subtitle panel is open and nothing but subtitle clips is selected (`_style_inspector_wanted`). `show_panel` re-syncs the inspector.
+    - `_choose_subtitle_preset` (one undo step); `_set_subtitle_style(updates, coalesce_key)`.
+- **Tests:** new `tests/test_subtitle_presets.py` (20): T-S1 cluster-safe lines, T-S2 golden `tests/golden/ass_preset_<key>.ass` per preset, T-S3 SRT/ASS share cues, all for every preset; plus the rail, inspector visibility, preset undo, control merging and burn-in. Updated `test_qt_ai_voice_panels`. Full suite: 945 passed.
+- **Next:** P4-3 (drag position, Y chip, safe areas, 9:16 canvas, editor-06b).
+
 ### 2026-12-20 — P4-1 live ASS in mpv (Phase 4 start)
 - **Completed (P4-1, branch `feat/p4-1-live-ass`):** the preview now shows the subtitles the export burns in, live.
   - New `src/core/subtitle_style.py`: one style model.

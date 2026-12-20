@@ -43,7 +43,8 @@ DEFAULT_PRESET = "bold_yellow"
 # Style inspector swatches (design 06a)
 TEXT_COLORS = (("white", "#FFFFFF"), ("yellow", "#FFD60A"), ("cyan", "#5EEAD4"), ("pink", "#F9A8D4"),
                ("black", "#111111"))
-HIGHLIGHT_COLORS = (("accent", "#6D5DFC"), ("green", "#22C55E"), ("orange", "#F97316"))
+# the design's three, plus the default preset's yellow so its highlight is one of them
+HIGHLIGHT_COLORS = (("yellow", "#FFD60A"), ("accent", "#6D5DFC"), ("green", "#22C55E"), ("orange", "#F97316"))
 
 # position buttons (លើ / កណ្តាល / ក្រោម) put the bottom of the text at these heights
 POSITION_Y = {"top": 0.20, "center": 0.55, "bottom": 0.88}

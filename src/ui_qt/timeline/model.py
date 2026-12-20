@@ -46,6 +46,7 @@ class VoiceView:
     tempo: float = 1.0                  # take seconds per timeline second
     audio_start_us: Optional[int] = None  # where the take is heard; None: not placed
     progress: Optional[float] = None    # generating: 0..1
+    orphaned: bool = False              # its video moment was cut out (plan 3.3): flagged
 
 
 @dataclass(frozen=True)
@@ -159,7 +160,8 @@ def build(p: Optional[Project], progress: Optional[Dict[str, float]] = None) -> 
         voices.append(VoiceView(c.id, c.segment, numbers.get(c.segment, 0), start, end, status, label, tail,
                                 take=c.take if status in (ss.READY, ss.STALE, OVERFLOW) else None,
                                 trim_in_us=c.trim_in_us, tempo=tempo, audio_start_us=audio_start,
-                                progress=None if frac is None else max(0.0, min(1.0, float(frac)))))
+                                progress=None if frac is None else max(0.0, min(1.0, float(frac))),
+                                orphaned=bool(c.orphaned)))
 
     vids = []
     for i, c in enumerate(sorted(p.timeline.video.clips, key=lambda c: c.start_us)):

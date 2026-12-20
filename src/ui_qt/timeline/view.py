@@ -312,7 +312,9 @@ class TimelineView(QGraphicsView):
         return True
 
     def keyPressEvent(self, e) -> None:
-        if e.key() == Qt.Key.Key_Escape and self.cancel_drag():
+        if e.key() == Qt.Key.Key_Escape:
+            if not self.cancel_drag() and self.area.selected_kind:
+                self.area.select_clip("", "")         # Esc again: nothing selected
             e.accept()
             return
         if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not self.area.model.empty:

@@ -27,6 +27,7 @@ MIN_TEXT_W = 14              # narrower clips draw no text, waveform or thumbnai
 WAVE_PITCH = 4               # voice waveform: one 1 px bar every 4 px (editor-components)
 WAVE_OPACITY = 0.8
 LINE_H = 17                  # first line of a voice clip: dot, #n, label
+ORPHAN_TIP = "ទីតាំងវីដេអូរបស់ឃ្លានេះត្រូវបានកាត់ចេញ (Orphaned)"
 
 # (background, border, dot, label colour) per voice status (design 02, 03, 05)
 VOICE_COLORS: Dict[str, Tuple[str, str, str, str]] = {
@@ -166,6 +167,17 @@ class VoiceClipItem(ClipItem):
         super().__init__(row_y, row_h, data)
         self.peaks = peaks            # media_assets.Peaks of the take, or None
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemUsesExtendedStyleOption, True)
+        if data is not None and data.orphaned:
+            self.setToolTip(ORPHAN_TIP)
+
+    def paint_orphan(self, painter: QPainter) -> None:
+        """An orphaned clip (its moment was cut out) gets a dashed amber outline inside its
+        border, so it stands out until the user moves or re-anchors it."""
+        pen = QPen(qcolor(S["stale"]["border"]), 1)
+        pen.setDashPattern([3, 2])
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(_rounded(self.rect().adjusted(2.5, 2.5, -2.5, -2.5), (RADIUS - 1,) * 4))
 
     def colors(self) -> Tuple[str, str, str, str]:
         return VOICE_COLORS.get(self.data_.status, VOICE_COLORS[ss.DRAFT])
@@ -214,6 +226,8 @@ class VoiceClipItem(ClipItem):
             fill = QRectF(r.left(), r.top(), r.width() * self.data_.progress, r.height())
             painter.fillRect(fill, qcolor(S["generating"]["fill"]))
             painter.restore()
+        if self.data_.orphaned and r.width() > 6:
+            self.paint_orphan(painter)
         if r.width() < MIN_TEXT_W:
             return
         exposed = opt.exposedRect if opt is not None else self.boundingRect()

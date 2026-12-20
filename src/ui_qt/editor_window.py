@@ -24,6 +24,7 @@ from src.ui_qt.document import NEW_TITLE, VIDEO_EXTENSIONS, EditorDocument
 from src.ui_qt.indexing import IndexController
 from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
+from src.ui_qt.inspector.video_clip import VideoClipInspector
 from src.ui_qt.panels.ai import AiPanel
 from src.ui_qt.panels.base import PlaceholderPanel
 from src.ui_qt.panels.edit_video import EditVideoPanel
@@ -281,8 +282,12 @@ class EditorWindow(QMainWindow):
         self.inspector_stack.setMinimumWidth(0)
         self.project_inspector = ProjectInspector()
         self.inspector_stack.addWidget(self.project_inspector)
+        self.video_inspector = VideoClipInspector()
+        self.inspector_stack.addWidget(self.video_inspector)
         self.h_split.addWidget(self.inspector_stack)
-        self.inspector_stack.hide()  # Wide preview 2-column layout (no redundant right inspector)
+        # The inspector shows only while something is selected on the timeline, so the
+        # preview stays wide otherwise (user decision 2026-12-20; see _sync_inspector)
+        self.inspector_stack.hide()
         for i, stretch in enumerate((0, 1, 0)):
             self.h_split.setStretchFactor(i, stretch)
         work_lay.addWidget(self.h_split, 1)
@@ -389,6 +394,14 @@ class EditorWindow(QMainWindow):
         self.settings_panel.autoCleanToggled.connect(self._set_auto_clean_temp)
         self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
         self.timeline.headers.flagToggled.connect(self._on_track_flag_toggled)
+        self.timeline.lanes.selectionChanged.connect(lambda _k, _i: self._sync_inspector())
+        vi = self.video_inspector
+        vi.inChanged.connect(lambda cid, us: self._trim_video_to(cid, src_in_us=us))
+        vi.outChanged.connect(lambda cid, us: self._trim_video_to(cid, src_out_us=us))
+        vi.volumeChanged.connect(lambda g: self._set_orig_audio(self.doc.project.timeline.track("orig_audio").muted, g))
+        vi.duckToggled.connect(lambda on: self.doc.do(timeline.set_orig_duck, on, label="Duck សំឡេងដើម (Duck)"))
+        vi.splitRequested.connect(lambda _cid: self._on_timeline_tool("split"))
+        vi.deleteRequested.connect(self._delete_video_clip)
         self.timeline.lanes.clipMoved.connect(self._on_timeline_clip_moved)
         self.timeline.lanes.videoTrimmed.connect(self._on_timeline_video_trimmed)
         self.timeline.lanes.deleteSelectedRequested.connect(lambda: self._on_timeline_tool("delete"))
@@ -543,6 +556,7 @@ class EditorWindow(QMainWindow):
         if self.player is not None and hasattr(self.player, "set_volume"):
             self.player.set_volume(float(orig_tr.gain))
         self.timeline.set_project(p)
+        self._sync_inspector()
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.set_time(self.timeline.lanes.playhead_us, length)
         self.preview.transport.set_enabled(self.doc.has_media, can_play=self.player is not None)
@@ -634,6 +648,7 @@ class EditorWindow(QMainWindow):
             return
         lanes.set_playhead(us, ensure_visible=True)
         self.preview.set_time(lanes.playhead_us, lanes.model.length_us)
+        self._inspector_playhead()
         # Animate Cute Studio Avatar mouth whenever playhead passes through a spoken segment
         p = self.doc.project
         if (p.ui.get("avatar") or {}).get("enabled") and not self._avatar_demo_timer.isActive():
@@ -645,12 +660,14 @@ class EditorWindow(QMainWindow):
         lanes = self.timeline.lanes
         lanes.set_playhead(us, ensure_visible=True)
         self.preview.set_time(lanes.playhead_us, lanes.model.length_us)
+        self._inspector_playhead()
         if self.player is not None:
             self.player.seek(lanes.playhead_us, exact=True)
 
     def _seeked(self, us: int) -> None:
         """A click or drag on the timeline: keyframe seeks while dragging, exact on release."""
         self.preview.set_time(us, self.timeline.lanes.model.length_us)
+        self._inspector_playhead()
         if self.player is not None:
             self.player.seek(us, exact=not self.timeline.lanes.scrubbing)
 
@@ -1044,6 +1061,65 @@ class EditorWindow(QMainWindow):
             self.timeline.toolbar.set_status("បានបិទសំឡេងដើមវីដេអូ (Muted)" if checked else "បានបើកសំឡេងដើមវីដេអូឡើងវិញ")
         elif track_id == "sub" and flag == "eye":
             self._set_subtitle_style({"enabled": not checked})
+
+    # inspector (P2-3): shown only while a clip is selected --------------------------
+    def _sync_inspector(self) -> None:
+        """Show the inspector for the timeline selection, or hide it when nothing it can
+        show is selected (a deleted clip, an empty selection; voice and subtitle clips get
+        the Segment inspector in Phase 3)."""
+        lanes = self.timeline.lanes
+        p = self.doc.project
+        shown = False
+        if lanes.selected_kind == "video" and lanes.selected_id:
+            media = None
+            try:
+                _, c = p.clip_by_id(lanes.selected_id)
+                media = p.media_by_id(c.media)
+            except Exception:
+                pass
+            sprite = self.assets.sprite(media) if media is not None else None
+            shown = self.video_inspector.update_clip(p, lanes.selected_id, lanes.playhead_us, sprite)
+            if shown:
+                self.inspector_stack.setCurrentWidget(self.video_inspector)
+        self._set_inspector_visible(shown)
+
+    def _set_inspector_visible(self, visible: bool) -> None:
+        stack = self.inspector_stack
+        if visible == stack.isVisible():
+            return
+        if not visible:
+            stack.hide()
+            return
+        sizes = self.h_split.sizes()
+        want = L["inspector.w"]
+        stack.show()
+        if len(sizes) == 3:                    # the inspector takes its width from the preview
+            sizes[1] = max(L["min.preview.w"], sizes[1] - want)
+            sizes[2] = want
+            self.h_split.setSizes(sizes)
+
+    def _inspector_playhead(self) -> None:
+        """Split in the inspector needs the playhead inside the clip."""
+        vi = self.video_inspector
+        if not vi.clip_id or not self.inspector_stack.isVisible():
+            return
+        try:
+            _, c = self.doc.project.clip_by_id(vi.clip_id)
+        except timeline.TimelineError:
+            return
+        t = self.timeline.lanes.playhead_us
+        vi.split.setEnabled(not self.doc.project.timeline.track("video").locked and c.start_us < t < c.end_us)
+
+    def _trim_video_to(self, clip_id: str, src_in_us: Optional[int] = None,
+                       src_out_us: Optional[int] = None) -> None:
+        """In / Out typed in the inspector: the other edge stays where it is."""
+        label = "កាត់ក្បាលវីដេអូ (Trim In)" if src_in_us is not None else "កាត់ចុងវីដេអូ (Trim Out)"
+        if not self.doc.do(timeline.trim_video, clip_id, src_in_us=src_in_us, src_out_us=src_out_us, label=label):
+            self._sync_inspector()             # refused: show the clip's real values again
+
+    def _delete_video_clip(self, clip_id: str) -> None:
+        if self.doc.do(timeline.delete_video_clip, clip_id, ripple=False, label="លុបឃ្លីបវីដេអូ (Delete)"):
+            self.timeline.lanes.select_clip("", "")
 
     def _on_timeline_clip_moved(self, kind: str, clip_id: str, new_start_us: int) -> None:
         # snapping happened in the view while dragging (timeline/snapping.py)

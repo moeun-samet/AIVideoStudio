@@ -6,6 +6,7 @@ LOGS_DIR/smoke_test.json, since windowed builds have no stdout; `--smoke-out FIL
 another copy to FILE). Returns 0 on success.
 """
 import importlib
+import importlib.util
 import json
 import pkgutil
 import platform
@@ -37,6 +38,9 @@ REQUIRED_MODULES = [
     "src.ui.components.library_tab", "src.ui.components.settings_tab", "src.ui.components.guide_tab",
     "src.ui.components.log_viewer",
 ]
+
+
+OPTIONAL_QT_MULTIMEDIA = ("src.ui_qt.player.qt_player",)
 
 
 def _all_src_modules() -> List[str]:
@@ -106,6 +110,11 @@ def run_smoke_test(out_path: str = "") -> int:
         report["qt_editor"] = "available" if qt else "skipped (PySide6 not installed)"
         if not qt:
             modules = [m for m in modules if not m.startswith("src.ui_qt")]
+        # The QtMultimedia fallback player needs PySide6-Addons; release builds ship Essentials
+        # and play through libmpv, so it is optional.
+        if qt and importlib.util.find_spec("PySide6.QtMultimedia") is None:
+            modules = [m for m in modules if m not in OPTIONAL_QT_MULTIMEDIA]
+            report["qt_multimedia"] = "skipped (PySide6-Addons not installed)"
         for name in modules:
             try:
                 importlib.import_module(name)

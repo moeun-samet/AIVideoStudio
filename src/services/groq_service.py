@@ -220,20 +220,23 @@ def extract_video_visual_context(
             try:
                 meta = probe_video(video_path)
                 if meta.get("has_audio"):
-                    mp3_path = os.path.join(tdir, "orig_speech.mp3")
+                    # AAC in .m4a (Whisper accepts it): every FFmpeg the app may use has an AAC
+                    # encoder, while our own FFmpeg program has no MP3 encoder on macOS
+                    speech_path = os.path.join(tdir, "orig_speech.m4a")
                     r_a = subprocess.run(
-                        [ff, "-y", "-i", video_path, "-vn", "-t", "120", "-ac", "1", "-ar", "16000", "-b:a", "32k", mp3_path],
+                        [ff, "-y", "-i", video_path, "-vn", "-t", "120", "-ac", "1", "-ar", "16000",
+                         "-c:a", "aac", "-b:a", "32k", speech_path],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         creationflags=flags,
                         timeout=15,
                     )
-                    if r_a.returncode == 0 and os.path.isfile(mp3_path) and 2000 < os.path.getsize(mp3_path) < 12 * 1024 * 1024:
-                        with open(mp3_path, "rb") as af:
+                    if r_a.returncode == 0 and os.path.isfile(speech_path) and 2000 < os.path.getsize(speech_path) < 12 * 1024 * 1024:
+                        with open(speech_path, "rb") as af:
                             wr = requests.post(
                                 "https://api.groq.com/openai/v1/audio/transcriptions",
                                 headers={"Authorization": f"Bearer {groq_api_key}"},
-                                files={"file": ("audio.mp3", af, "audio/mpeg")},
+                                files={"file": ("audio.m4a", af, "audio/mp4")},
                                 data={"model": "whisper-large-v3-turbo", "response_format": "text"},
                                 timeout=18,
                             )

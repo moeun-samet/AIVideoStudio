@@ -9,6 +9,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtGui import QAction  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from src.core import licences  # noqa: E402
 from src.ui_qt import editor_window as ew  # noqa: E402
@@ -155,6 +156,8 @@ def test_help_menu_on_macos_only(window, qapp, qtbot, store, monkeypatch):
     assert window.topbar.mapTo(window, window.topbar.rect().topLeft()).y() == 0
 
     class Cocoa:
+        instance = staticmethod(QApplication.instance)       # the window sets the app icon
+
         @staticmethod
         def platformName():
             return "cocoa"

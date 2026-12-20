@@ -10,6 +10,7 @@ from src.core.project_store import ProjectStore
 from src.ui_qt.app import EditorSession
 from src.ui_qt.editor_window import EditorWindow
 from src.ui_qt.prefs import EditorPrefs
+from tests.media import mp3_tone
 
 
 def _make_window(qtbot, tmp_path):
@@ -465,13 +466,11 @@ def test_khmer_export_filename_voice_quick_switch_and_clean_ocr(qtbot, tmp_path)
 
 
 def test_khmer_tooltip_popup_fonts_and_direct_48khz_studio_tts(qapp, tmp_path, monkeypatch):
-    import subprocess
     import wave
     from PySide6.QtWidgets import QToolTip
     from src.services import tts_engine
     from src.services.vocpm_service import VoCPMTTSService
     from src.ui_qt.theme import qss
-    from src.utils.ffmpeg_utils import get_ffmpeg_binary
 
     # 1. Theme binds bundled Inter + Hanuman font stack to QToolTip, QMenu, QComboBox popup & QListWidget
     qss.apply_theme(qapp)
@@ -482,13 +481,8 @@ def test_khmer_tooltip_popup_fonts_and_direct_48khz_studio_tts(qapp, tmp_path, m
     assert 'QComboBox QAbstractItemView, QListWidget' in css
 
     # 2. _convert_mp3_to_wav writes direct 48kHz mono s16 PCM WAV so level_to_take skips 2nd FFmpeg spawn!
-    ff = get_ffmpeg_binary()
-    sample_mp3 = str(tmp_path / "sample.mp3")
+    sample_mp3 = str(mp3_tone(tmp_path / "sample.mp3", hz=440, duration_s=0.6))
     out_wav = str(tmp_path / "studio48k.wav")
-    subprocess.run(
-        [ff, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.6", "-b:a", "96k", sample_mp3],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
-    )
     svc = VoCPMTTSService()
     svc._convert_mp3_to_wav(sample_mp3, out_wav, eff_speed=1.0, male_shift=False, boost_clarity=True)
     with wave.open(out_wav, "rb") as w:
@@ -641,11 +635,9 @@ def test_storage_cleaner_scans_clears_safely_and_updates_settings_ui(qtbot, tmp_
 
 def test_edge_tts_never_mixes_surrogate_voice_and_preview_audio_toggles_cleanly(qtbot, tmp_path, monkeypatch):
     import pytest
-    import subprocess
     from src.core.exceptions import VoCPMTTSError
     from src.services.vocpm_service import VoCPMTTSService
     from src.ui_qt.editor_window import EditorWindow
-    from src.utils.ffmpeg_utils import get_ffmpeg_binary
 
     # 1. Standard TTS MUST raise VoCPMTTSError when Edge Neural is unreachable rather than silently
     # injecting Google Translate robotic voice mid-video!
@@ -655,12 +647,7 @@ def test_edge_tts_never_mixes_surrogate_voice_and_preview_audio_toggles_cleanly(
         svc._synthesize_standard_tts("សួស្ដី", str(tmp_path / "out.wav"), "piseth", 1.0, lambda _m: None)
 
     # 2. _prepare_playable_wav returns native PCM WAV + exact duration for both WAV and MP3 files
-    ff = get_ffmpeg_binary()
-    mp3_p = str(tmp_path / "clip.mp3")
-    subprocess.run(
-        [ff, "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=0.8", "-b:a", "96k", mp3_p],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
-    )
+    mp3_p = str(mp3_tone(tmp_path / "clip.mp3", hz=330, duration_s=0.8))
     wav_out, dur_s = EditorWindow._prepare_playable_wav(mp3_p)
     assert wav_out.endswith(".wav") and dur_s >= 0.7
 

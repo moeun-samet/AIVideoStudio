@@ -281,9 +281,11 @@ class StudioExport:
             ffmpeg = get_ffmpeg_binary()
         settings = NarrationExportSettings(
             video_path=req.video_path, narration_path=req.narration_path, output_path=req.output_video,
-            keep_original_audio=bool(ex.get("keep_original_audio", True)),
+            keep_original_audio=bool(ex.get("keep_original_audio", True))
+            and not project.timeline.track("orig_audio").muted,     # the header's Mute (P2-7)
             bg_volume=float(project.timeline.track("orig_audio").gain),
             narration_volume=float(ex.get("voice_boost", 1.0)), ass_path=ass_path,
+            duck=project.timeline.track("orig_audio").duck,
             quality=ex.get("quality", "original"), aspect=project.settings.get("canvas", {}).get("aspect", "original"),
             hw_accel=ex.get("hw_accel", "auto"), fonts_dir=req.fonts_dir, ffmpeg=ffmpeg,
             extra_vf=req.extra_vf, overlay_png=req.overlay_png)

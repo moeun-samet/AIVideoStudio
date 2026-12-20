@@ -295,7 +295,7 @@ def moved(tmp_path):
     (new / "upper").mkdir()
     (new / "upper" / "REC.MOV").write_bytes(data)
     (new / "clip.mov").write_bytes(data)                                 # beside, not under, day1/
-    (new / "day1" / "other.mov").write_bytes(data[:-1] + b"\x00")       # same size, other bytes
+    (new / "day1" / "other.mov").write_bytes(data[:-1] + bytes([data[-1] ^ 0xFF]))   # same size, other bytes
     src.unlink()
     return m, old, new
 

@@ -44,6 +44,8 @@ from src.ui_qt.panels.script import ScriptPanel
 from src.ui_qt.panels.settings import SettingsPanel
 from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
+from src.ui_qt.player import preview_graph
+from src.ui_qt.narration_preview import NarrationPreview
 from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
 from src.ui_qt.dialogs.about import AboutDialog
@@ -218,7 +220,7 @@ class EditorWindow(QMainWindow):
 
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
-                 player=None, player_view=None, voice_jobs=None, parent=None):
+                 player=None, player_view=None, voice_jobs=None, narration_preview=None, parent=None):
         super().__init__(parent)
         install_wheel_guard()
         self.session = session
@@ -496,6 +498,7 @@ class EditorWindow(QMainWindow):
         self.timeline.lanes.seekRequested.connect(self._seeked)
         self.timeline.lanes.scrubEnded.connect(self._scrub_ended)
         self._init_player(player, player_view)
+        self._init_narration_preview(narration_preview)
         self.overlay = ShortcutsOverlay(self)
         self.topbar.shortcutsRequested.connect(self.overlay.toggle)
         self.overlay.aboutRequested.connect(self.show_about)
@@ -616,6 +619,7 @@ class EditorWindow(QMainWindow):
             self.player.set_playback_rate(float(v_edits.get("speed", 1.0) or 1.0))
         self._apply_track_flags_to_preview(p)
         self.timeline.set_project(p)
+        self._schedule_narration_preview(p)
         self.script_panel.update_project(p, self.timeline.lanes.model.voice)
         self._sync_inspector()
         self._update_voice_status()
@@ -632,15 +636,48 @@ class EditorWindow(QMainWindow):
         track is hidden, with the sound going on."""
         orig_tr = p.timeline.track("orig_audio")
         video_tr = p.timeline.track("video")
-        if self.player is not None and hasattr(self.player, "set_muted"):
-            self.player.set_muted(bool(orig_tr.muted))
-        if self.player is not None and hasattr(self.player, "set_volume"):
-            self.player.set_volume(float(orig_tr.gain))
+        narration = getattr(self, "_narration_path", None)
+        mixes = self.player is not None and hasattr(self.player, "set_narration")
+        if mixes and narration:
+            # the narration is heard (P3-5): the original audio's gain, mute and ducking are
+            # in the mix graph, built like the export's; mpv's own volume stays neutral
+            self.player.set_muted(False)
+            self.player.set_volume(1.0)
+            self.player.set_narration(narration, lambda src, narr: preview_graph.audio_graph(self.doc.project, src, narr))
+        else:
+            if mixes:
+                self.player.set_narration(None)
+            if self.player is not None and hasattr(self.player, "set_muted"):
+                self.player.set_muted(bool(orig_tr.muted))
+            if self.player is not None and hasattr(self.player, "set_volume"):
+                self.player.set_volume(float(orig_tr.gain))
         if self.player_view is not None and hasattr(self.player_view, "set_hidden"):
             self.player_view.set_hidden(bool(video_tr.hidden))
 
     def project_dir(self):
         return self.session.store.project_dir(self.doc.project.id)
+
+    # narration in the preview (P3-5) ---------------------------------------------------------
+    def _init_narration_preview(self, narration_preview=None) -> None:
+        self._narration_path: Optional[str] = None
+        if narration_preview is None and self.player is not None and hasattr(self.player, "set_narration"):
+            narration_preview = NarrationPreview(parent=self)
+        self.narration_preview = narration_preview
+        if narration_preview is not None:
+            narration_preview.ready.connect(self._on_narration_ready)
+
+    def _schedule_narration_preview(self, p) -> None:
+        if getattr(self, "narration_preview", None) is None:
+            return
+        try:
+            project_dir = self.project_dir()
+        except Exception:
+            project_dir = None
+        self.narration_preview.schedule(p, project_dir)
+
+    def _on_narration_ready(self, path) -> None:
+        self._narration_path = path
+        self._apply_track_flags_to_preview(self.doc.project)
 
     def _bind_shortcuts(self) -> None:
         sc = self.shortcuts
@@ -2923,6 +2960,8 @@ class EditorWindow(QMainWindow):
         self.indexer.cancel_all()
         if self.voice_jobs is not None:
             self.voice_jobs.shutdown()
+        if getattr(self, "narration_preview", None) is not None:
+            self.narration_preview.close()
         if self._sound_player is not None:
             self._sound_player.shutdown()
         if self.player is not None:

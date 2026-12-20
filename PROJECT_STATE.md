@@ -68,6 +68,30 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P3-5 narration preview mixing
+- **Completed (P3-5, branch `feat/p3-5-narration-preview`, stacked on P3-4):** until now the preview played only the video EDL (original audio). The narration is now heard, mixed like the export.
+  - `src/services/export_jobs.py`:
+    - `audio_mix_filters(narr_in, bg_in, out, ...)` builds the export's audio graph and is shared with the preview, with `NARRATION_FILTERS`, `DEFAULT_DUCK`, `duck_filter()` and `duck_enabled()`.
+    - `NarrationExportSettings.duck` comes from the orig_audio track's duck settings. Export now honours Duck off (plain amix).
+    - Default argv is unchanged (the golden `export_argv_v1.json` still matches).
+    - `studio_export` also drops the original audio when the track header has it muted.
+  - `src/services/narration_mixer.render(..., cache=)`: processed takes are keyed by (take, trim, length, tempo, rate), so incremental equals full (T-X6).
+  - New `src/ui_qt/narration_preview.py` (`NarrationPreview`):
+    - It renders the master 350 ms after a change, on a worker, to `<project>/preview/narration-<n>.wav`.
+    - Takes without files stay silent but keep their slot (`audible`).
+    - `mix_key` skips unchanged renders, and old files are pruned (the current and previous files are kept).
+    - It emits `ready(path or None)`.
+  - New `src/ui_qt/player/preview_graph.py`: `audio_graph(p, source_aid, narration_aid)` builds the lavfi-complex from the export filters (gain, mute, keep_original_audio, duck, voice_boost).
+  - `PlayerController.set_narration(path, graph_for)`:
+    - `audio-add` adds an external track, `lavfi-complex` mixes it with the source, and the old track is removed after the swap. There is no reload and no seek.
+    - The graph is cleared before each loadfile and re-applied on `file-loaded`. A source without sound gets the narration alone.
+    - Verified with the real libmpv: the playhead keeps moving through graph swaps.
+  - Editor:
+    - `_init_narration_preview` runs when the player can mix; `_schedule_narration_preview` runs on each refresh.
+    - `_apply_track_flags_to_preview`: with narration, mpv's mute and volume stay neutral and the original audio's gain, mute and duck go into the graph. Without narration, the P2-7 behaviour applies. The preview is closed in closeEvent.
+  - Tests: new `tests/test_narration_preview.py` (14, incl. a real-libmpv swap test, marked media). `test_qt_player` expects the file-loaded callback. Fixed a 1/256 flake in `test_media_indexer` (`other.mov` could equal `rec.mov`). Full suite 898 passed locally.
+- **Next:** P3-6 (segment split, merge, insert, delete with take reuse).
+
 ### 2026-12-20 — P3-4 timing policies + overflow, Issues popover
 - **Completed (P3-4, branch `feat/p3-4-timing-issues`, stacked on P3-3):** the layout policies were already in `narration_mixer.layout` (P0-9: fit, push, overlap, with overflow), and the striped tail in the clip items (P2-1). This task adds the UI.
   - New `src/ui_qt/issues.py`:

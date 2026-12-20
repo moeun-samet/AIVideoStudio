@@ -187,7 +187,7 @@ def test_controller_observes_the_plan_properties(qapp, fake):
     c = PlayerController(fake)
     assert set(fake.observers) == set(OBSERVED) == {"time-pos", "pause", "duration", "eof-reached",
                                                     "estimated-vf-fps"}
-    assert [t for t, _ in fake.events] == [("playback-restart",)]
+    assert [t for t, _ in fake.events] == [("playback-restart",), ("file-loaded",)]
     assert c._tick.interval() == TICK_MS == 33          # about 30 Hz
     fake.report("duration", 12.5)
     fake.report("estimated-vf-fps", 29.97)

@@ -472,7 +472,8 @@ class TimelineArea(QWidget):
         self.snap_chip = I.SnapChipItem()
         self.trim_edge = I.TrimEdgeItem(TRACKS_H)
         self.marquee = I.MarqueeItem()
-        for it in (self.snap_guide, self.snap_chip, self.trim_edge, self.marquee):
+        self.narrow = I.NarrowClipsItem()          # level of detail for clips a few px wide
+        for it in (self.snap_guide, self.snap_chip, self.trim_edge, self.marquee, self.narrow):
             self.view.scene().addItem(it)
         self.clip_items: List[I.ClipItem] = []
         self.view.horizontalScrollBar().valueChanged.connect(lambda _v: self.ruler.update())
@@ -498,6 +499,7 @@ class TimelineArea(QWidget):
             if flag != it.selected_flag:
                 it.selected_flag = flag
                 it.update()
+        self._update_narrow()
         self.selectionChanged.emit(self.selected_kind, self.selected_id)
 
     def toggle_selected(self, kind: str, clip_key: str) -> None:
@@ -653,12 +655,25 @@ class TimelineArea(QWidget):
             it.place(scale.x_for(a, self.pps) + left, scale.x_for(b, self.pps) - right)
         for line in self.marker_items:
             line.setPos(int(round(scale.x_for(line.t_us, self.pps))), 0)
+        self._update_narrow()
         content_w = scale.x_for(span, self.pps) + (0 if self.model.empty else scale.END_PAD_PX)
         self.view.scene().setSceneRect(QRectF(0, 0, max(content_w, self.lanes_width()), TRACKS_H))
         self.playhead.setVisible(not self.model.empty)
         self.playhead.setPos(int(scale.x_for(self.playhead_us, self.pps)), 0)
         self.ruler.update()
         self.view.viewport().update()
+
+    def _update_narrow(self) -> None:
+        """Hide clips too narrow for detail and draw them batched (B4); a selected clip
+        always draws itself, with its border and handles."""
+        narrow = []
+        for it in self.clip_items:
+            small = it.rect().width() < I.SOLID_W and not it.selected_flag
+            if it.isVisible() == small:
+                it.setVisible(not small)
+            if small:
+                narrow.append(it)
+        self.narrow.set_clips(narrow)
 
     def relayout_items(self) -> None:
         """Put every clip back where the model says (after a cancelled or no-op drag)."""

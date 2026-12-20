@@ -44,6 +44,9 @@ WAVE_COLORS: Dict[str, str] = {ss.READY: S["ready"]["wave"], model.OVERFLOW: S["
                                ss.STALE: S["stale"]["wave"]}
 
 
+SOLID_W = 2 * RADIUS + 2       # narrower clips draw as plain rects (level of detail, B4)
+
+
 def _rounded(rect: QRectF, radii=(RADIUS, RADIUS, RADIUS, RADIUS)) -> QPainterPath:
     """Rounded rect with per-corner radii (top-left, top-right, bottom-right, bottom-left)."""
     tl, tr, br, bl = radii
@@ -70,6 +73,9 @@ class ClipItem(QGraphicsItem):
         self.data_ = data
         self.row_y, self.row_h = row_y, row_h
         self.x0 = self.x1 = 0.0
+        self._rect = QRectF()
+        self._brect = QRectF()
+        self._place_rect()
         self.selected_flag = False
         self.kind = ""
         self.clip_key = ""
@@ -79,12 +85,31 @@ class ClipItem(QGraphicsItem):
         self.prepareGeometryChange()
         x0, x1 = round(x0), round(x1)            # whole pixels keep the 1 px borders crisp
         self.x0, self.x1 = x0, max(x1, x0 + 2)
+        self._place_rect()
+
+    def _place_rect(self) -> None:
+        # kept from place(): Qt asks for boundingRect several times per item and frame (B4)
+        self._rect = QRectF(self.x0, self.row_y + self.inset, self.x1 - self.x0, self.row_h - 2 * self.inset)
+        self._brect = self._rect.adjusted(-1, -1, 1, 1)
 
     def rect(self) -> QRectF:
-        return QRectF(self.x0, self.row_y + self.inset, self.x1 - self.x0, self.row_h - 2 * self.inset)
+        return self._rect
 
     def boundingRect(self) -> QRectF:
-        return self.rect().adjusted(-1, -1, 1, 1)
+        return self._brect
+
+    def visible_rect(self, opt) -> QRectF:
+        """The part of the item worth drawing detail in (waveforms, thumbnails): the exposed
+        rect, cut to what the views show. A one-hour lane is half a million pixels wide at
+        a close zoom, and Qt may report all of it as exposed (B4)."""
+        r = opt.exposedRect if opt is not None and not opt.exposedRect.isEmpty() else self.boundingRect()
+        scene = self.scene()
+        if scene is None:
+            return r
+        shown = QRectF()
+        for view in scene.views():
+            shown = shown.united(view.mapToScene(view.viewport().rect()).boundingRect())
+        return r.intersected(shown.adjusted(-2, 0, 2, 0)) if not shown.isEmpty() else r
 
     def box(self, painter: QPainter, bg: str, border: str, width: float = 1.0,
             radii=(RADIUS, RADIUS, RADIUS, RADIUS), open_right: bool = False) -> QRectF:
@@ -94,7 +119,18 @@ class ClipItem(QGraphicsItem):
             border = C("selection")
             width = float(SELECT_W)
             open_right = False
-        r = self.rect().adjusted(width / 2, width / 2, -width / 2, -width / 2)
+        full = self._rect
+        r = full.adjusted(width / 2, width / 2, -width / 2, -width / 2)
+        if full.width() < SOLID_W and not self.selected_flag:
+            # level of detail (B4): a clip a few pixels wide has no room for corners; a plain
+            # rect keeps an hour fitted on screen (1 000+ clips) inside one 60 fps frame
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            painter.fillRect(full, qcolor(bg))
+            if full.width() >= 3:
+                painter.setPen(QPen(qcolor(border), 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(full.adjusted(0, 0, -1, -1))
+            return r
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if not open_right:
             painter.setPen(QPen(qcolor(border), width))
@@ -132,19 +168,38 @@ class ClipItem(QGraphicsItem):
         painter.drawPath(_rounded(right, (0, RADIUS, RADIUS, 0)))
 
     def paint(self, painter: QPainter, opt, _w=None) -> None:
+        r = self._rect
+        if r.width() < SOLID_W and not self.selected_flag:
+            # level of detail (B4): an hour fitted on screen shows 1 000+ clips a few pixels
+            # wide; a plain rect in the clip's colours, without corners, text or waveform
+            bg, border = self.solid_colors()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            painter.fillRect(r, qcolor(bg))
+            if r.width() >= 3:
+                painter.setPen(qcolor(border))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(r.adjusted(0, 0, -1, -1))
+            return
         self.paint_body(painter, opt)
         if self.selected_flag:
             self.paint_handles(painter)
 
+    def solid_colors(self) -> Tuple[str, str]:
+        """(fill, border) of the clip drawn as a plain rect when it is a few pixels wide."""
+        return C("bg.hover"), C("border.strong")
+
     def paint_body(self, painter: QPainter, opt) -> None:
-        self.box(painter, C("bg.hover"), C("border.strong"))
+        self.box(painter, *self.solid_colors())
 
 
 class SubClipItem(ClipItem):
     """#2A2552 / #5144C9, text #E4E0FF 12 px, padding 0 8, elided."""
 
+    def solid_colors(self) -> Tuple[str, str]:
+        return C("sub.clip.bg"), C("sub.clip.border")
+
     def paint_body(self, painter: QPainter, _opt) -> None:
-        r = self.box(painter, C("sub.clip.bg"), C("sub.clip.border"))
+        r = self.box(painter, *self.solid_colors())
         if r.width() < MIN_TEXT_W:
             return
         font = fonts.ui_font(tokens.TYPE_SIZE["meta"])
@@ -215,6 +270,10 @@ class VoiceClipItem(ClipItem):
                 out.append((x + 0.5, max(0.5, peak * half)))
         return out
 
+    def solid_colors(self) -> Tuple[str, str]:
+        bg, border, _dot, _fg = self.colors()
+        return bg, border
+
     def paint_body(self, painter: QPainter, opt) -> None:
         bg, border, dot, fg = self.colors()
         status = self.data_.status
@@ -230,7 +289,7 @@ class VoiceClipItem(ClipItem):
             self.paint_orphan(painter)
         if r.width() < MIN_TEXT_W:
             return
-        exposed = opt.exposedRect if opt is not None else self.boundingRect()
+        exposed = self.visible_rect(opt)
         bars = self.wave_bars(exposed)
         if bars:
             wr = self.wave_rect()
@@ -270,6 +329,9 @@ class VoiceClipItem(ClipItem):
 class OverflowTailItem(ClipItem):
     """The audio past the slot: 1 px #EF4444 border without the left side, radius 0 4 4 0,
     135° stripes #EF4444 / #4A1515, 4 px each; a 1 px dashed white line where the slot ends."""
+
+    def solid_colors(self) -> Tuple[str, str]:
+        return "#4A1515", "#EF4444"
 
     def paint_body(self, painter: QPainter, _opt) -> None:
         r = self.rect()
@@ -336,6 +398,11 @@ class VideoClipItem(ClipItem):
             x += step
         return out
 
+    def solid_colors(self) -> Tuple[str, str]:
+        if getattr(self.data_, "missing", False):
+            return C("danger.border"), C("danger.border")
+        return C("bg.hover"), C("border.strong")
+
     def paint_body(self, painter: QPainter, opt) -> None:
         missing = bool(getattr(self.data_, "missing", False))
         r = self.box(painter, C("bg.hover"), C("danger.border") if missing else C("border.strong"))
@@ -345,7 +412,7 @@ class VideoClipItem(ClipItem):
             painter.fillRect(r, QBrush(qcolor("danger.fg"), Qt.BrushStyle.BDiagPattern))
             painter.restore()
         elif self.sprite is not None and r.width() >= MIN_TEXT_W:
-            exposed = opt.exposedRect if opt is not None else self.boundingRect()
+            exposed = self.visible_rect(opt)
             painter.save()
             painter.setClipPath(_rounded(self.rect().adjusted(1, 1, -1, -1), (RADIUS - 1,) * 4))
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -383,7 +450,7 @@ class WavePiece:
 def column_peaks(peaks, per_sec: int, src0_us: float, us_per_px: float, columns: int):
     """Peak (0..1) of each pixel column starting at source time src0_us."""
     import numpy as np
-    values = np.asarray(peaks, dtype=np.float32)
+    values = np.asarray(peaks)
     if columns <= 0 or not len(values):
         return np.zeros(max(columns, 0), dtype=np.float32)
     edges = src0_us + np.arange(columns + 1) * us_per_px
@@ -393,10 +460,13 @@ def column_peaks(peaks, per_sec: int, src0_us: float, us_per_px: float, columns:
     hi = np.minimum(np.maximum(idx[1:], lo + 1), len(values))
     n = int(np.count_nonzero(lo < len(values)))       # columns are in order: the rest are past the end
     if n:
+        # only the peaks under these columns, converted once (a one-hour source has 720 000)
+        start, stop = int(lo[0]), int(hi[n - 1])
+        seg = values[start:stop].astype(np.float32)
         # reduceat runs each start to the next start (columns are contiguous; a column under
         # one peak repeats its start, which gives that peak); the last runs to its own end
-        out[:n] = np.maximum.reduceat(values, lo[:n])
-        out[n - 1] = values[lo[n - 1]:hi[n - 1]].max()
+        out[:n] = np.maximum.reduceat(seg, lo[:n] - start)
+        out[n - 1] = seg[lo[n - 1] - start:].max()
     return out
 
 
@@ -436,11 +506,14 @@ class OrigAudioItem(ClipItem):
             out += [(c0 + i + 0.5, max(0.5, float(v) * half)) for i, v in enumerate(values)]
         return out
 
+    def solid_colors(self) -> Tuple[str, str]:
+        return (C("bg.active"), C("danger.border")) if self.muted else (C("orig.lane.bg"), C("orig.lane.border"))
+
     def paint_body(self, painter: QPainter, opt) -> None:
         bg_tok = C("bg.active") if self.muted else C("orig.lane.bg")
         bd_tok = C("danger.border") if self.muted else C("orig.lane.border")
         r = self.box(painter, bg_tok, bd_tok)
-        exposed = opt.exposedRect if opt is not None else self.boundingRect()
+        exposed = self.visible_rect(opt)
         lines = self.wave_lines(exposed)
         if lines:
             cy = r.center().y()
@@ -491,6 +564,49 @@ class MarkerLineItem(QGraphicsItem):
 
     def paint(self, painter: QPainter, _opt, _w=None) -> None:
         painter.fillRect(QRectF(0, 0, 1, self.h), qcolor("accent"))
+
+
+class NarrowClipsItem(QGraphicsItem):
+    """Level of detail (B4): clips only a few pixels wide (an hour fitted on screen) are
+    hidden and drawn here as plain rects, batched by colour, in one paint call instead of
+    one per clip. The clip items stay for hit-testing, selection and drags."""
+
+    def __init__(self):
+        super().__init__()
+        self.batches = {}            # (fill, border, opacity, outlined) -> [QRectF]
+        self._bounds = QRectF()
+        self.setZValue(-1)
+
+    def set_clips(self, clips) -> None:
+        self.prepareGeometryChange()
+        batches = {}
+        bounds = QRectF()
+        for it in clips:
+            fill, border = it.solid_colors()
+            r = it.rect()
+            outlined = r.width() >= 3
+            key = (fill, border, round(it.opacity(), 3), outlined)
+            batches.setdefault(key, []).append(r.adjusted(0, 0, -1, -1) if outlined else r)
+            bounds = bounds.united(r)
+        self.batches = batches
+        self._bounds = bounds
+        self.update()
+
+    @property
+    def count(self) -> int:
+        return sum(len(v) for v in self.batches.values())
+
+    def boundingRect(self) -> QRectF:
+        return self._bounds.adjusted(-1, -1, 1, 1)
+
+    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        for (fill, border, opacity, outlined), rects in self.batches.items():
+            painter.setOpacity(opacity)
+            painter.setBrush(qcolor(fill))
+            painter.setPen(qcolor(border) if outlined else Qt.PenStyle.NoPen)
+            painter.drawRects(rects)
+        painter.setOpacity(1.0)
 
 
 class MarqueeItem(QGraphicsItem):

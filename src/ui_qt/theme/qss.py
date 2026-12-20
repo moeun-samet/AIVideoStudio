@@ -14,15 +14,23 @@ from PySide6.QtWidgets import QApplication, QToolTip
 from src.ui_qt.theme import fonts, tokens
 
 
+_PARSED: dict = {}       # literal colour -> QColor; the timeline asks thousands of times a frame
+
+
 def qcolor(name_or_value: str) -> QColor:
     """QColor from a token name or a literal "#RRGGBB" / "rgba(r,g,b,a)"."""
     value = name_or_value
     if not value.startswith(("#", "rgba(")):
-        value = tokens.color(value)
-    if value.startswith("rgba("):
-        r, g, b, a = [p.strip() for p in value[5:-1].split(",")]
-        return QColor(int(r), int(g), int(b), round(float(a) * 255))
-    return QColor(value)
+        value = tokens.color(value)          # looked up each time: themes change tokens
+    parsed = _PARSED.get(value)
+    if parsed is None:
+        if value.startswith("rgba("):
+            r, g, b, a = [p.strip() for p in value[5:-1].split(",")]
+            parsed = QColor(int(r), int(g), int(b), round(float(a) * 255))
+        else:
+            parsed = QColor(value)
+        _PARSED[value] = parsed
+    return QColor(parsed)                    # a copy: callers may change alpha
 
 
 def _vars() -> dict:

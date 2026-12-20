@@ -195,3 +195,48 @@ def test_synced_subtitles_round_to_centiseconds_as_v1():
     assert (clip.start_us, clip.end_us) == (1_360_000, 2_280_000)
     assert nl.subtitle_timecodes(nl.Placement(0, R, start, 1.0, int(0.917 * R), start + int(0.917 * R), 0, True)) \
         == ("00:01.36", "00:02.28")                          # what the 0a pipeline wrote
+
+
+# ---------------------------------------------------------------- the editor's project (P5-1)
+def editor_project(env, media):
+    from src.core import timeline as T
+    S = timecode.US_PER_S
+    src = probe(media.path("clip_long"))
+    p = T.new_project("timeline")
+    p.media.append(T.Media(id="m_1", path=str(media.path("clip_long")), duration_us=int(src.duration_s * S),
+                           video=T.VideoInfo(w=src.width, h=src.height, fps=(30, 1)),
+                           audio=T.AudioInfo(present=True, sample_rate=48000, channels=2)))
+    # 0-2 s and 6-8 s of the source, back to back: a 4 s timeline with a cut at 2 s
+    p.timeline.video.clips += [T.VideoClip("c_1", "m_1", 0, 2 * S, 0), T.VideoClip("c_2", "m_1", 6 * S, 8 * S, 2 * S)]
+    for i, (text, at, src_s) in enumerate((("សួស្ដី អ្នកទាំងអស់គ្នា", 0.2, 0.2), ("  ", 1.5, 1.5),
+                                           ("ចុចប៊ូតុងនេះ", 2.4, 6.4)), 1):
+        p.segments.append(T.Segment(id=f"s_{i}", text=text, anchor=T.Anchor("m_1", int(src_s * S))))
+        p.timeline.voice.clips.append(T.VoiceClip(id=f"v_{i}", segment=f"s_{i}", start_us=int(at * S)))
+        p.timeline.sub.clips.append(T.SubtitleClip(id=f"t_{i}", segment=f"s_{i}", start_us=int(at * S),
+                                                   end_us=int((at + 1) * S)))
+    return T.check(p)
+
+
+@pytest.mark.media
+def test_run_project_exports_the_edited_timeline(env, media):
+    import copy
+    p = editor_project(env, media)
+    before = copy.deepcopy(p.to_dict())
+    runner = env["runner"]
+    res = runner.run_project(p, request(env, quality="720p"), se.StudioCallbacks())
+    info = probe(res.output)
+    assert abs(info.duration_s - 4.0) < 0.2 and (info.width, info.height) == (1280, 720) and info.has_audio
+    assert p.to_dict() == before                                   # the editor's project is untouched
+    assert sorted(env["fake"].calls) == sorted(["សួស្ដី អ្នកទាំងអស់គ្នា", "ចុចប៊ូតុងនេះ"])   # blank line skipped
+    clips = {c.segment: c for c in res.project.timeline.voice.clips}
+    assert clips["s_1"].take and clips["s_3"].take and clips["s_2"].take is None
+    assert res.duration_s == 4.0 and res.project.export["last_output"] == res.output
+    # a second export reuses the takes
+    env["fake"].calls.clear()
+    seen = []
+    se.StudioExport(env["store"], runner.engine,
+                    export_runner=lambda argv, d, percent_cb=None, cancel_check=None: (seen.append((argv, d)) or (0, ""))
+                    ).run_project(p, request(env), se.StudioCallbacks())
+    assert env["fake"].calls == [] and seen[0][1] == 4.0
+    graph = seen[0][0][seen[0][0].index("-filter_complex") + 1]
+    assert "concat=n=2:v=1:a=1[vcat][acat]" in graph and "sidechaincompress" in graph and "ass=" in graph

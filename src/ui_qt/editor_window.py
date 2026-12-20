@@ -2690,21 +2690,7 @@ class EditorWindow(QMainWindow):
         if not out_path:
             return
 
-        # Build v1-compatible segment rows from the timeline
-        vc_by_seg = {vc.segment: vc for vc in p.timeline.voice.clips}
-        sc_by_seg = {sc.segment: sc for sc in p.timeline.sub.clips}
         total_us = max(1_000_000, timeline.timeline_length(p))
-        rows = []
-        for idx, seg in enumerate(p.segments):
-            vc = vc_by_seg.get(seg.id)
-            sc = sc_by_seg.get(seg.id)
-            start_us = vc.start_us if vc else (sc.start_us if sc else 0)
-            end_us = sc.end_us if sc else min(total_us, start_us + 4_000_000)
-            rows.append({
-                "start": timecode.format_cc(start_us),
-                "end": timecode.format_cc(max(start_us + 500_000, end_us)),
-                "text": seg.text,
-            })
 
         v_info = p.settings.get("default_voice") or {}
         vid = str(v_info.get("voice_id") or "piseth")
@@ -2801,7 +2787,7 @@ class EditorWindow(QMainWindow):
             if not is_clone:
                 eff_vid = "sreymom" if ("sreymom" in vid.lower() or "ស្រីមុំ" in vlabel) else "piseth"
                 eff_vlabel = "ស្រីមុំ" if eff_vid == "sreymom" else "ពិសិដ្ឋ"
-            vdur_est = max(1.0, (primary.duration_us or total_us) / 1_000_000.0)
+            vdur_est = max(1.0, total_us / 1_000_000.0)      # the exported timeline's length
             extra_vf = build_video_edits_vf(video_edits_cfg, duration_s=vdur_est) or None
             export_fonts_dir = _prepare_export_fonts_dir()
 
@@ -2823,8 +2809,8 @@ class EditorWindow(QMainWindow):
                 project_id=p.id,
                 title=p.title or safe_title,
                 video_path=primary.path,
-                segments=rows,
-                script_text="\n".join(r["text"] for r in rows),
+                segments=[],
+                script_text="",
                 output_video=render_target,
                 narration_path=narration_tmp,
                 goal=goal,
@@ -2842,6 +2828,7 @@ class EditorWindow(QMainWindow):
                 keep_narration=has_avatar,
                 subtitle_styles=sub_styles,
                 burn_subs=burn_subs,
+                quality=str(cfg.get("studio_video_quality") or "original"),
             )
             cbs = StudioCallbacks(
                 notify=on_notify,
@@ -2853,7 +2840,7 @@ class EditorWindow(QMainWindow):
                     store=self.session.store,
                     engine=TtsEngine(),
                     lanes={"edge": 2, "voxcpm": 1},
-                ).run(req, cbs)
+                ).run_project(p, req, cbs)          # the timeline as edited: cuts, gaps, takes (P5-1)
             finally:
                 if overlay_png_tmp and os.path.isfile(overlay_png_tmp):
                     try:

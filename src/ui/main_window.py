@@ -10,6 +10,7 @@ from src.utils.ffmpeg_utils import detect_hardware_encoder
 from src.services.vocpm_service import shutdown_clone_daemon
 from src.utils.platform_utils import install_quit_handler, set_window_icon
 from src.__version__ import __version__
+from src.utils import editor_launch
 
 
 class MainWindow(ctk.CTk):
@@ -40,7 +41,7 @@ class MainWindow(ctk.CTk):
         # Floating Liquid Glass Navigation Dock
         self.sidebar = Sidebar(
             self,
-            on_navigate=self._switch_tab,
+            on_navigate=self._navigate,
             on_new_project=self._handle_new_project,
             on_toggle_collapse=self._handle_sidebar_toggle
         )
@@ -62,7 +63,11 @@ class MainWindow(ctk.CTk):
         self._tab_settings = None
 
         self.current_tab = None
-        self._switch_tab("studio")
+        if self._qt_studio():                 # Studio lives in the Qt editor: start on the Library
+            self.sidebar.set_active("library")
+            self._switch_tab("library")
+        else:
+            self._switch_tab("studio")
 
         # Enable Win11 DWM Liquid Glass frame, Khmer Unicode typing, shortcuts, and background prewarm
         self._last_win_size = (0, 0)
@@ -91,9 +96,41 @@ class MainWindow(ctk.CTk):
         self.bind("<Control-n>", lambda _e: self.sidebar._handle_new_project(), add="+")
 
     def _activate_tab_shortcut(self, tab_id: str):
+        self._navigate(tab_id)
+        return "break"
+
+    # Studio in the Qt editor (P5-5 cut-over) -------------------------------------------
+    @staticmethod
+    def _qt_studio() -> bool:
+        return editor_launch.editor_beta_enabled(config_manager.config)
+
+    def _current_tab_id(self) -> str:
+        for tid, tab in (("studio", self.tab_studio), ("clone", self._tab_clone), ("library", self._tab_library),
+                         ("guide", self._tab_guide), ("settings", self._tab_settings)):
+            if tab is not None and tab is self.current_tab:
+                return tid
+        return "library"
+
+    def _open_qt_studio(self, project_id=None) -> bool:
+        """Start the Qt editor; on failure say so and fall back to Classic Studio."""
+        try:
+            editor_launch.open_studio(project_id)
+            return True
+        except Exception as exc:
+            from tkinter import messagebox
+            messagebox.showerror("កំហុស", f"មិនអាចបើក Editor ថ្មីបានទេ — បើក Studio ចាស់ជំនួស៖\n{exc}")
+            return False
+
+    def _navigate(self, tab_id: str):
+        """Sidebar, Ctrl+1..5 and Guide links. Studio opens the Qt editor when it is on; the
+        CTk window then stays on the tab it showed."""
+        self._qt_opened = False
+        if tab_id == "studio" and self._qt_studio() and self._open_qt_studio():
+            self._qt_opened = True
+            self.sidebar.set_active(self._current_tab_id())
+            return
         self.sidebar.set_active(tab_id)
         self._switch_tab(tab_id)
-        return "break"
 
     @property
     def tab_clone(self):
@@ -110,7 +147,8 @@ class MainWindow(ctk.CTk):
     def tab_library(self):
         if self._tab_library is None:
             from src.ui.components.library_tab import LibraryTab
-            self._tab_library = LibraryTab(self.container, on_edit_project=self._handle_edit_project)
+            self._tab_library = LibraryTab(self.container, on_edit_project=self._handle_edit_project,
+                                           on_edit_classic=self._open_classic_studio)
         return self._tab_library
 
     @property
@@ -200,6 +238,9 @@ class MainWindow(ctk.CTk):
         self.after(10, _persist)
 
     def _handle_new_project(self):
+        if getattr(self, "_qt_opened", False):
+            self._qt_opened = False
+            return                            # the sidebar's navigate opened a new project in the editor
         self._switch_tab("studio")
         if hasattr(self.tab_studio, "reset_project"):
             self.tab_studio.reset_project()
@@ -207,14 +248,19 @@ class MainWindow(ctk.CTk):
             self.tab_studio.log_viewer.append_log("បានបង្កើតគម្រោងថ្មីរួចរាល់ (Project Cleared & Ready)", "SUCCESS")
 
     def _handle_edit_project(self, proj_dict: dict):
+        if self._qt_studio() and proj_dict.get("id") and self._open_qt_studio(proj_dict["id"]):
+            return
+        self._open_classic_studio(proj_dict)
+
+    def _open_classic_studio(self, proj_dict: dict):
+        """Classic Studio stays for one release after the cut-over (Library: Classic)."""
         self.sidebar.set_active("studio")
         self._switch_tab("studio")
         if hasattr(self.tab_studio, "load_project_data"):
             self.tab_studio.load_project_data(proj_dict)
 
     def _navigate_from_guide(self, tab_id: str):
-        self.sidebar.set_active(tab_id)
-        self._switch_tab(tab_id)
+        self._navigate(tab_id)
 
     def _switch_tab(self, tab_id: str):
         target_map = {
@@ -332,7 +378,7 @@ class MainWindow(ctk.CTk):
 
             self.sidebar = Sidebar(
                 self,
-                on_navigate=self._switch_tab,
+                on_navigate=self._navigate,
                 on_new_project=self._handle_new_project,
                 on_toggle_collapse=self._handle_sidebar_toggle,
             )

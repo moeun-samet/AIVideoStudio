@@ -148,9 +148,44 @@ def test_beta_buttons_need_the_flag_and_pyside6(flag, qt, expected):
     assert editor_launch.editor_beta_enabled(config, qt=qt) is expected
 
 
-def test_flag_is_off_by_default():
+def test_flag_is_on_by_default_after_the_cut_over():
     from src.core.config import DEFAULT_CONFIG
-    assert DEFAULT_CONFIG["editor_qt_beta"] is False
+    assert DEFAULT_CONFIG["editor_qt_beta"] is True and DEFAULT_CONFIG["editor_cutover"] is True
+
+
+def test_cut_over_turns_the_editor_on_once():
+    from src.core.config import apply_editor_cutover
+    old = {"editor_qt_beta": False}                     # saved by the Settings page during the beta
+    assert apply_editor_cutover(old) is True
+    assert old == {"editor_qt_beta": True, "editor_cutover": True}
+    chose_classic = {"editor_qt_beta": False, "editor_cutover": True}
+    assert apply_editor_cutover(chose_classic) is False
+    assert chose_classic["editor_qt_beta"] is False     # Classic Studio stays when chosen afterwards
+
+
+class _Proc:
+    def __init__(self):
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+
+def test_studio_reuses_the_running_new_project_editor(monkeypatch):
+    monkeypatch.setattr(editor_launch, "_new_editor", None)
+    started = []
+
+    def popen(argv, **kw):
+        started.append(argv)
+        return _Proc()
+
+    first = editor_launch.open_studio(popen=popen)
+    assert editor_launch.open_studio(popen=popen) is first and len(started) == 1
+    first.code = 0                                      # closed: Studio starts a new one
+    assert editor_launch.open_studio(popen=popen) is not first and len(started) == 2
+    editor_launch.open_studio("proj_3", popen=popen)    # a project always gets its own editor
+    editor_launch.open_studio("proj_3", popen=popen)
+    assert [a[-1] for a in started[2:]] == ["proj_3", "proj_3"] and len(started) == 4
 
 
 def test_editor_argv_for_source_and_frozen_runs():
@@ -174,3 +209,54 @@ def test_launch_editor_starts_a_detached_process():
         assert seen["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         assert seen["start_new_session"] is True
+
+
+# ------------------------------------------------------------------ CTk routing (P5-5 cut-over)
+class _Sidebar:
+    def __init__(self):
+        self.active = None
+
+    def set_active(self, tid):
+        self.active = tid
+
+
+def _window(qt_on, launch_ok=True):
+    """A MainWindow without Tk: only the attributes the routing reads."""
+    from types import SimpleNamespace
+    from src.ui import main_window as mw
+    w = SimpleNamespace(sidebar=_Sidebar(), switched=[], opened=[], classic=[])
+    w.tab_studio, w._tab_clone, w._tab_library, w._tab_guide, w._tab_settings = "S", None, "L", None, None
+    w.current_tab = "L"
+    w._qt_studio = lambda: qt_on
+    w._switch_tab = lambda tid: w.switched.append(tid)
+
+    def open_qt(pid=None):
+        w.opened.append(pid)
+        return launch_ok
+    w._open_qt_studio = open_qt
+    w._open_classic_studio = lambda d: w.classic.append(d)
+    w._current_tab_id = lambda: mw.MainWindow._current_tab_id(w)
+    return w, mw.MainWindow
+
+
+def test_studio_opens_the_qt_editor_and_the_window_stays_put():
+    w, MW = _window(qt_on=True)
+    MW._navigate(w, "studio")
+    assert w.opened == [None] and w.switched == [] and w.sidebar.active == "library"
+    MW._handle_new_project(w)                           # the sidebar's New project: editor already open
+    assert w.switched == []
+    MW._handle_edit_project(w, {"id": "proj_7"})
+    assert w.opened == [None, "proj_7"] and w.classic == []
+
+
+def test_classic_studio_when_the_editor_is_off_or_fails():
+    w, MW = _window(qt_on=False)
+    MW._navigate(w, "studio")
+    assert w.opened == [] and w.switched == ["studio"] and w.sidebar.active == "studio"
+    MW._handle_edit_project(w, {"id": "proj_7"})
+    assert w.classic == [{"id": "proj_7"}]
+    w, MW = _window(qt_on=True, launch_ok=False)
+    MW._navigate(w, "studio")
+    assert w.opened == [None] and w.switched == ["studio"]
+    MW._handle_edit_project(w, {"id": "proj_8"})
+    assert w.classic == [{"id": "proj_8"}]

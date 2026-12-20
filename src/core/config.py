@@ -41,9 +41,22 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "studio_card3_open": True,
     "studio_card4_open": True,
     "last_export_dir": "",
-    "editor_qt_beta": False,    # show "open in the new editor (Beta)" (needs PySide6)
+    "editor_qt_beta": True,     # Studio opens the Qt editor (needs PySide6); off = Classic Studio
+    "editor_cutover": True,     # the P5-5 cut-over turned editor_qt_beta on once (see load)
     "output_dir": str(OUTPUT_DIR)
 }
+
+def apply_editor_cutover(config: Dict[str, Any]) -> bool:
+    """End of Phase 5: the Qt editor becomes the Studio. Configs saved before it hold
+    `editor_qt_beta: False` (the Settings page wrote the key on every save while the editor
+    was an opt-in beta), so the flag is turned on once; a user who turns it off afterwards
+    keeps Classic Studio. True when the config changed."""
+    if config.get("editor_cutover"):
+        return False
+    config["editor_qt_beta"] = True
+    config["editor_cutover"] = True
+    return True
+
 
 class ConfigManager:
     """Manages application configuration, reading and writing to config.json."""
@@ -58,6 +71,8 @@ class ConfigManager:
                 with open(CONFIG_FILE_PATH, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
                     self._config.update(loaded)
+                if apply_editor_cutover(self._config):
+                    self.save()
                 app_logger.debug("Configuration loaded successfully from config.json")
             except Exception as e:
                 app_logger.error(f"Failed to load config.json: {e}. Using defaults.")

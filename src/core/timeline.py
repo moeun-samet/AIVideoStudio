@@ -1038,6 +1038,31 @@ def set_export_options(p: Project, aspect: Optional[str] = None, **options) -> P
     return q
 
 
+CATEGORIES = ("General", "Education", "Tutorial", "Technology", "Khmer", "Entertainment", "Work")
+VOICE_BOOSTS = (1.0, 1.25, 1.5)
+
+
+def set_category(p: Project, category: str) -> Project:
+    """The Library category (the CTk Studio's category box). Any non-empty name is kept, so a
+    category from an older Library survives."""
+    category = str(category or "").strip()
+    if not category:
+        raise TimelineError("empty category")
+    q = p.copy()
+    q.category = category
+    return q
+
+
+def set_voice_boost(p: Project, boost: float) -> Project:
+    """Narration level in the mix: 100%, 125% or 150% (the CTk Studio's voice boost)."""
+    boost = round(float(boost), 2)
+    if boost not in VOICE_BOOSTS:
+        raise TimelineError(f"unknown voice boost {boost!r}")
+    q = p.copy()
+    q.export["voice_boost"] = boost
+    return q
+
+
 def aspect_of(p: Project) -> str:
     return str((p.settings.get("canvas") or {}).get("aspect", "original"))
 

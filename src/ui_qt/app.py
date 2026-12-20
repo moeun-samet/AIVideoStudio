@@ -141,7 +141,7 @@ def run_editor(argv: List[str], store: Optional[ProjectStore] = None,
     window = EditorWindow(session)
     app.aboutToQuit.connect(session.close)
     window.show()
-    app_logger.info(f"Editor (beta) started; project: {args.project_id or 'none'}")
+    app_logger.info(f"Editor started; project: {args.project_id or 'none'}")
     if not exec_app:
         return EXIT_OK, window, session
     return app.exec()

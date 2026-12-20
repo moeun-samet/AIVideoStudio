@@ -27,7 +27,13 @@
    - រចនាបថពេញលេញលើ Figma (3 Pages: Design Tokens, Editor Workspace, Panels & Flows):
      https://www.figma.com/design/qEisCm82McaTdayC5Ed1fk
 
+### Studio និង Editor ថ្មី (Cut-over, Phase 5)
+- ចុច **Studio** នៅរបារចំហៀង (ឬ Ctrl+1 / Ctrl+N) ឬ **កែក្នុង Studio** ក្នុងបណ្ណាល័យ ដើម្បីបើកគម្រោងក្នុង Editor ថ្មី (`AIVideoStudio --editor [--project <id>]`)។
+- Studio ចាស់ (Classic) នៅមានសម្រាប់មួយ Release: ប៊ូតុង **បើកក្នុង Studio ចាស់ (Classic)** លើកាតគម្រោង ឬបិទ Settings > "Studio បើកក្នុង Editor ថ្មី"។
+- បញ្ជីប្រៀបធៀបមុខងារ៖ [`docs/editor-redesign/PARITY_CHECKLIST.md`](docs/editor-redesign/PARITY_CHECKLIST.md)។
+
 ---
+
 
 ## រចនាសម្ព័ន្ធគម្រោង (Architecture)
 

@@ -277,6 +277,7 @@ class SettingsPanel(Panel):
     storageRefreshRequested = Signal()
     storageClearRequested = Signal(list)   # list of category keys
     autoCleanToggled = Signal(bool)
+    logsRequested = Signal()             # open the logs folder (P5-5: the CTk Studio Log button)
 
     def __init__(self, config: Optional[Dict[str, Any]] = None, parent: Optional[QWidget] = None):
         super().__init__("ការកំណត់ (Settings)", "Theme · API · Data", parent)
@@ -630,6 +631,11 @@ class SettingsPanel(Panel):
         self.storage_refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.storage_refresh_btn.clicked.connect(self.storageRefreshRequested)
         top_btns.addWidget(self.storage_refresh_btn)
+        self.open_logs_btn = W.ghost_button("បើកថត Log", height=34)
+        self.open_logs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_logs_btn.setToolTip("បើកថតកំណត់ហេតុ (app.log) សម្រាប់ផ្ញើពេលមានបញ្ហា")
+        self.open_logs_btn.clicked.connect(self.logsRequested)
+        top_btns.addWidget(self.open_logs_btn)
 
         self.clear_all_cache_btn = W.primary_button("សម្អាត Cache && Temp ទាំងអស់ (Clear Data)", height=36)
         self.clear_all_cache_btn.setCursor(Qt.CursorShape.PointingHandCursor)

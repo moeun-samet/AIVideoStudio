@@ -210,6 +210,8 @@ def _notify_windows_shell_file(path: str) -> None:
 
 EXPORT_BLOCKED_TEXT = "រកមិនឃើញវីដេអូដើម។ សូមរកឯកសារវិញ (Relink) មុននឹងនាំចេញ។"
 EXPORT_OPTIONS_LABEL = "ការកំណត់នាំចេញ (Export settings)"
+CATEGORY_LABEL = "ប្តូរប្រភេទ (Category)"
+VOICE_BOOST_LABEL = "កម្រិតសំឡេងអត្ថាធិប្បាយ (Voice level)"
 ENCODER_CPU_LABEL = "CPU (libx264)"
 ENCODER_AUTO_LABEL = "GPU ស្វ័យប្រវត្តិ (Auto)"
 RELINK_FAILED_TEXT = "រកឯកសារវិញមិនបាន (Relink failed)"
@@ -450,6 +452,11 @@ class EditorWindow(QMainWindow):
             lambda: self._generate_script(self.ai_panel.current_goal(), self.ai_panel.current_tone())
         )
         self.project_inspector.goalChanged.connect(self._set_goal)
+        self.project_inspector.categoryChanged.connect(
+            lambda c: self.doc.do(timeline.set_category, c, label=CATEGORY_LABEL))
+        self.project_inspector.voiceBoostChanged.connect(
+            lambda b: self.doc.do(timeline.set_voice_boost, b, label=VOICE_BOOST_LABEL))
+        self.settings_panel.logsRequested.connect(self._open_logs)
         self.edit_video_panel.overlayAdded.connect(self._add_video_overlay)
         self.edit_video_panel.overlayEdited.connect(self._edit_video_overlay)
         self.edit_video_panel.overlayDeleted.connect(self._delete_video_overlay)
@@ -803,6 +810,14 @@ class EditorWindow(QMainWindow):
         keys = QAction("ផ្លូវកាត់ក្តារចុច (Shortcuts)", self)
         keys.triggered.connect(self.overlay.open)
         self.help_menu.addAction(keys)
+
+    def _open_logs(self, opener=None) -> Path:
+        """The logs folder (app.log), as the CTk Studio's Log console showed it (P5-5)."""
+        from src.core.paths import LOGS_DIR
+        from src.utils.platform_utils import open_path
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        (opener or open_path)(str(LOGS_DIR))
+        return LOGS_DIR
 
     def show_about(self) -> AboutDialog:
         if self.about_dialog is None:

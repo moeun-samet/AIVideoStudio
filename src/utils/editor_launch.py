@@ -1,10 +1,11 @@
 """
-Starting the Qt editor (beta) from the CustomTkinter app.
+Starting the Qt editor from the CustomTkinter app.
 
 The editor is a separate process of the same executable (`AIVideoStudio --editor
 [--project <id>]`); Tk and Qt never share a process. This module imports neither.
-The CTk app shows its "open in the new editor" buttons only when the `editor_qt_beta`
-setting is on and PySide6 is installed.
+When the `editor_qt_beta` setting is on (the default since the Phase 5 cut-over) and PySide6
+is installed, the sidebar's Studio and the Library's Edit open the Qt editor; with it off, or
+without PySide6, they open Classic Studio, which stays for one release.
 """
 import importlib.util
 import subprocess
@@ -53,3 +54,20 @@ def launch_editor(project_id: Optional[str] = None,
     """Start the editor process and return its Popen; it runs on after this call returns."""
     return popen(editor_argv(project_id), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                  stderr=subprocess.DEVNULL, close_fds=True, **_detached_kwargs())
+
+
+_new_editor: Any = None   # the editor started without a project, while it runs
+
+
+def open_studio(project_id: Optional[str] = None,
+                popen: Callable[..., Any] = subprocess.Popen) -> Any:
+    """Studio in the Qt editor. A project opens in its own editor (its `.lock` refuses a
+    second one); Studio without a project reuses the new-project editor while it is still
+    running instead of starting another."""
+    global _new_editor
+    if project_id:
+        return launch_editor(project_id, popen=popen)
+    running = _new_editor is not None and getattr(_new_editor, "poll", lambda: 0)() is None
+    if not running:
+        _new_editor = launch_editor(None, popen=popen)
+    return _new_editor

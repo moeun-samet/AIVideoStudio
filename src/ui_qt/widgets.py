@@ -129,9 +129,10 @@ class Segmented(QWidget):
     changed = Signal(str)
 
     def __init__(self, options: Iterable[tuple], value: str = "", height: int = 30,
-                 parent: Optional[QWidget] = None):
+                 parent: Optional[QWidget] = None, pad: int = 10):
         super().__init__(parent)
         self._height = height
+        self._pad = pad
         self.setObjectName("Segmented")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.retheme()
@@ -183,7 +184,7 @@ class Segmented(QWidget):
             f" border-radius: {tokens.RADIUS['card']}px; }}"
             f"#Segmented QPushButton {{ height: {height - 4}px; min-height: {height - 4}px;"
             f" max-height: {height - 4}px; border: none; border-radius: {tokens.RADIUS['control']}px;"
-            f" padding: 0 10px; background: transparent; color: {C('text.secondary')}; font-weight: 400; }}"
+            f" padding: 0 {self._pad}px; background: transparent; color: {C('text.secondary')}; font-weight: 400; }}"
             f"#Segmented QPushButton:checked {{ background: {C('bg.active')}; color: {C('text.primary')};"
             f" font-weight: 600; }}"
             f"#Segmented QPushButton:hover:!checked {{ color: {C('text.primary')}; }}"

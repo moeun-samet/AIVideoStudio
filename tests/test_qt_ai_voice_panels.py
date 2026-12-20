@@ -170,7 +170,7 @@ def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     # Script panel add / edit / split subtitle / delete
     win.script_panel.add_btn.click()
     assert len(win.doc.project.segments) == 1
-    win.script_panel.text_edit.setPlainText("សួស្ដី ពិភពលោក ដ៏ស្រស់ស្អាត")
+    win.segment_inspector.text_edit.setPlainText("សួស្ដី ពិភពលោក ដ៏ស្រស់ស្អាត")
     assert win.doc.project.segments[0].text == "សួស្ដី ពិភពលោក ដ៏ស្រស់ស្អាត"
     win.seek(1_500_000)
     win._split_subtitle_at_playhead()

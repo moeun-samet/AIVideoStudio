@@ -275,3 +275,52 @@ def test_set_export_options_is_one_edit():
         T.set_export_options(p, quality="4k")
     with pytest.raises(T.TimelineError):
         T.set_export_options(p, codec="hevc")
+
+
+# ---------------------------------------------------------------- T-C7 In/Out range and quick preview (P5-3)
+def test_tc7_range_reads_the_narration_from_the_range_start(tmp_path):
+    ct = tc.compile_timeline(project((0, 2, 0), (6, 8, 2)), range_us=(1 * S, 3 * S))
+    assert ct.offset_us == S and ct.length_us == 2 * S and not ct.identity
+    a = argvs(settings(tmp_path, ct))[0]
+    narr = a.index(str(tmp_path / "narr.wav"))
+    assert a[narr - 3:narr] == ["-ss", "1.000000", "-i"]
+    assert a[a.index("-t", narr):a.index("-t", narr) + 2] == ["-t", "2.000000"]   # output length
+    golden("range", [a], tmp_path)
+
+
+def test_tc7_quick_preview_is_half_size_ultrafast_on_the_cpu(tmp_path):
+    for kw, scale in (({}, ej.PREVIEW_SCALE), ({"aspect": "16:9"}, "scale=iw/2:ih/2")):
+        calls = argvs(settings(tmp_path, tc.compile_timeline(project((0, 2, 0), (6, 8, 2))),
+                               quality="540p", hw_accel="auto", **kw))
+        a = calls[0]
+        assert a[a.index("-c:v"):a.index("-c:v") + 6] == ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"]
+        assert scale in a[a.index("-filter_complex") + 1]
+        assert all("h264_videotoolbox" not in x for x in calls)   # never the HW encoder
+    golden("preview_16x9", calls, tmp_path)
+
+
+def test_shift_to_range_moves_and_clips_subtitles():
+    from src.services import subtitle_renderer as sr
+    p = project((0, 12, 0))
+    for i, (a, b) in enumerate(((0, 1), (2, 4), (5, 9), (10, 11)), 1):
+        p.segments.append(T.Segment(id=f"s_{i}", text=f"line {i}"))
+        p.timeline.sub.clips.append(T.SubtitleClip(id=f"t_{i}", segment=f"s_{i}", start_us=a * S, end_us=b * S))
+    sr.shift_to_range(p, 3 * S, 8 * S)
+    assert [(c.id, c.start_us // S, c.end_us // S) for c in p.timeline.sub.clips] == [("t_2", 0, 1), ("t_3", 2, 5)]
+
+
+@pytest.mark.media
+def test_real_quick_preview_of_an_in_out_range(media, tmp_path):
+    long_clip = media.path("clip_long")
+    src = probe(long_clip)
+    p = project((0, 2, 0), (6, 8, 2), size=(src.width, src.height), duration_s=src.duration_s, path=str(long_clip))
+    ct = tc.compile_timeline(p, range_us=(1 * S, 4 * S))           # 1 s of clip A, 2 s of clip B
+    narr = tmp_path / "narr.wav"
+    write_narration(narr, seconds=4.0)
+    s = ej.NarrationExportSettings(str(long_clip), str(narr), str(tmp_path / "preview.mp4"), quality="540p",
+                                   aspect="16:9", ffmpeg=ffmpeg_binary(), timeline=ct)
+    job = ej.NarrationExportJob(s)
+    info = probe(job.run())
+    assert (info.width, info.height) == (960, 540) and info.has_audio
+    assert abs(info.duration_s - 3.0) < 0.1, info.duration_s
+    assert job.encoder_label == ej.PREVIEW_LABEL

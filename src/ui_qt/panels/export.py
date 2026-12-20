@@ -26,6 +26,7 @@ QUALITIES = (
     ("original", "Original (គុណភាពដើម)"),
     ("1080p", "1080p Full HD"),
     ("720p", "720p HD (លឿន)"),
+    ("540p", "540p Quick preview (មើលសាកល្បង)"),
 )
 
 _COMBO_QSS = (
@@ -42,7 +43,7 @@ _COMBO_QSS = (
 
 
 SUMMARY_ROWS = (("quality", "គុណភាព"), ("encoder", "Encoder"), ("subs", "អក្សររត់"))
-QUALITY_SHORT = {"original": "Original", "1080p": "1080p · High", "720p": "720p · Fast"}
+QUALITY_SHORT = {"original": "Original", "1080p": "1080p · High", "720p": "720p · Fast", "540p": "540p · Preview"}
 
 
 def subs_summary(burn: bool, srt: bool) -> str:

@@ -2715,13 +2715,24 @@ class EditorWindow(QMainWindow):
             quality=str(quality or p.export.get("quality") or self.export_panel.current_quality() or "original"),
             aspect=timeline.aspect_of(p), burn_subs=bool(p.export.get("burn_subs", True)),
             srt=bool(p.export.get("srt", False)), length_us=timeline.timeline_length(p),
-            io_range=None, encoder=self._encoder_label(), parent=self)
+            io_range=self._io_range(p), encoder=self._encoder_label(), parent=self)
         self._export_dialog = dlg
         dlg.exportRequested.connect(self._start_export)
         dlg.cancelRequested.connect(self._cancel_active_task)
         dlg.finished.connect(self._export_dialog_closed)
         self._scrim().open()
         dlg.open()
+
+    @staticmethod
+    def _io_range(p):
+        """The In/Out marks as an export range (a missing mark is the start or the end), or None."""
+        tl = p.timeline
+        if tl.in_us is None and tl.out_us is None:
+            return None
+        length = timeline.timeline_length(p)
+        lo = min(int(tl.in_us or 0), length)
+        hi = min(int(tl.out_us if tl.out_us is not None else length), length)
+        return (lo, hi) if hi > lo else None
 
     def _scrim(self):
         if self._scrim_widget is None:
@@ -2760,7 +2771,8 @@ class EditorWindow(QMainWindow):
             dlg.set_running(True)
         started = time.monotonic()
         primary = timeline.primary_media(p)
-        total_us = max(1_000_000, timeline.timeline_length(p))
+        range_us = self._io_range(p) if opts.use_range else None
+        total_us = max(1_000_000, (range_us[1] - range_us[0]) if range_us else timeline.timeline_length(p))
 
         v_info = p.settings.get("default_voice") or {}
         vid = str(v_info.get("voice_id") or "piseth")
@@ -2816,6 +2828,9 @@ class EditorWindow(QMainWindow):
             out_w, out_h = int(primary.video.w), int(primary.video.h)
         else:
             out_w, out_h = 1920, 1080
+        if qual_val == "540p":          # quick preview: short side 540, as export_jobs scales it
+            k = min(1.0, 540.0 / min(out_w, out_h))
+            out_w, out_h = int(out_w * k) // 2 * 2, int(out_h * k) // 2 * 2
 
         overlay_png_tmp: Optional[str] = None
         if overlays_cfg:
@@ -2899,6 +2914,7 @@ class EditorWindow(QMainWindow):
                 subtitle_styles=sub_styles,
                 burn_subs=burn_subs,
                 quality=str(cfg.get("studio_video_quality") or "original"),
+                range_us=range_us,
             )
             cbs = StudioCallbacks(
                 notify=on_notify,

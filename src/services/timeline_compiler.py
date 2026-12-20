@@ -14,7 +14,8 @@ does (`ui_qt/player/edl.py`): a clip plays its source range, a gap plays black a
 A timeline that is the untouched source (one clip, the whole file, from 0) compiles to the
 single-source export, so it keeps stream copy when nothing else needs a re-encode.
 
-`range_us` limits the output to a timeline range (In/Out, quick preview, P5-3).
+`range_us` limits the output to a timeline range (In/Out, P5-3): the pieces are clipped to it
+and the narration master, which covers the whole timeline, is read from the range start.
 
 No Tk or Qt here.
 """
@@ -57,6 +58,7 @@ class CompiledTimeline:
     length_us: int
     identity: bool = False        # one piece, the whole source from 0
     notes: List[str] = field(default_factory=list)
+    offset_us: int = 0            # timeline time of the output's first frame (In/Out range)
 
     @property
     def length_s(self) -> float:
@@ -135,7 +137,7 @@ def compile_timeline(p: Project, range_us: Optional[Tuple[int, int]] = None) -> 
     if len(clipped) == 1 and clipped[0].path and clipped[0].src_in_us == 0 and range_us is None:
         m = media[clips[0].media]
         identity = clipped[0].length_us >= (m.duration_us or 0) - IDENTITY_SLACK_US
-    return CompiledTimeline(clipped, size, fps, hi - lo, identity)
+    return CompiledTimeline(clipped, size, fps, hi - lo, identity, offset_us=lo)
 
 
 def _seconds(us: int) -> str:
@@ -199,6 +201,8 @@ def plan(s: "export_jobs.NarrationExportSettings", ct: CompiledTimeline) -> "exp
                                pre_parts=concat_filters(ct, with_audio))
     p.source_inputs = piece_inputs(ct)
     p.bg_label, p.narr_label = "[acat]", f"[{n_inputs}:a]"
+    if ct.offset_us:                     # the narration master covers the whole timeline
+        p.narr_input_args = ["-ss", _seconds(ct.offset_us)]
     p.duration_s = ct.length_s
     cuts = len(ct.pieces)
     p.notes.insert(0, f"កំពុងផ្គុំវីដេអូតាម Timeline ({cuts} ផ្នែក)...")

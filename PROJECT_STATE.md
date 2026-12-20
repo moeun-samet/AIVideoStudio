@@ -68,6 +68,23 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P5-3 quick preview (540p ultrafast) and the In/Out export range
+- **Completed (P5-3, branch `feat/p5-3-range-preview`, stacked on P5-2):**
+  - **In/Out range:**
+    - `compile_timeline(p, range_us)` now records `offset_us`.
+    - `plan` reads the narration master (which covers the whole timeline) from the range start (`ExportPlan.narr_input_args = ["-ss", offset]`); the output is bounded by the range length.
+    - `subtitle_renderer.shift_to_range(p, lo, hi)` clips subtitle clips to the range and moves them into its time, so the burned-in ASS and the SRT match the range.
+    - `StudioExportRequest.range_us`; `run_project` mixes the full timeline and compiles the range.
+  - **Quick preview:**
+    - Quality "540p" (`export_jobs.PREVIEW_QUALITY`): the short side is scaled to 540, same shape, never upscaled; a 16:9 / 9:16 canvas is halved (960x540 / 540x960).
+    - Encoded with x264 `ultrafast` `crf 28` on the CPU only (no HW detection); encoder label "CPU ultrafast (preview)".
+    - Overlay PNGs are rendered at the preview size.
+    - `timeline.EXPORT_QUALITIES` gains "540p"; the export dialog and panel offer "540p · Quick preview".
+  - Editor: `_io_range(p)` turns the In/Out marks into a range (a missing mark means start or end). The dialog's "In / Out 00:12–01:40" radio is enabled when marks exist and passes `range_us`.
+- **Files:** `src/services/timeline_compiler.py`, `src/services/export_jobs.py`, `src/services/subtitle_renderer.py`, `src/services/studio_export.py`, `src/core/timeline.py`, `src/ui_qt/editor_window.py`, `src/ui_qt/dialogs/export.py`, `src/ui_qt/panels/export.py`; tests `tests/test_timeline_compiler.py` (T-C7 range and preview argv goldens `compile_range.json`, `compile_preview_16x9.json`, `shift_to_range`, a real 540p range export: 960x540, 3.0 s), `tests/test_studio_export.py` (range: narration seek, shifted ASS), `tests/test_qt_export_timeline.py` (In/Out radio → `range_us`).
+- **Tests:** compiler 21, studio export 8, export dialogs 7 passed. Full suite 999 passed (macOS, offscreen).
+- **Next:** P5-4 hardening and performance budgets B1-B5.
+
 ### 2026-12-20 — P5-2 Export dialog and Video ready dialog (editor-07a/07b)
 - **Completed (P5-2, branch `feat/p5-2-export-dialog`, stacked on P5-1):**
   - New `src/ui_qt/dialogs/export.py`:

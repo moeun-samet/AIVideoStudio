@@ -57,6 +57,12 @@ def audio_mix_filters(narr_in: str, bg_in: Optional[str], out: str, narration_vo
             f"[bg][narr]{AMIX}{out}"]
 CPU_ENCODER: Dict[str, Any] = {"codec": "libx264", "label": "CPU (libx264)",
                                "extra_args": ["-preset", "veryfast", "-crf", "21", "-threads", "0"], "is_hw": False}
+PREVIEW_QUALITY = "540p"      # quick preview (plan P5-3): half size, x264 ultrafast, CPU
+PREVIEW_CODEC_ARGS = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-threads", "0"]
+PREVIEW_LABEL = "CPU ultrafast (preview)"
+PREVIEW_NOTE = "កំពុងនាំចេញមើលសាកល្បង 540p (Quick preview)..."
+PREVIEW_SCALE = ("scale=w='trunc(iw*min(1,540/min(iw,ih))/2)*2':"
+                 "h='trunc(ih*min(1,540/min(iw,ih))/2)*2'")
 CPU_CODEC_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "0"]
 
 Runner = Callable[..., Tuple[int, str]]   # (argv, duration_s, percent_cb, cancel_check) -> (rc, stderr)
@@ -112,6 +118,7 @@ class ExportPlan:
     bg_label: str = "[0:a]"
     narr_label: str = "[1:a]"
     duration_s: Optional[float] = None                # progress length (None: the probed source)
+    narr_input_args: List[str] = field(default_factory=list)   # e.g. -ss for an In/Out range
 
 
 def _ffmpeg_path(path: str) -> str:
@@ -152,6 +159,12 @@ def plan_video(s: NarrationExportSettings, has_audio: bool, src: str = "0:v", ov
         elif s.quality == "720p":
             post_vf.append("scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2")
             notes.append("កែសម្រួលទំហំវីដេអូទៅ 720p HD...")
+        elif s.quality == PREVIEW_QUALITY:      # short side 540, same shape, never upscaled
+            post_vf.append(PREVIEW_SCALE)
+            notes.append(PREVIEW_NOTE)
+    elif s.quality == PREVIEW_QUALITY:          # the canvas at half size: 540x960 or 960x540
+        post_vf.append("scale=iw/2:ih/2")
+        notes.append(PREVIEW_NOTE)
 
     if s.extra_vf:
         post_vf.append(s.extra_vf)
@@ -188,7 +201,7 @@ def build_argv(s: NarrationExportSettings, plan: ExportPlan, v_codec_args: List[
                                narration_volume=s.narration_volume, bg_volume=s.bg_volume, duck=s.duck,
                                use_sidechain=use_sidechain)
     sources = ["-i", s.video_path] if plan.source_inputs is None else list(plan.source_inputs)
-    inputs = [*sources, "-i", s.narration_path]
+    inputs = [*sources, *plan.narr_input_args, "-i", s.narration_path]
     if s.overlay_png and os.path.exists(s.overlay_png):
         inputs += ["-i", s.overlay_png]
     return [s.ffmpeg, "-y", *inputs,
@@ -282,7 +295,11 @@ class NarrationExportJob:
             self.notify(f"កំពុងកែលម្អគុណភាពសំឡេងអត្ថាធិប្បាយ Studio ({int(s.narration_volume * 100)}%)...")
 
         hw: Dict[str, Any] = {}
-        if plan.needs_reencode:
+        if s.quality == PREVIEW_QUALITY:
+            hw = {"codec": "libx264", "label": PREVIEW_LABEL, "extra_args": [], "is_hw": False}
+            v_primary = v_cpu = list(PREVIEW_CODEC_ARGS)
+            self.notify(f"FFmpeg កំពុង Render វីដេអូតាមរយៈ {hw['label']}...")
+        elif plan.needs_reencode:
             if str(s.hw_accel).lower() != "cpu":
                 detect = self._detect
                 if detect is None:
@@ -313,7 +330,9 @@ class NarrationExportJob:
                 self.attempts.append(argv)
                 rc, err_txt = self._runner(argv, duration, percent_cb=self._percent, cancel_check=cancelled)
                 if rc == 0:
-                    if not plan.needs_reencode:
+                    if s.quality == PREVIEW_QUALITY:
+                        self.encoder_label = PREVIEW_LABEL
+                    elif not plan.needs_reencode:
                         self.encoder_label = "Stream copy"
                     else:
                         self.encoder_label = CPU_ENCODER["label"] if use_cpu or not is_hw else hw.get("label", "")

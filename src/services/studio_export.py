@@ -23,7 +23,7 @@ import os
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import takes, timecode
 from src.core.migrate_v1 import MigrationContext, build_project
@@ -74,6 +74,7 @@ class StudioExportRequest:
     subtitle_styles: Optional[Dict[str, Any]] = None
     burn_subs: Optional[bool] = None
     quality: Optional[str] = None           # run_project: the export dialog's choice over project.export
+    range_us: Optional[Tuple[int, int]] = None   # run_project: export only [in, out) of the timeline
 
 
 @dataclass
@@ -187,7 +188,8 @@ class StudioExport:
         voice = project.settings.get("default_voice") or {}
         if voice.get("engine") == "voxcpm" and not (voice.get("ref_path") and os.path.exists(voice["ref_path"])):
             raise RuntimeError(NO_CLONE_SAMPLE)
-        ct = timeline_compiler.compile_timeline(project)
+        ct = timeline_compiler.compile_timeline(project, req.range_us)
+        full_us = max(c.end_us for c in project.timeline.video.clips)
         project_dir = self.store.project_dir(project.id)
         (project_dir / takes.AUDIO_DIR).mkdir(parents=True, exist_ok=True)
 
@@ -200,12 +202,16 @@ class StudioExport:
         self._check(cb)
         cb.step(2, STEP_MIX)
         kw = {"atempo": self.atempo} if self.atempo else {}
-        mix = narration_mixer.render(project, project_dir, req.narration_path, length_us=ct.length_us,
+        mix = narration_mixer.render(project, project_dir, req.narration_path, length_us=full_us,
                                      cancelled=cb.cancelled, **kw)
         cb.notify("សំឡេងត្រូវបានផ្គុំស៊ីចង្វាក់គ្នាតាមម៉ោងវីដេអូ ១០០%!")
         self._confirm_cut(mix.placements, {s.id: i for i, s in enumerate(project.segments)}, req, cb)
         self.sync_subtitles(project, mix.placements)
-        ass_path, srt_path = self.write_subtitles(project, project_dir, req, cb)
+        subs = project
+        if req.range_us is not None:          # subtitles in the range's own time
+            subs = copy.deepcopy(project)
+            subtitle_renderer.shift_to_range(subs, ct.offset_us, ct.offset_us + ct.length_us)
+        ass_path, srt_path = self.write_subtitles(subs, project_dir, req, cb)
 
         self._check(cb)
         cb.step(3, STEP_SUBS if ass_path else STEP_RENDER)

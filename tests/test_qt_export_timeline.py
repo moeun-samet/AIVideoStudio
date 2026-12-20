@@ -167,3 +167,33 @@ def test_export_errors_stay_in_the_dialog(editor, tmp_path, monkeypatch, exc, ex
     assert w._ready_dialog is None
     d.close_btn.click()
     assert w._export_dialog is None and not w._scrim_widget.isVisible()
+
+
+def test_in_out_marks_give_the_range_option(editor, tmp_path, monkeypatch):
+    w = editor
+    seen = {}
+
+    def run_project(self, project, req, cb):
+        seen["req"] = req
+        type(tmp_path)(req.output_video).write_bytes(b"mp4")
+        return se.StudioExportResult(req.output_video, project, [], None, 2.0, "540p", "CPU ultrafast (preview)")
+
+    monkeypatch.setattr(se.StudioExport, "run_project", run_project)
+    w._export()
+    d = w._export_dialog
+    assert not d.range_io.isEnabled()                       # no marks yet
+    d.close_btn.click()
+    w.doc.do(T.set_in_point, 12 * S, label="In")
+    w.doc.do(T.set_out_point, 100 * S, label="Out")
+    w._export()
+    d = w._export_dialog
+    assert d.range_io.isEnabled() and d.range_io.text() == "In / Out 00:12–01:40"
+    d.folder = str(tmp_path)
+    d.range_io.setChecked(True)
+    d.quality_combo.setCurrentIndex(d.quality_combo.findData("540p"))
+    d.export_btn.click()
+    assert seen["req"].range_us == (12 * S, 100 * S) and seen["req"].quality == "540p"
+    assert w._io_range(w.doc.project) == (12 * S, 100 * S)
+    q = T.set_out_point(T.set_in_point(w.doc.project, None), None)
+    assert w._io_range(q) is None
+    assert w._io_range(T.set_in_point(q, 50 * S)) == (50 * S, T.timeline_length(q))

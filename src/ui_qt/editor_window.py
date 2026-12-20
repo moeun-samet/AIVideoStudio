@@ -24,6 +24,7 @@ from src.core.logger import app_logger
 from src.core.media_info import fingerprint as media_fingerprint
 from src.core.project_store import Autosaver
 from src.services import media_indexer as mi
+from src.services import subtitle_renderer
 from src.ui_qt import indexing
 from src.ui_qt import player as player_pkg
 from src.ui_qt.bridge import call_async
@@ -208,6 +209,7 @@ def _notify_windows_shell_file(path: str) -> None:
 EXPORT_BLOCKED_TEXT = "រកមិនឃើញវីដេអូដើម។ សូមរកឯកសារវិញ (Relink) មុននឹងនាំចេញ។"
 RELINK_FAILED_TEXT = "រកឯកសារវិញមិនបាន (Relink failed)"
 CANCEL_VOICE_TEXT = "បោះបង់"
+DRAG_SUBTITLE_LABEL = "ប្តូរទីតាំងអក្សររត់ (Move Subtitle)"
 STYLE_LABEL = "កែទម្រង់អក្សររត់ (Subtitle Style)"
 PRESET_LABEL = "រចនាបថអក្សររត់"
 INSERT_SEGMENT_LABEL = "បន្ថែមឃ្លាស្គ្រីប (Add Segment)"
@@ -502,6 +504,8 @@ class EditorWindow(QMainWindow):
         self.preview.videoItemDropped.connect(self._on_video_item_dropped)
         self.preview.overlaySelected.connect(self.edit_video_panel.select_overlay_by_id)
         self.preview.overlayMoved.connect(self._move_video_overlay)
+        self.preview.subtitleDragStarted.connect(self._subtitle_drag_started)
+        self.preview.subtitleMoved.connect(self._drag_subtitle)
         self.preview.overlayResized.connect(self._resize_video_overlay)
         self.preview.overlayDeleted.connect(self._delete_video_overlay)
         self.preview.avatarMoved.connect(self._move_avatar)
@@ -640,6 +644,9 @@ class EditorWindow(QMainWindow):
         self.timeline.set_project(p)
         self._schedule_narration_preview(p)
         self._schedule_subtitle_preview(p)
+        self._preview_cues = subtitle_renderer.preview_cues(p)
+        if self.player is not None and hasattr(self.player, "set_video_filter"):
+            self.player.set_video_filter(preview_graph.canvas_vf(p))
         self.script_panel.update_project(p, self.timeline.lanes.model.voice)
         self._sync_inspector()
         self._update_voice_status()
@@ -1494,6 +1501,7 @@ class EditorWindow(QMainWindow):
         lanes = self.timeline.lanes
         p = self.doc.project
         shown = False
+        self._update_subtitle_overlay()          # the drag box shows with subtitle selections
         if len(lanes.selection) >= 2:
             shown = self.multi_inspector.update_selection(p, lanes.selection)
             if shown:
@@ -1527,6 +1535,33 @@ class EditorWindow(QMainWindow):
             if shown:
                 self.inspector_stack.setCurrentWidget(self.video_inspector)
         self._set_inspector_visible(shown)
+
+    # subtitle box on the preview (P4-3) ------------------------------------------------
+    def _subtitle_editing(self) -> bool:
+        """The drag box shows while subtitles are being styled: the Subtitle panel is open
+        or a subtitle clip is selected."""
+        if self._in_settings_page:
+            return False
+        sel = self.timeline.lanes.selection
+        return self._last_editor_panel == "subtitle" or (bool(sel) and all(k == "sub" for k, _ in sel))
+
+    def _update_subtitle_overlay(self) -> None:
+        p = self.doc.project
+        cues = getattr(self, "_preview_cues", None)
+        if cues is None:
+            return
+        cue = subtitle_renderer.cue_at(cues, self.timeline.lanes.playhead_us)
+        pos = cue.pos if cue is not None else tuple(subtitle_style.default_style(p.subtitle_styles)["pos"])
+        self.preview.set_subtitle(cue, pos, subtitle_renderer.canvas_of(p), self._subtitle_editing(),
+                                  draw_text=not hasattr(self.player, "set_subtitles"))
+
+    def _subtitle_drag_started(self) -> None:
+        self._subtitle_drag_seq = getattr(self, "_subtitle_drag_seq", 0) + 1
+
+    def _drag_subtitle(self, x: float, y: float) -> None:
+        """One undo step per drag: every move of the same drag merges into it."""
+        self.doc.do(timeline.set_subtitle_style, pos=[x, y], label=DRAG_SUBTITLE_LABEL,
+                    coalesce_key=("subtitle.drag", getattr(self, "_subtitle_drag_seq", 0)), merge=True)
 
     def _style_inspector_wanted(self) -> bool:
         """The Style inspector shows while the Subtitle panel is open and nothing but subtitle
@@ -1671,7 +1706,9 @@ class EditorWindow(QMainWindow):
             self.h_split.setSizes(sizes)
 
     def _inspector_playhead(self) -> None:
-        """Split in the inspector needs the playhead inside the clip."""
+        """Split in the inspector needs the playhead inside the clip; the subtitle box
+        follows the cue at the playhead (P4-3)."""
+        self._update_subtitle_overlay()
         vi = self.video_inspector
         if not vi.clip_id or not self.inspector_stack.isVisible():
             return

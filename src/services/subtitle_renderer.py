@@ -20,7 +20,8 @@ from __future__ import annotations
 import copy
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import timecode
 from src.services.subtitle_cues import MAX_CHUNK_CHARS, Cue, build_cues
@@ -327,6 +328,45 @@ def preview_lines(p) -> List[str]:
     if not any((r["text"] or "").strip() for r in subtitle_rows(q)):
         return []
     return ass_lines(q)
+
+
+@dataclass
+class PreviewCue:
+    """A cue as the preview draws its box (P4-3): timeline µs, the wrapped lines, the style
+    and the canvas-fraction position (`\\an2\\pos`: the bottom centre of the text)."""
+    start_us: int
+    end_us: int
+    lines: List[str]
+    style: Dict[str, Any]
+    pos: Tuple[float, float]
+
+
+def preview_cues(p) -> List[PreviewCue]:
+    """The cues the preview shows, wrapped as the ASS writer wraps them (same rows, linked
+    spans, style and `max_chars`). Empty when nothing would be burned in."""
+    if not p.export.get("burn_subs", True) or p.timeline.sub.hidden:
+        return []
+    from src.services import narration_mixer
+    q = copy.deepcopy(p)
+    apply_linked_spans(q, narration_mixer.layout(q))
+    base = style_for(q)
+    out = []
+    for row in subtitle_rows(q):
+        clip = row["clip"]
+        st = style_for(q, clip.style)
+        x, y = clip.pos_override or st.get("pos") or base["pos"]
+        max_chars = int(st.get("max_chars") or MAX_CHUNK_CHARS)
+        for cue in build_cues([row], max_piece_len=max_chars, max_chars=max_chars):
+            wrapped = wrap_pieces(cue.pieces, max_chars)
+            lines = ["".join(cue.pieces[i][0] + (cue.pieces[i][1] if k < len(idxs) - 1 else "")
+                             for k, i in enumerate(idxs)) for idxs in wrapped]
+            out.append(PreviewCue(timecode.s_to_us(cue.start_s), timecode.s_to_us(cue.end_s), lines, st,
+                                  (float(x), float(y))))
+    return out
+
+
+def cue_at(cues: Sequence[PreviewCue], t_us: int) -> Optional[PreviewCue]:
+    return next((c for c in cues if c.start_us <= t_us < c.end_us), None)
 
 
 def render_ass(p, out_path) -> str:

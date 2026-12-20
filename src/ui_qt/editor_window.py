@@ -394,7 +394,6 @@ class EditorWindow(QMainWindow):
         self.timeline.lanes.deleteSelectedRequested.connect(lambda: self._on_timeline_tool("delete"))
         self.timeline.lanes.contextActionRequested.connect(self._show_timeline_context_menu)
         self._sound_player = None
-        self._sound_audio = None
         self._last_preview_wav: Optional[str] = None
         self._sound_end_timer = QTimer(self)
         self._sound_end_timer.setSingleShot(True)
@@ -1497,19 +1496,12 @@ class EditorWindow(QMainWindow):
                     pass
 
     def _ensure_sound_player(self):
+        # libmpv (audio only), else QtMultimedia when installed: src/ui_qt/player/sound.py
         if self._sound_player is None:
-            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-            self._sound_audio = QAudioOutput(self)
-            self._sound_audio.setVolume(1.0)
-            self._sound_player = QMediaPlayer(self)
-            self._sound_player.setAudioOutput(self._sound_audio)
-            self._sound_player.playbackStateChanged.connect(self._on_sound_state_changed)
+            from src.ui_qt.player.sound import SoundPlayer
+            self._sound_player = SoundPlayer(self)
+            self._sound_player.finished.connect(self._on_sound_finished)
         return self._sound_player
-
-    def _on_sound_state_changed(self, state) -> None:
-        from PySide6.QtMultimedia import QMediaPlayer
-        if state == QMediaPlayer.PlaybackState.StoppedState:
-            self._on_sound_finished()
 
     def _on_sound_finished(self) -> None:
         self._sound_end_timer.stop()
@@ -1526,9 +1518,7 @@ class EditorWindow(QMainWindow):
                 pass
         if self._sound_player is not None:
             try:
-                from PySide6.QtCore import QUrl
                 self._sound_player.stop()
-                self._sound_player.setSource(QUrl())
             except Exception:
                 pass
         self._avatar_demo_timer.stop()
@@ -1598,11 +1588,7 @@ class EditorWindow(QMainWindow):
                     self.preview.set_avatar_talking(True)
                     self._avatar_demo_timer.start(int(round(dur_s * 1000)) + 100)
             else:
-                from PySide6.QtCore import QUrl
-                player = self._ensure_sound_player()
-                player.stop()
-                player.setSource(QUrl.fromLocalFile(os.path.abspath(str(path))))
-                player.play()
+                self._ensure_sound_player().play(str(path))
             self.voice_panel.set_playing_audio(True, disp, voice_id)
             msg = f"កំពុងចាក់សំឡេង៖ {disp}"
             self.voice_panel.status_label.setText(msg)
@@ -2233,6 +2219,8 @@ class EditorWindow(QMainWindow):
         self._stop_audio_preview()
         self.shortcuts.remove()
         self.indexer.cancel_all()
+        if self._sound_player is not None:
+            self._sound_player.shutdown()
         if self.player is not None:
             view = self.player_view
             self.player.shutdown(before_terminate=view.release if view is not None else lambda: None)

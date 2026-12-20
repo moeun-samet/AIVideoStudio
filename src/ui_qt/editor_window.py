@@ -1046,17 +1046,14 @@ class EditorWindow(QMainWindow):
             self._set_subtitle_style({"enabled": not checked})
 
     def _on_timeline_clip_moved(self, kind: str, clip_id: str, new_start_us: int) -> None:
-        if self.timeline.toolbar.snap.isChecked():
-            # Magnetic snap to playhead within 180ms
-            ph = self.timeline.lanes.playhead_us
-            if abs(new_start_us - ph) < 180_000:
-                new_start_us = ph
+        # snapping happened in the view while dragging (timeline/snapping.py)
+        ok = False
         if kind == "video":
-            self.doc.do(timeline.move_video, clip_id, new_start_us, label="ផ្លាស់ទីឃ្លីបវីដេអូ (Move Clip)")
+            ok = self.doc.do(timeline.move_video, clip_id, new_start_us, label="ផ្លាស់ទីឃ្លីបវីដេអូ (Move Clip)")
         elif kind == "voice":
-            self.doc.do(timeline.move_voice, clip_id, new_start_us, label="ផ្លាស់ទីឃ្លាសំឡេង (Move Voice)")
-        else:
-            self.refresh()
+            ok = self.doc.do(timeline.move_voice, clip_id, new_start_us, label="ផ្លាស់ទីឃ្លាសំឡេង (Move Voice)")
+        if not ok:
+            self.refresh()          # refused or unknown: put the clip back where the model has it
 
     def _on_timeline_video_trimmed(self, clip_id: str, edge: str, delta_us: int) -> None:
         p = self.doc.project

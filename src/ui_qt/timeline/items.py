@@ -337,8 +337,14 @@ class VideoClipItem(ClipItem):
         return out
 
     def paint_body(self, painter: QPainter, opt) -> None:
-        r = self.box(painter, C("bg.hover"), C("border.strong"))
-        if self.sprite is not None and r.width() >= MIN_TEXT_W:
+        missing = bool(getattr(self.data_, "missing", False))
+        r = self.box(painter, C("bg.hover"), C("danger.border") if missing else C("border.strong"))
+        if missing:                                  # media gone (plan 3.6): red hatch, no thumbnails
+            painter.save()
+            painter.setClipPath(_rounded(self.rect().adjusted(1, 1, -1, -1), (RADIUS - 1,) * 4))
+            painter.fillRect(r, QBrush(qcolor("danger.fg"), Qt.BrushStyle.BDiagPattern))
+            painter.restore()
+        elif self.sprite is not None and r.width() >= MIN_TEXT_W:
             exposed = opt.exposedRect if opt is not None else self.boundingRect()
             painter.save()
             painter.setClipPath(_rounded(self.rect().adjusted(1, 1, -1, -1), (RADIUS - 1,) * 4))

@@ -8,7 +8,7 @@ import os
 import sys
 import tempfile
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QIcon
@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBo
 
 from src.__version__ import APP_NAME
 from src.core import timecode, timeline
+from src.core.media_info import fingerprint as media_fingerprint
 from src.core.project_store import Autosaver
+from src.services import media_indexer as mi
 from src.ui_qt import indexing
 from src.ui_qt import player as player_pkg
 from src.ui_qt.bridge import call_async
@@ -41,6 +43,7 @@ from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
 from src.ui_qt.dialogs.about import AboutDialog
 from src.ui_qt.dialogs.recovery import RecoveryDialog
+from src.ui_qt.dialogs.relink import RelinkMediaDialog
 from src.ui_qt import toasts
 from src.ui_qt.dialogs.shortcuts_overlay import ABOUT_LINK, ShortcutsOverlay
 from src.ui_qt import widgets as W
@@ -190,6 +193,9 @@ def _notify_windows_shell_file(path: str) -> None:
     except Exception:
         pass
 
+
+EXPORT_BLOCKED_TEXT = "រកមិនឃើញវីដេអូដើម។ សូមរកឯកសារវិញ (Relink) មុននឹងនាំចេញ។"
+RELINK_FAILED_TEXT = "រកឯកសារវិញមិនបាន (Relink failed)"
 
 def _sizes(value, count: int, default):
     if isinstance(value, list) and len(value) == count and all(isinstance(v, int) and v >= 0 for v in value):
@@ -349,6 +355,9 @@ class EditorWindow(QMainWindow):
         self.media_panel.replaceRequested.connect(self.browse_replace_video)
         self.media_panel.useMediaRequested.connect(self._switch_active_media)
         self.media_panel.removeMediaRequested.connect(self._remove_media)
+        self.media_panel.relinkMediaRequested.connect(self._open_relink)
+        self.preview.relinkRequested.connect(lambda: self._open_relink())
+        self.relink_dialog: Optional[RelinkMediaDialog] = None
         self.script_panel.segmentSelected.connect(lambda _sid, us: self.seek(us))
         self.script_panel.segmentTextChanged.connect(self._edit_segment_text)
         self.script_panel.addSegmentRequested.connect(self._add_segment)
@@ -410,12 +419,12 @@ class EditorWindow(QMainWindow):
         vi.duckToggled.connect(lambda on: self.doc.do(timeline.set_orig_duck, on, label="Duck សំឡេងដើម (Duck)"))
         vi.splitRequested.connect(lambda _cid: self._on_timeline_tool("split"))
         vi.deleteRequested.connect(self._delete_video_clip)
-        mi = self.multi_inspector
-        mi.voiceChosen.connect(lambda v: self._set_selected_segments(voice=v, label="សំឡេង (Voice)"))
-        mi.speedChanged.connect(lambda x: self._set_selected_segments(speed=x, label="ល្បឿន (Speed)",
-                                                                       coalesce="multi.speed"))
-        mi.policyChosen.connect(lambda v: self._set_selected_segments(timing_policy=v, label="ពេលវេលា (Timing)"))
-        mi.deleteRequested.connect(lambda: self._delete_selection(False))
+        multi = self.multi_inspector
+        multi.voiceChosen.connect(lambda v: self._set_selected_segments(voice=v, label="សំឡេង (Voice)"))
+        multi.speedChanged.connect(lambda x: self._set_selected_segments(speed=x, label="ល្បឿន (Speed)",
+                                                                          coalesce="multi.speed"))
+        multi.policyChosen.connect(lambda v: self._set_selected_segments(timing_policy=v, label="ពេលវេលា (Timing)"))
+        multi.deleteRequested.connect(lambda: self._delete_selection(False))
         self.timeline.lanes.clipMoved.connect(self._on_timeline_clip_moved)
         self.timeline.lanes.videoTrimmed.connect(self._on_timeline_video_trimmed)
         self.timeline.lanes.deleteSelectedRequested.connect(lambda: self._on_timeline_tool("delete"))
@@ -476,6 +485,7 @@ class EditorWindow(QMainWindow):
         self.indexer.progressChanged.connect(self.media_panel.update_row)
         self._restore_user_defaults()
         _apply_window_branding(self)
+        self._check_missing_media()         # plan 3.6 step 1: gone files are marked missing
         self.refresh()
         self.indexer.schedule()             # an opened project may still need its derived files
         QTimer.singleShot(0, self, self._check_recovery)     # cancelled if the window is gone first
@@ -579,6 +589,7 @@ class EditorWindow(QMainWindow):
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.set_time(self.timeline.lanes.playhead_us, length)
         self.preview.transport.set_enabled(self.doc.has_media, can_play=self.player is not None)
+        self.preview.show_missing(len(self._missing_ids()))
         self._update_player_source()
 
     def _apply_track_flags_to_preview(self, p) -> None:
@@ -670,7 +681,8 @@ class EditorWindow(QMainWindow):
                 project_dir = self.project_dir()
             except Exception:
                 project_dir = None
-            url = preview_edl.edl_url(self.doc.project, project_dir)
+            if not self._missing_on_track():         # preview waits for the relink (plan 3.6)
+                url = preview_edl.edl_url(self.doc.project, project_dir)
         self.player.set_source(url)
 
     def play_pause(self) -> None:
@@ -2045,6 +2057,10 @@ class EditorWindow(QMainWindow):
 
     def _export(self, quality: Optional[str] = None) -> None:
         p = self.doc.project
+        if self._missing_ids():
+            self._message("error", EXPORT_BLOCKED_TEXT)
+            self._open_relink()
+            return
         primary = timeline.primary_media(p)
         if primary is None or not primary.path or not os.path.isfile(primary.path):
             self._show_dialog(QMessageBox.Icon.Warning, "នាំចេញ (Export)", "សូមនាំចូលវីដេអូជាមុនសិន។")
@@ -2362,6 +2378,57 @@ class EditorWindow(QMainWindow):
         for child in box.findChildren(QWidget):
             child.setFont(km_f)
         return box.exec() == QMessageBox.StandardButton.Yes
+
+    # relink (P2-8, plan 3.6) ------------------------------------------------------
+    def _missing_ids(self) -> List[str]:
+        return [m.id for m in self.doc.project.media if m.status == "missing"]
+
+    def _missing_on_track(self) -> bool:
+        gone = set(self._missing_ids())
+        return any(c.media in gone for c in self.doc.project.timeline.video.clips)
+
+    def _check_missing_media(self) -> None:
+        """Mark media whose file is gone as missing (and found ones as ok again); a system
+        update, not an undo step."""
+        p = self.doc.project
+        if mi.mark_missing(p) is not p:
+            self.doc.apply_system(mi.mark_missing)
+
+    def _open_relink(self, media_id: Optional[str] = None) -> None:
+        ids = self._missing_ids()
+        if media_id is None:
+            media_id = ids[0] if ids else None
+        if media_id is None or media_id not in ids:
+            return
+        if self.relink_dialog is not None and self.relink_dialog.isVisible():
+            self.relink_dialog.raise_()
+            return
+        dlg = RelinkMediaDialog(self.doc.project.media_by_id(media_id), self.doc._probe, self)
+        dlg.relinked.connect(self._apply_relink)
+        self.relink_dialog = dlg
+        dlg.open()
+
+    def _apply_relink(self, media_id: str, path: str) -> None:
+        """Relink one file, then the other missing media found under the new folder with the
+        same relative names (plan 3.6, step 4), as one undoable edit."""
+        p = self.doc.project
+        try:
+            media = p.media_by_id(media_id)
+            relinks = [(media_id, path, media_fingerprint(path, media.duration_us))]
+            for other_id, cand in mi.batch_candidates(p, media_id, path, self._missing_ids()).items():
+                other = p.media_by_id(other_id)
+                if mi.score_candidate(other, cand, self.doc._probe).kind == mi.EXACT:
+                    relinks.append((other_id, cand, media_fingerprint(cand, other.duration_us)))
+        except (OSError, timeline.TimelineError) as exc:
+            self._message("error", f"{RELINK_FAILED_TEXT}: {exc}")
+            return
+        if self.doc.do(mi.relink_all, relinks, label="រកឯកសារវិញ (Relink)"):
+            for mid, _path, _fp in relinks:
+                self.indexer.retry(mid)
+            self.indexer.schedule()
+            self._toast_undo(f"បានភ្ជាប់ឯកសារវិញ {len(relinks)} (Relinked)")
+            if self._missing_ids():                   # more left that the batch could not find
+                QTimer.singleShot(0, self, lambda: self._open_relink())
 
     def _message(self, kind: str, text: str) -> None:
         """Errors and notes as toasts (plan 4.3), not modal boxes."""

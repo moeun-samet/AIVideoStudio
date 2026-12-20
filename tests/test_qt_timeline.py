@@ -2,8 +2,10 @@
 design editor-03 (subtitle spans parsed from the HTML, 2 px tolerance), lane rows and
 colours, click/drag seek on the lanes and the ruler, zoom from the slider, keys and
 Ctrl/⌘+wheel around a fixed point, Fit, frame steps, and the empty state."""
+import os
 import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -38,10 +40,20 @@ def tmp_prefs(tmp_path, monkeypatch):
     monkeypatch.setattr(prefs_mod, "prefs_path", lambda: tmp_path / "editor_prefs.json")
 
 
-def make_window(qapp, qtbot, store, project=None):
+def make_window(qapp, qtbot, store, project=None, keep_paths=False):
+    """keep_paths=False: media files that do not exist (the fixtures' /videos/...) get a
+    placeholder file with the same name, so the editor does not mark them missing (P2-8)."""
     qss.apply_theme(qapp)
     session = EditorSession(store)
     if project is not None:
+        if not keep_paths:
+            media_dir = Path(store.root).parent / "media"
+            for m in project.media:
+                if m.path and not os.path.isfile(m.path):
+                    media_dir.mkdir(parents=True, exist_ok=True)
+                    stand_in = media_dir / os.path.basename(m.path)
+                    stand_in.write_bytes(b"x")
+                    m.path = str(stand_in)
         session.project = project
     doc = EditorDocument(session, CONFIG, probe=fake_probe, run_async=sync_async, save_delay_ms=0)
     w = EditorWindow(session, config=CONFIG, document=doc)

@@ -114,7 +114,14 @@ python build_exe.py
   - Header Muted chip uses the spec amber (`track.chip.muted.bg/fg`, plan 4.2).
   - Tests: new `tests/test_qt_track_headers.py` (8). Full suite 815 passed locally.
   - Not done here: Duck cannot be heard in the preview until narration is mixed into it (P3-5, `lavfi-complex`); Duck already shows in the orig-audio lane label and the inspector.
-- **Next:** P2-8 relink banner + dialog (flow 3.6 with batch relink); P2-9 performance pass.
+- **Fix on P2-7's branch:** the P2-6 reload test measured wall-clock time and failed on the macOS release runner (414 ms vs a 400 ms bound). It now checks the single-shot 250 ms reload timer instead.
+- **Completed (P2-8, branch `feat/p2-8-relink`, stacked on P2-7):** relink in the editor (plan 3.6).
+  - `services/media_indexer.py`: `mark_missing(p)` (the open-time check: gone files become `missing`, found ones `ok`; returns the same project when nothing changed) and `relink_all(p, [(id, path, fingerprint)])` (one undoable edit).
+  - New `src/ui_qt/dialogs/relink.py` (RelinkMediaDialog): old path, size, duration; "Choose file..." and "Search folder..." (same name first, then up to 20 other videos nearest in size). Exact match accepted at once; same length waits for "Use this file"; refused shows the reason. Emits `relinked(media_id, path)`.
+  - Editor: `_check_missing_media` on open (`apply_system`, no undo step); preview relink banner "រកមិនឃើញវីដេអូដើម" + Relink button (`preview_panel.show_missing`); preview gets no EDL while a clip's media is missing; export blocked with an error toast and the dialog; `_apply_relink` batch-relinks the other missing media found under the new folder (exact matches only), retries indexing, toast with Undo, and reopens the dialog if some are still missing.
+  - Media panel: "រកឯកសារវិញ (Relink)" button on missing rows (`relinkMediaRequested`). Timeline: video clips on missing media draw a red hatch (`VideoView.missing`).
+  - Tests: new `tests/test_qt_relink.py` (10). `tests/test_qt_timeline.make_window` now writes placeholder files for fixture media paths that do not exist (`keep_paths=True` to keep them missing). Full suite 825 passed locally.
+- **Next:** P2-9 performance pass (1-hour source, 500 clips, 60 fps pan/zoom).
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

@@ -109,9 +109,13 @@ class ImportButton(QPushButton):
             f"QPushButton:hover {{ border-color: {C('accent')}; }}")
 
 
+RELINK_TEXT = "រកឯកសារវិញ (Relink)"
+
+
 class MediaRow(QFrame):
     useRequested = Signal(str)
     removeRequested = Signal(str)
+    relinkRequested = Signal(str)
 
     def __init__(self, media: Media, parent: Optional[QWidget] = None, sprite=None, state=None, active: bool = False):
         super().__init__(parent)
@@ -170,6 +174,13 @@ class MediaRow(QFrame):
         self.remove_btn.setToolTip("លុបវីដេអូនេះចេញពីបញ្ជីមេឌៀ")
         self.remove_btn.clicked.connect(lambda: self.removeRequested.emit(self.media_id))
         act_row.addWidget(self.remove_btn)
+        self.relink_btn = QPushButton(RELINK_TEXT)
+        self.relink_btn.setFixedHeight(24)
+        self.relink_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.relink_btn.setFont(fonts.ui_font(11, 600))
+        self.relink_btn.clicked.connect(lambda: self.relinkRequested.emit(self.media_id))
+        self.relink_btn.hide()
+        act_row.insertWidget(0, self.relink_btn)
         outer.addLayout(act_row)
 
         self.retheme()
@@ -205,12 +216,14 @@ class MediaRow(QFrame):
         self.active_badge.setStyleSheet(
             f"color: {C('accent.link')}; background: transparent; padding: 0 2px;"
         )
-        self.use_btn.setStyleSheet(
+        primary = (
             f"QPushButton {{ background: {C('accent')}; color: {tokens.accent_on_color()};"
             f" border: none; border-radius: {tokens.RADIUS['control']}px; padding: 0 10px;"
             f" min-height: 24px; max-height: 24px; }}"
             f"QPushButton:hover {{ background: {C('accent.hover')}; }}"
         )
+        self.use_btn.setStyleSheet(primary)
+        self.relink_btn.setStyleSheet(primary)
         self.remove_btn.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {C('text.secondary')};"
             f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
@@ -228,6 +241,7 @@ class MediaRow(QFrame):
             self._apply_row_style()
         self.active_badge.setVisible(self._active)
         self.use_btn.setVisible(not self._active and media.status == "ok")
+        self.relink_btn.setVisible(media.status == "missing")
         self.remove_btn.setVisible(not self._active)
         text, kind, tip = pill_for(media, state)
         self.pill.setText(text)
@@ -244,6 +258,7 @@ class MediaPanel(Panel):
     replaceRequested = Signal()
     useMediaRequested = Signal(str)
     removeMediaRequested = Signal(str)
+    relinkMediaRequested = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("មេឌៀ (Media)", "0 ឯកសារ", parent)
@@ -330,6 +345,7 @@ class MediaPanel(Panel):
                 row = MediaRow(m, active=(m.id == self._active_media_id))
                 row.useRequested.connect(self.useMediaRequested)
                 row.removeRequested.connect(self.removeMediaRequested)
+                row.relinkRequested.connect(self.relinkMediaRequested)
                 self.rows_layout.insertWidget(1 + i, row)
                 self.rows.append(row)
         for row in self.rows:

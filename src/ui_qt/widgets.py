@@ -5,7 +5,7 @@ Colours and sizes come from theme.tokens; buttons get their look from the QSS va
 from typing import Iterable, List, Optional
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -211,6 +211,59 @@ class StatusPill(QLabel):
 
     def retheme(self) -> None:
         self.set_kind(self.kind)
+
+
+class ProgressButton(QPushButton):
+    """36 h action button that turns into its own progress bar (plan 4.3): `bg.active` with
+    white 600 text; while `progress` is set, `status.generating.bg` filled left to right in
+    `status.generating.border`, with the progress text."""
+
+    def __init__(self, text: str, height: int = 36, parent: Optional[QWidget] = None):
+        super().__init__(text, parent)
+        self.progress: Optional[float] = None
+        self._idle_text = text
+        self.setFixedHeight(height)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        f = fonts.ui_font(tokens.TYPE_SIZE["body"], 600)
+        self.setFont(f)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def set_idle(self, text: str) -> None:
+        self._idle_text = text
+        self.progress = None
+        self.setText(text)
+        self.update()
+
+    def set_progress(self, progress: Optional[float], text: str = "") -> None:
+        self.progress = None if progress is None else max(0.0, min(1.0, float(progress)))
+        self.setText(text if progress is not None else self._idle_text)
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        from src.ui_qt.theme.qss import qcolor
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(self.rect())
+        radius = tokens.RADIUS["control"]
+        path = QPainterPath()
+        path.addRoundedRect(r, radius, radius)
+        p.setClipPath(path)
+        if self.progress is not None:
+            p.fillRect(r, qcolor("status.generating.bg"))
+            p.fillRect(QRectF(r.left(), r.top(), r.width() * self.progress, r.height()),
+                       qcolor("status.generating.border"))
+        else:
+            hover = self.isEnabled() and self.underMouse()
+            p.fillRect(r, qcolor("bg.hover" if hover else "bg.active"))
+        p.setPen(QColor("#FFFFFF") if self.isEnabled() else qcolor("text.disabled"))
+        p.setFont(self.font())
+        p.drawText(r.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignCenter, self.text())
+        if self.hasFocus():
+            p.setClipping(False)
+            p.setPen(QPen(qcolor("accent.focus"), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), radius, radius)
+        p.end()
 
 
 class StatTile(QFrame):

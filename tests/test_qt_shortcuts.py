@@ -209,7 +209,8 @@ def test_overlay_blocks_other_shortcuts(active, qtbot, qapp):
 
 
 def test_unbound_shortcuts_do_nothing(window):
-    assert window.shortcuts.trigger("regenerate") is False      # R arrives with the job queue (Phase 3)
+    del window.shortcuts.handlers["regenerate"]                 # R is bound since P3-3
+    assert window.shortcuts.trigger("regenerate") is False
     with pytest.raises(KeyError):
         window.shortcuts.on("bogus", lambda _k: None)
 

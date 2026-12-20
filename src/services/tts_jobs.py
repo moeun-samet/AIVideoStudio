@@ -103,6 +103,7 @@ class TtsJobQueue:
             job = self._jobs.get(key)
             if job is not None:
                 job.owners.add(owner)
+                job.stop = False              # wanted again before a stop took effect
                 if job.state == "queued" and priority < job.priority:
                     job.priority = priority
                     heapq.heappush(self._heaps[job.lane], (priority, job.seq, job))
@@ -115,9 +116,12 @@ class TtsJobQueue:
             self._lock.notify_all()
         return h
 
-    def cancel(self, owner: Optional[str] = None, take_hash: Optional[str] = None) -> int:
+    def cancel(self, owner: Optional[str] = None, take_hash: Optional[str] = None,
+               stop_running: bool = False) -> int:
         """Drop `owner` (from every job, or from `take_hash`'s), or every owner of `take_hash`.
-        Queued jobs left without owners are cancelled; returns how many."""
+        Queued jobs left without owners are cancelled; returns how many. A running job is
+        left to finish (its audio is valid) unless `stop_running`: then it is told to stop
+        and, if the render gives up, reported as cancelled."""
         n = 0
         with self._lock:
             for job in list(self._jobs.values()):
@@ -131,6 +135,9 @@ class TtsJobQueue:
                     job.owners.clear()
                 if not job.owners and job.state == "queued":
                     n += self._drop(job)
+                elif not job.owners and job.state == "running" and stop_running:
+                    job.stop = True
+                    n += 1
         return n
 
     def cancel_all(self) -> int:
@@ -235,6 +242,8 @@ class TtsJobQueue:
                 self._jobs.pop(job.key, None)
                 if result is not None:
                     self._emit(job, "done", result=result, attempt=attempt)
+                elif job.stop and error.startswith("cancelled:"):
+                    self._emit(job, "cancelled", error=error, attempt=attempt)
                 else:
                     self._emit(job, "failed", error=error, attempt=attempt)
                 self._lock.notify_all()

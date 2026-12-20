@@ -68,6 +68,27 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P3-3 status machine + queue UI
+- **Completed (P3-3, branch `feat/p3-3-status-queue`, stacked on P3-2):** design `editor-05`.
+  - `src/core/segment_status.needs_voice(p)`: segments with text that are draft, stale or error.
+  - `src/services/tts_jobs.py`:
+    - `cancel(..., stop_running=True)` tells a running job nobody wants any more to stop. A render that gives up is reported as `cancelled`, not `failed`.
+    - A new owner of a running job clears its stop flag.
+  - `src/ui_qt/voice_jobs.py`:
+    - `cancel_segments(ids)`: the segments stop generating at once. A job that is dropped but still finishes keeps its cached file and is not attached (`_dropped`).
+    - New `segment_progress`.
+  - `widgets.ProgressButton`: 36 h, `bg.active`. While working it shows a `status.generating` fill and the progress text.
+  - `SegmentInspector`:
+    - The stale hint "អត្ថបទបានកែ · សំឡេងចាស់ត្រូវផលិតឡើងវិញ" (amber dot) shows while stale, or while generating over an old take.
+    - Pill "កំពុងផលិត N%".
+    - The Regenerate button becomes "កំពុងផលិតឡើងវិញ… N%"; clicking it then cancels (`cancelRequested`).
+    - The audio tile shows "—" unless the take is current.
+  - `editor_window.py`:
+    - `voice_status_text()` / `_update_voice_status()` drive the toolbar status: "N ឃ្លាត្រូវការសំឡេង"; "កំពុងផលិត #3 ឡើងវិញ · N ..."; the editor-02 counts while a script is generated. The status is set only when it changes. "ផលិតទាំងអស់ (Generate all)" shows when something needs a voice and a queue exists.
+    - `_queue_voices(ids, now)` backs Regenerate (NOW priority), R (`_regenerate_selection`) and Generate all (NORMAL). It clears `last_error`, then shows the toast "កំពុងផលិតសំឡេងឃ្លា #n ឡើងវិញ… ឃ្លាផ្សេងមិនប៉ះពាល់" with "បោះបង់" (`_cancel_voices`).
+  - Tests: new `tests/test_qt_voice_status.py` (10, on a gated fake engine). `test_qt_shortcuts` unbinds R explicitly. Full suite 874 passed locally.
+- **Next:** P3-4 (timing policies + overflow, Issues popover).
+
 ### 2026-12-20 — P3-2 Script panel + Segment inspector
 - **Completed (P3-2, branch `feat/p3-2-script-panel`, from main after #50):** design `editor-03`, plan 4.3 "Script row" and D12 script search.
   - `src/ui_qt/panels/script.py` rewrite:

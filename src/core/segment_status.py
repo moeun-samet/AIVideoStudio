@@ -5,7 +5,7 @@ Segment status from the project alone (plan 3.4): draft, ready, stale or error.
 job queue and the narration layout; the editor adds them on top (Phase 3).
 """
 from collections import Counter
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from src.core import takes
 from src.core.timeline import Project, VoiceClip
@@ -35,3 +35,10 @@ def base_status(project: Project, segment_id: str) -> str:
 def status_counts(project: Project) -> Dict[str, int]:
     counts = Counter(base_status(project, s.id) for s in project.segments)
     return {k: counts.get(k, 0) for k in (READY, STALE, DRAFT, ERROR)}
+
+
+def needs_voice(project: Project) -> List[str]:
+    """Segments with text whose voice is missing, out of date or failed (draft, stale,
+    error): what "ផលិតទាំងអស់ (Generate all)" makes (P3-3)."""
+    return [s.id for s in project.segments
+            if (s.text or "").strip() and base_status(project, s.id) in (DRAFT, STALE, ERROR)]

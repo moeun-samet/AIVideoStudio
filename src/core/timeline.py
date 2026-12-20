@@ -1319,6 +1319,148 @@ def set_out_point(p: Project, t_us: Optional[int]) -> Project:
     return check(q)
 
 
+# ------------------------------------------------------------------ selections (P2-5b)
+# A selection is a list of (kind, key): ("video", clip id), ("voice", voice clip id) or
+# ("sub", segment id), as the timeline reports it. Voice and subtitle entries both stand for
+# their segment.
+TIMING_POLICIES = ("fit", "push", "overlap")
+_UNSET: Any = object()
+
+
+def selection_segments(p: Project, selection: List[Tuple[str, str]]) -> List[str]:
+    """The segment ids a selection covers, in script order, without repeats."""
+    want = set()
+    voice_seg = {c.id: c.segment for c in p.timeline.voice.clips}
+    for kind, key in selection:
+        if kind == "voice" and key in voice_seg:
+            want.add(voice_seg[key])
+        elif kind == "sub" and any(s.id == key for s in p.segments):
+            want.add(key)
+    return [s.id for s in p.segments if s.id in want]
+
+
+def selection_video(p: Project, selection: List[Tuple[str, str]]) -> List[str]:
+    ids = {key for kind, key in selection if kind == "video"}
+    return [c.id for c in sorted(p.timeline.video.clips, key=lambda c: c.start_us) if c.id in ids]
+
+
+def delete_selection(p: Project, selection: List[Tuple[str, str]], ripple: bool = False) -> Project:
+    """Delete every selected video clip (right to left, so ripple closes each gap) and every
+    selected segment, as one edit."""
+    q = p
+    video = selection_video(p, selection)
+    segs = selection_segments(p, selection)
+    if not video and not segs:
+        raise TimelineError("nothing selected")
+    for cid in reversed(video):
+        q = delete_video_clip(q, cid, ripple=ripple)
+    for sid in segs:
+        q = delete_segment(q, sid)
+    return q
+
+
+def set_segments(p: Project, segment_ids: List[str], voice: Any = _UNSET, speed: Any = _UNSET,
+                 timing_policy: Any = _UNSET) -> Project:
+    """Set voice, speed and/or timing policy on several segments (the multi-select inspector).
+    None means "the project default"; arguments left out are not touched."""
+    if timing_policy is not _UNSET and timing_policy is not None and timing_policy not in TIMING_POLICIES:
+        raise TimelineError(f"unknown timing policy {timing_policy!r}")
+    q = p.copy()
+    for sid in segment_ids:
+        seg = q.segment_by_id(sid)
+        if voice is not _UNSET:
+            seg.voice = copy.deepcopy(voice)
+        if speed is not _UNSET:
+            seg.speed = None if speed is None else round(float(speed), 2)
+        if timing_policy is not _UNSET:
+            seg.timing_policy = timing_policy
+    return check(q)
+
+
+def copy_payload(p: Project, selection: List[Tuple[str, str]]) -> Dict[str, Any]:
+    """What Copy keeps: the selected video clips and segments, with their start offsets from
+    the earliest one. Plain data, so it survives later edits to the project."""
+    items: List[Dict[str, Any]] = []
+    for cid in selection_video(p, selection):
+        _, c = p.clip_by_id(cid)
+        items.append({"kind": "video", "media": c.media, "src_in_us": c.src_in_us,
+                      "src_out_us": c.src_out_us, "start_us": c.start_us})
+    for sid in selection_segments(p, selection):
+        seg = p.segment_by_id(sid)
+        vc = next((c for c in p.timeline.voice.clips if c.segment == sid), None)
+        sc = next((c for c in p.timeline.sub.clips if c.segment == sid), None)
+        start = vc.start_us if vc is not None else (sc.start_us if sc is not None else 0)
+        items.append({"kind": "segment", "text": seg.text, "voice": copy.deepcopy(seg.voice),
+                      "speed": seg.speed, "pitch": seg.pitch, "timing_policy": seg.timing_policy,
+                      "start_us": start,
+                      "take": vc.take if vc is not None else None,
+                      "trim_in_us": vc.trim_in_us if vc is not None else 0,
+                      "trim_out_us": vc.trim_out_us if vc is not None else None,
+                      "gain_db": vc.gain_db if vc is not None else 0.0,
+                      "sub_len_us": (sc.end_us - sc.start_us) if sc is not None else 3_000_000,
+                      "text_override": sc.text_override if sc is not None else None})
+    if not items:
+        raise TimelineError("nothing selected")
+    t0 = min(it["start_us"] for it in items)
+    for it in items:
+        it["offset_us"] = it.pop("start_us") - t0
+    return {"items": items}
+
+
+def paste(p: Project, payload: Dict[str, Any], at_us: int) -> Tuple[Project, List[Tuple[str, str]]]:
+    """Paste a copy_payload at `at_us`, keeping the items' spacing. Video clips must land on
+    free space and on media the project still has; segments get new ids, anchor to the
+    footage under them, and re-use their take when the project still holds it.
+    Returns the project and the pasted items as a selection."""
+    items = list((payload or {}).get("items") or [])
+    if not items:
+        raise TimelineError("nothing to paste")
+    q = p.copy()
+    at_us = max(0, int(at_us))
+    pasted: List[Tuple[str, str]] = []
+    if any(it["kind"] == "video" for it in items):
+        _editable(q, "video")
+    if any(it["kind"] == "segment" for it in items):
+        _editable(q, "voice")
+        _editable(q, "sub")
+    for it in items:
+        if it["kind"] != "video":
+            continue
+        q.media_by_id(it["media"])                      # raises when the media is gone
+        start = at_us + int(it["offset_us"])
+        clip = VideoClip(id=q.next_id("video_clip"), media=it["media"], src_in_us=int(it["src_in_us"]),
+                         src_out_us=int(it["src_out_us"]), start_us=start)
+        for other in q.timeline.video.clips:
+            if other.start_us < clip.end_us and clip.start_us < other.end_us:
+                raise TimelineError(f"paste would overlap clip {other.id}")
+        q.timeline.video.clips.append(clip)
+        pasted.append(("video", clip.id))
+    q.timeline.video.clips.sort(key=lambda c: c.start_us)
+    for it in items:
+        if it["kind"] != "segment":
+            continue
+        start = at_us + int(it["offset_us"])
+        seg_id = q.next_id("segment")
+        hit = timeline_to_source(q, start)
+        anchor = Anchor(media=hit[1], src_us=hit[2], clip=hit[0].id) if hit is not None else None
+        q.segments.append(Segment(id=seg_id, text=it["text"], voice=copy.deepcopy(it.get("voice")),
+                                  speed=it.get("speed"), pitch=it.get("pitch"),
+                                  timing_policy=it.get("timing_policy"), anchor=anchor))
+        take = it.get("take") if it.get("take") in q.takes else None
+        vc = VoiceClip(id=q.next_id("voice_clip"), segment=seg_id, start_us=start, take=take,
+                       trim_in_us=int(it.get("trim_in_us") or 0), trim_out_us=it.get("trim_out_us"),
+                       gain_db=float(it.get("gain_db") or 0.0),
+                       anchor_mode="video" if anchor is not None else "free")
+        q.timeline.voice.clips.append(vc)
+        q.timeline.sub.clips.append(SubtitleClip(id=q.next_id("subtitle_clip"), segment=seg_id, start_us=start,
+                                                 end_us=start + max(500_000, int(it.get("sub_len_us") or 0)),
+                                                 linked=True, text_override=it.get("text_override")))
+        pasted.append(("voice", vc.id))
+    if any(it["kind"] == "video" for it in items):
+        resolve_anchors(q)
+    return check(q), pasted
+
+
 def set_orig_duck(p: Project, enabled: bool) -> Project:
     """Turn ducking of the original audio under the narration on or off; the other duck
     settings (threshold, ratio, attack, release) are kept."""

@@ -99,7 +99,13 @@ python build_exe.py
   - Timeline: markers draw an 8 px accent triangle on the ruler and a 1 px accent line through the tracks (`items.MarkerLineItem`); the In/Out range is accent at 15% over the ruler. Markers were already snap targets (P2-2).
   - Editor keys: M toggles a marker at the playhead, I / O set In / Out (pressed again on the same spot, cleared), and S, Delete, Shift+Delete are now bound (they were in the registry but had no handler, so Delete did nothing). The Delete keys act on the selection only.
   - Tests: new `tests/test_qt_markers_in_out.py` (6); `test_qt_shortcuts` uses `regenerate` as its unbound example. Full suite: 793 passed.
-- **Next:** P2-5b multi-select, marquee, multi-select inspector, copy/paste; then P2-6 to P2-9.
+- **Completed (P2-5b, branch `feat/p2-5b-multiselect`, stacked on P2-5a):** multi-select and Copy / Paste.
+  - Core (`src/core/timeline.py`): `selection_segments`, `selection_video`, `delete_selection(p, sel, ripple)` (one edit), `set_segments(p, ids, voice=, speed=, timing_policy=)` (only the fields given), `copy_payload` (plain data with offsets) and `paste(p, payload, at_us)` → (project, pasted selection). Pasted segments get new ids, anchor to the footage under them and re-use their take; a video paste over another clip is refused.
+  - Timeline (`timeline/view.py`, `items.py`): `TimelineArea.selection` list with `set_selection` / `toggle_selected` / `keys_in`. Shift / Ctrl / Cmd+click toggles a clip; a plain click on a clip in a multi-selection collapses to it. A press on empty lanes seeks (quick seek, exact on release) and a drag from there draws a `MarqueeItem` that selects the clips it touches (the old lane scrub; the ruler still scrubs).
+  - New `src/ui_qt/inspector/multi.py` (MultiInspector): count, and for segments voice / speed / timing policy with mixed values shown as "—"; Delete. Speed drags coalesce into one undo step.
+  - Editor: multi inspector in the inspector stack while 2+ clips are selected; Delete / Shift+Delete on a selection; Copy (Ctrl/Cmd+C, status line) and Paste (Ctrl/Cmd+V at the playhead, pasted clips selected, toast with Undo; refused paste shows an error toast). `shortcuts.py`: `copy`, `paste`, and `TEXT_EDIT_KEYS` so Copy / Paste / Cut / Select All stay with a focused text field.
+  - Tests: new `tests/test_qt_multiselect.py` (10). Full suite 803 passed locally. PRs #43 (P2-4) and #44 (P2-5a) merged on green.
+- **Next:** P2-6 EDL preview of the edited timeline; P2-7 track headers, original volume + Duck in preview; P2-8 relink banner + dialog; P2-9 performance pass.
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

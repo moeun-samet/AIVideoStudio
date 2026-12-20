@@ -11,7 +11,6 @@ from PySide6.QtGui import QImage  # noqa: E402
 
 from src.core import timecode  # noqa: E402
 from src.core import timeline as T  # noqa: E402
-from src.ui_qt import editor_window  # noqa: E402
 from src.ui_qt.inspector import video_clip as VC  # noqa: E402
 from src.ui_qt.media_assets import Sprite  # noqa: E402
 from src.ui_qt.theme import tokens  # noqa: E402
@@ -25,8 +24,7 @@ S = timecode.US_PER_S
 
 
 @pytest.fixture
-def win(qapp, qtbot, store, monkeypatch):
-    monkeypatch.setattr(editor_window.QMessageBox, "warning", lambda *a, **k: None)
+def win(qapp, qtbot, store):
     w = make_window(qapp, qtbot, store, F.design_project(draft=8))
     lanes = w.timeline.lanes
     lanes.set_zoom(scale.fit_pps(90 * S, lanes.lanes_width()), 0)

@@ -87,7 +87,13 @@ python build_exe.py
   - `src/core/timeline.py`: `set_orig_duck()`. `editor_window.py`: `_sync_inspector` / `_set_inspector_visible` (inspector takes its width from the preview), wiring. Timeline: Esc with no drag clears the selection.
   - Orphaned voice clips (their video moment was cut out) are flagged with a dashed amber outline and a tooltip (`VoiceView.orphaned`).
   - Tests: new `tests/test_qt_video_inspector.py` (10). Full suite: 777 passed.
-- **Next:** P2-4 undo toasts, autosave, recovery dialog (and error toasts replacing the modal `QMessageBox` for refused edits), then P2-5 to P2-9.
+- **Completed (P2-4, branch `feat/p2-4-toasts-recovery`, stacked on P2-3):**
+  - New `src/ui_qt/toasts.py` (`Toast`, `ToastHost`, editor-04 spec): one toast at a time at the preview's bottom-right (20 px from the inspector, 18 px above the timeline), auto-hide 6 s, info/progress/error kinds. Split, Delete, Ripple delete and segment delete show a toast with "មិនធ្វើវិញ (Undo)"; Undo only applies while that edit is still the latest.
+  - `EditorWindow._message` now shows error toasts instead of a modal `QMessageBox` (refused edits, import and save failures).
+  - Autosave: `project_store.Autosaver` ticked by a 1 s timer writes `project.autosave.json` after 5 s of unsaved changes (saves still happen 400 ms after each edit; this covers failed saves and crashes). `EditorDocument.dirty` added.
+  - New `src/ui_qt/dialogs/recovery.py`: on open, an autosave newer than `project.json` offers Restore (one undo step, then saved) or Discard.
+  - Tests: new `tests/test_qt_toasts_recovery.py` (10); `test_qt_shell`/`test_qt_snapping` now check error toasts. Full suite: 787 passed.
+- **Next:** P2-5 markers, In/Out, multi-select, marquee, copy/paste; then P2-6 to P2-9.
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

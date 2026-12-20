@@ -218,10 +218,7 @@ def test_escape_cancels_the_drag(win, qapp, qtbot):
     assert len(win.doc.stack) == before and voice_clip(win, 3).start_us == 20 * S
 
 
-def test_refused_move_puts_the_clip_back(win, qapp, monkeypatch):
-    from src.ui_qt import editor_window
-    shown = []
-    monkeypatch.setattr(editor_window.QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+def test_refused_move_puts_the_clip_back(win, qapp):
     lanes = win.timeline.lanes
     b = lanes.items_on("video")[1]                         # Clip B starts at 48 s
     x0 = b.x0
@@ -230,7 +227,8 @@ def test_refused_move_puts_the_clip_back(win, qapp, monkeypatch):
     drag(lanes, vp_pos(lanes, x0 + 40, y), vp_pos(lanes, x0 - 200, y))   # onto Clip A
     assert len(win.doc.stack) == before
     assert lanes.items_on("video")[1].x0 == x0
-    assert len(shown) == 1 and "overlap" in shown[0]
+    toast = win.toasts.current                              # an error toast, not a modal box
+    assert toast is not None and toast.kind == "error" and "overlap" in toast.text
 
 
 def test_a_click_without_moving_makes_no_edit(win, qapp):

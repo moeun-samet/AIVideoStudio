@@ -10,13 +10,14 @@ import tempfile
 import threading
 from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QSplitter,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from src.__version__ import APP_NAME
 from src.core import timecode, timeline
+from src.core.project_store import Autosaver
 from src.ui_qt import indexing
 from src.ui_qt import player as player_pkg
 from src.ui_qt.bridge import call_async
@@ -38,6 +39,8 @@ from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
 from src.ui_qt.dialogs.about import AboutDialog
+from src.ui_qt.dialogs.recovery import RecoveryDialog
+from src.ui_qt import toasts
 from src.ui_qt.dialogs.shortcuts_overlay import ABOUT_LINK, ShortcutsOverlay
 from src.ui_qt import widgets as W
 from src.ui_qt.preview_panel import PreviewPanel
@@ -451,11 +454,20 @@ class EditorWindow(QMainWindow):
         self.doc.changed.connect(self._on_doc_changed)
         self.doc.saveStateChanged.connect(self.topbar.set_save_state)
         self.doc.message.connect(self._message)
+        self.toasts = toasts.ToastHost(self, self._toast_anchor)
+        # autosave (plan 3.5): every 5 s while there are unsaved changes; a save removes it
+        self.autosaver = Autosaver(self.session.store, lambda: self.doc.project, lambda: self.doc.dirty)
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(1000)
+        self._autosave_timer.timeout.connect(lambda: self.doc.persisted and self.autosaver.tick())
+        self._autosave_timer.start()
+        self.recovery_dialog: Optional[RecoveryDialog] = None
         self.indexer.progressChanged.connect(self.media_panel.update_row)
         self._restore_user_defaults()
         _apply_window_branding(self)
         self.refresh()
         self.indexer.schedule()             # an opened project may still need its derived files
+        QTimer.singleShot(0, self, self._check_recovery)     # cancelled if the window is gone first
         if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             if bool((self.config or {}).get("auto_clean_temp", True)):
                 from src.services.storage_cleaner import auto_clean_stale_temp
@@ -1120,6 +1132,7 @@ class EditorWindow(QMainWindow):
     def _delete_video_clip(self, clip_id: str) -> None:
         if self.doc.do(timeline.delete_video_clip, clip_id, ripple=False, label="លុបឃ្លីបវីដេអូ (Delete)"):
             self.timeline.lanes.select_clip("", "")
+            self._toast_undo("បានលុបឃ្លីបវីដេអូ (Delete)")
 
     def _on_timeline_clip_moved(self, kind: str, clip_id: str, new_start_us: int) -> None:
         # snapping happened in the view while dragging (timeline/snapping.py)
@@ -1207,6 +1220,7 @@ class EditorWindow(QMainWindow):
             ok = self.doc.do(timeline.split_video, t_us, label="បំបែកវីដេអូ (Split)")
             if ok:
                 self.timeline.toolbar.set_status(f"បានបំបែកវីដេអូត្រង់ {timecode.format_cc(t_us)}")
+                self._toast_undo(f"បានបំបែកឃ្លីបនៅ {timecode.format_cc(t_us, always_cc=True)} (Split)")
             return
         if tool == "gap":
             ok = self.doc.do(timeline.insert_gap, t_us, 1_000_000, label="បន្ថែមចន្លោះខ្មៅ (Insert 1s Gap)")
@@ -1222,13 +1236,15 @@ class EditorWindow(QMainWindow):
                 self.timeline.toolbar.set_status("បានបិទ / លុបសំឡេងដើមវីដេអូ (Ctrl+Z ដើម្បីត្រឡប់វិញ)")
                 return
             if sel_kind == "sub" and sel_id:
-                self.doc.do(timeline.delete_segment, sel_id, label="លុបឃ្លាស្គ្រីប (Delete Segment)")
+                if self.doc.do(timeline.delete_segment, sel_id, label="លុបឃ្លាស្គ្រីប (Delete Segment)"):
+                    self._toast_undo("បានលុបឃ្លា (Delete)")
                 self.timeline.lanes.select_clip("", "")
                 return
             if sel_kind == "voice" and sel_id:
                 vc = next((c for c in p.timeline.voice.clips if c.id == sel_id), None)
                 if vc is not None:
-                    self.doc.do(timeline.delete_segment, vc.segment, label="លុបឃ្លាសំឡេង (Delete Voice)")
+                    if self.doc.do(timeline.delete_segment, vc.segment, label="លុបឃ្លាសំឡេង (Delete Voice)"):
+                        self._toast_undo("បានលុបឃ្លា (Delete)")
                     self.timeline.lanes.select_clip("", "")
                     return
             clip = None
@@ -1245,6 +1261,7 @@ class EditorWindow(QMainWindow):
             if ok:
                 self.timeline.lanes.select_clip("", "")
                 self.timeline.toolbar.set_status("បានលុបឃ្លីបវីដេអូរួចរាល់")
+                self._toast_undo("បានលុប និងបង្រួមចន្លោះ (Ripple Delete)" if is_ripple else "បានលុបឃ្លីបវីដេអូ (Delete)")
 
     # interactive video editing (drag-to-video overlays, avatar & color/transform)
     def _on_video_item_dropped(self, payload: Dict[str, Any], nx: float, ny: float) -> None:
@@ -2234,8 +2251,50 @@ class EditorWindow(QMainWindow):
         return box.exec() == QMessageBox.StandardButton.Yes
 
     def _message(self, kind: str, text: str) -> None:
-        if kind == "error":
-            QMessageBox.warning(self, APP_NAME, text)
+        """Errors and notes as toasts (plan 4.3), not modal boxes."""
+        self.toasts.show(text, toasts.ERROR if kind == "error" else toasts.INFO)
+
+    # toasts, autosave and recovery (P2-4) ----------------------------------
+    def _toast_anchor(self) -> QRect:
+        """The preview area in window coordinates: toasts sit at its bottom-right corner."""
+        return QRect(self.preview.mapTo(self, QPoint(0, 0)), self.preview.size())
+
+    def _toast_undo(self, text: str) -> None:
+        """A toast with Undo for the edit just made. Undo only applies while that edit is
+        still the latest one; afterwards Ctrl/Cmd+Z reaches it."""
+        index = self.doc.stack.index
+
+        def undo() -> None:
+            if self.doc.stack.index == index:
+                self.doc.undo()
+        self.toasts.show(text, toasts.INFO, toasts.UNDO_TEXT, undo)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if hasattr(self, "toasts"):
+            self.toasts.place()
+
+    def _check_recovery(self) -> None:
+        """An autosave newer than the last save: offer to restore it."""
+        if not self.doc.persisted:
+            return
+        info = self.session.store.recovery_info(self.doc.project.id)
+        if info is None:
+            return
+        dlg = RecoveryDialog(info.autosave_time, self)
+        dlg.restoreChosen.connect(self._restore_autosave)
+        dlg.discardChosen.connect(lambda: self.session.store.discard_autosave(self.doc.project.id))
+        self.recovery_dialog = dlg
+        dlg.open()
+
+    def _restore_autosave(self) -> None:
+        pid = self.doc.project.id
+        try:
+            restored = self.session.store.load_autosave(pid)
+        except Exception as exc:            # unreadable autosave: keep the saved project
+            self._message("error", f"ស្ដារមិនបាន៖ {exc}")
+            return
+        self.doc.do(lambda _p: restored, label="ស្ដារការកែប្រែ (Restore)")
 
     # theme customisation -----------------------------------------------------
     def _apply_ui_theme(self, cfg: Optional[Dict[str, Any]], persist: bool = True) -> None:
@@ -2284,6 +2343,7 @@ class EditorWindow(QMainWindow):
         self.prefs.save()
 
     def closeEvent(self, event) -> None:
+        self._autosave_timer.stop()
         self._prefetch_timer.stop()
         if self._prefetch_cancel is not None:
             self._prefetch_cancel.set()

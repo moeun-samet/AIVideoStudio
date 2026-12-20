@@ -81,6 +81,11 @@ class EditorDocument(QObject):
         return self.stack.current
 
     @property
+    def dirty(self) -> bool:
+        """There are changes not written to project.json yet."""
+        return not self.stack.is_clean or self._system_dirty
+
+    @property
     def has_media(self) -> bool:
         return bool(self.project.media)
 

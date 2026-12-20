@@ -273,14 +273,13 @@ def test_dropping_a_video_imports_it_and_saves_the_new_project(window, store, tm
     assert store.load(p.id).project.media == []                 # the undo was saved on close
 
 
-def test_non_video_and_unreadable_files_are_reported(window, monkeypatch, tmp_path):
-    shown = []
-    monkeypatch.setattr("src.ui_qt.editor_window.QMessageBox.warning", lambda *a: shown.append(a[2]))
+def test_non_video_and_unreadable_files_are_reported(window, tmp_path):
     window.doc.import_paths([str(tmp_path / "a.txt")])
-    assert shown and "a.txt" in shown[-1]
+    toast = window.toasts.current
+    assert toast is not None and toast.kind == "error" and "a.txt" in toast.text
     missing = tmp_path / "gone.mp4"                              # not on disk: probe skipped
     window.doc.import_paths([str(missing)])
-    assert "gone.mp4" in shown[-1] and window.doc.project.media == []
+    assert "gone.mp4" in window.toasts.current.text and window.doc.project.media == []
     assert not window.doc.stack.can_undo
 
 
@@ -304,8 +303,6 @@ def test_title_and_aspect_are_undoable_edits(window, qtbot):
 
 
 def test_save_failure_is_shown(window, monkeypatch, qtbot):
-    shown = []
-    monkeypatch.setattr("src.ui_qt.editor_window.QMessageBox.warning", lambda *a: shown.append(a[2]))
 
     def boom(*a, **k):
         raise OSError("disk full")
@@ -313,7 +310,8 @@ def test_save_failure_is_shown(window, monkeypatch, qtbot):
     monkeypatch.setattr(window.session.store, "save", boom)
     window.doc.do(timeline.set_title, "x", label="Rename")
     qtbot.waitUntil(lambda: window.doc.save_state == "failed")
-    assert window.topbar.save_label.text() == "រក្សាទុកមិនបាន" and "disk full" in shown[-1]
+    assert window.topbar.save_label.text() == "រក្សាទុកមិនបាន" and "disk full" in window.toasts.current.text
+    assert window.toasts.current.kind == "error"
 
 
 def test_importing_several_files_is_one_undo_step(window, tmp_path):

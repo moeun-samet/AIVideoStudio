@@ -13,7 +13,8 @@ undo step and calls `update_segment` again with the new project.
 from typing import Any, Dict, Optional
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSizePolicy,
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QMenu, QScrollArea, QSizePolicy,
                                QSlider, QVBoxLayout, QWidget)
 
 from src.core import segment_status as ss
@@ -47,6 +48,7 @@ START_LABEL, END_LABEL, AUDIO_LABEL = "ចាប់ផ្តើម", "បញ្�
 REGENERATE_TEXT = "ផលិតសំឡេងឡើងវិញ (Regenerate)"
 STALE_HINT = "អត្ថបទបានកែ · សំឡេងចាស់ត្រូវផលិតឡើងវិញ"
 CANCEL_TIP = "ចុចដើម្បីបោះបង់ (Cancel)"
+SPLIT_HERE_TEXT = "បំបែកឃ្លាត្រង់នេះ (Split here)"
 
 
 def overflow_hint(over_us: int) -> str:
@@ -104,6 +106,7 @@ class SegmentInspector(Panel):
     regenerateRequested = Signal(str)
     cancelRequested = Signal(str)         # the progress button clicked while generating
     leaveRequested = Signal()             # Esc in the text
+    splitRequested = Signal(str, int)     # segment id, text position: "Split here" (P3-6)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(segment_title(1), "", parent)
@@ -131,6 +134,8 @@ class SegmentInspector(Panel):
         self.text_edit.setFixedHeight(128)
         self.text_edit.edited.connect(self._on_text)
         self.text_edit.installEventFilter(self)
+        self.text_edit.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.text_edit.customContextMenuRequested.connect(self._on_text_menu)
         lay.addWidget(self.text_edit)
         self.stale_hint = QWidget()
         hl = QHBoxLayout(self.stale_hint)
@@ -249,6 +254,26 @@ class SegmentInspector(Panel):
             self.cancelRequested.emit(self.segment_id)
         else:
             self.regenerateRequested.emit(self.segment_id)
+
+    def text_menu(self) -> QMenu:
+        """The text's own menu with "Split here" first: splits the segment at the caret."""
+        menu = self.text_edit.createStandardContextMenu()
+        caret = self.text_edit.textCursor().position()
+        text = self.text_edit.toPlainText()
+        act = QAction(SPLIT_HERE_TEXT, menu)
+        act.setEnabled(bool(self.segment_id) and bool(text[:caret].strip()) and bool(text[caret:].strip()))
+        act.triggered.connect(lambda: self.segment_id and self.splitRequested.emit(self.segment_id, caret))
+        first = menu.actions()[0] if menu.actions() else None
+        menu.insertAction(first, act)
+        if first is not None:
+            menu.insertSeparator(first)
+        return menu
+
+    def _on_text_menu(self, pos) -> None:
+        cur = self.text_edit.cursorForPosition(pos)
+        if not self.text_edit.textCursor().hasSelection():
+            self.text_edit.setTextCursor(cur)  # right-click places the caret, as in any editor
+        self.text_menu().exec(self.text_edit.viewport().mapToGlobal(pos))
 
     def begin_edit(self) -> None:
         """Enter on the segment: the caret goes to the end of its text."""

@@ -22,7 +22,7 @@ import time
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, fields
-from typing import Any, ClassVar, Dict, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional, Sequence, Tuple
 
 from src.core import timecode as tc
 
@@ -1366,6 +1366,184 @@ def delete_segment(p: Project, segment_id: str) -> Project:
     q.segments = [s for s in q.segments if s.id != segment_id]
     q.timeline.voice.clips = [c for c in q.timeline.voice.clips if c.segment != segment_id]
     q.timeline.sub.clips = [c for c in q.timeline.sub.clips if c.segment != segment_id]
+    return check(q)
+
+
+# ------------------------------------------------------------------ segment split / merge / insert (P3-6)
+MIN_SEGMENT_US = 500_000
+
+
+def segment_span(q: Project, segment_id: str) -> Tuple[int, int]:
+    """(start, end) of a segment on the timeline: its subtitle span, else its voice clip
+    start plus the default length."""
+    sub = next((c for c in q.timeline.sub.clips if c.segment == segment_id), None)
+    if sub is not None:
+        return sub.start_us, sub.end_us
+    voice = next((c for c in q.timeline.voice.clips if c.segment == segment_id), None)
+    start = voice.start_us if voice is not None else 0
+    return start, start + 3_000_000
+
+
+def _anchor_at(q: Project, t_us: int) -> Tuple[Optional[Anchor], str]:
+    hit = timeline_to_source(q, t_us)
+    if hit is None:
+        return None, "free"
+    clip, media_id, src = hit
+    return Anchor(media=media_id, src_us=src, clip=clip.id), "video"
+
+
+def reuse_takes(q: Project, segment_ids: Sequence[str]) -> List[str]:
+    """Point each segment's voice clip at a take the project already has for the segment's
+    current spec (its text, voice, speed): a split undone by a merge, or text typed back,
+    needs no new voice. Mutates `q`; returns the segments that got a take."""
+    from src.core import takes as takes_mod
+    got = []
+    for sid in segment_ids:
+        try:
+            seg = q.segment_by_id(sid)
+        except TimelineError:
+            continue
+        if not (seg.text or "").strip():
+            continue
+        h = takes_mod.spec_hash(takes_mod.segment_spec(q, seg))
+        if h not in q.takes:
+            continue
+        for c in q.timeline.voice.clips:
+            if c.segment == sid and c.take != h:
+                c.take, c.trim_in_us, c.trim_out_us = h, 0, None
+                seg.last_error = None
+                got.append(sid)
+    return got
+
+
+def _place_after(q: Project, new_seg: Segment, after_id: Optional[str]) -> None:
+    ids = [s.id for s in q.segments]
+    at = ids.index(after_id) + 1 if after_id in ids else len(ids)
+    q.segments.insert(at, new_seg)
+
+
+def split_point(text: str, frac: float) -> int:
+    """Where to cut `text` for a split at `frac` (0..1) of it: the nearest word break that
+    leaves text on both sides, else that share of its characters."""
+    frac = min(max(frac, 0.0), 1.0)
+    target = len(text) * frac
+    breaks = [i for i, ch in enumerate(text) if ch.isspace() and text[:i].strip() and text[i:].strip()]
+    if breaks:
+        return min(breaks, key=lambda i: abs(i - target))
+    return min(max(1, round(target)), max(1, len(text) - 1))
+
+
+def split_segment(p: Project, segment_id: str, text_pos: Optional[int] = None,
+                  at_us: Optional[int] = None) -> Project:
+    """Split a segment in two: the text at `text_pos` (default: the word break nearest the
+    same share of the text as `at_us` is of the segment's span, else the middle), the time at
+    `at_us` (default: in proportion to the text). The second half is a
+    new segment right after it, with the same voice, speed and timing policy; both halves
+    get a take the project already has for their text, else they need a new voice."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    seg = q.segment_by_id(segment_id)
+    text = seg.text or ""
+    start, end = segment_span(q, segment_id)
+    if text_pos is None:
+        text_pos = split_point(text, (at_us - start) / max(1, end - start) if at_us is not None else 0.5)
+    left, right = text[:text_pos].strip(), text[text_pos:].strip()
+    if not left or not right:
+        raise TimelineError("nothing to split: one half would be empty")
+    if at_us is None:
+        at_us = start + (end - start) * len(left) // max(1, len(left) + len(right))
+    at_us = int(min(max(at_us, start + MIN_SEGMENT_US), end - MIN_SEGMENT_US)) \
+        if end - start >= 2 * MIN_SEGMENT_US else (start + end) // 2
+    seg.text = unicodedata.normalize("NFC", left)
+    seg.last_error = None
+    new_id = q.next_id("segment")
+    anchor, mode = _anchor_at(q, at_us)
+    twin = Segment(id=new_id, text=right, voice=copy.deepcopy(seg.voice), speed=seg.speed, pitch=seg.pitch,
+                   timing_policy=seg.timing_policy, anchor=anchor)
+    _place_after(q, twin, segment_id)
+    old_sub = next((c for c in q.timeline.sub.clips if c.segment == segment_id), None)
+    if old_sub is not None:
+        old_sub.end_us = at_us
+    q.timeline.voice.clips.append(VoiceClip(id=q.next_id("voice_clip"), segment=new_id, start_us=at_us,
+                                            anchor_mode=mode))
+    q.timeline.sub.clips.append(SubtitleClip(id=q.next_id("subtitle_clip"), segment=new_id, start_us=at_us,
+                                             end_us=max(end, at_us + MIN_SEGMENT_US), linked=True,
+                                             style=old_sub.style if old_sub is not None else "default"))
+    reuse_takes(q, [segment_id, new_id])
+    return check(q)
+
+
+def merge_segments(p: Project, first_id: str, second_id: Optional[str] = None) -> Project:
+    """Join a segment with the next one in the script (or `second_id`, which must follow it):
+    one text, one subtitle span from the first's start to the second's end. The first keeps
+    its voice clip and settings; it gets a take the project already has for the joined text."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    ids = [s.id for s in q.segments]
+    if first_id not in ids:
+        raise TimelineError(f"no segment {first_id!r}")
+    i = ids.index(first_id)
+    if i + 1 >= len(ids):
+        raise TimelineError("the last segment has nothing after it to merge with")
+    if second_id is None:
+        second_id = ids[i + 1]
+    elif second_id != ids[i + 1]:
+        raise TimelineError("only neighbouring segments can be merged")
+    a, b = q.segments[i], q.segments[i + 1]
+    _, b_end = segment_span(q, b.id)
+    left, right = (a.text or "").strip(), (b.text or "").strip()
+    joined = [left + " " + right, left + right] if left and right else [left or right]
+    a.text = unicodedata.normalize("NFC", joined[0])
+    a.last_error = None
+    if len(joined) > 1:  # a split undone: keep whichever join already has a voice (Khmer often has no space)
+        from src.core import takes as takes_mod
+        for t in joined:
+            a.text = unicodedata.normalize("NFC", t)
+            if takes_mod.spec_hash(takes_mod.segment_spec(q, a)) in q.takes:
+                break
+        else:
+            a.text = unicodedata.normalize("NFC", joined[0])
+    sub_a = next((c for c in q.timeline.sub.clips if c.segment == a.id), None)
+    if sub_a is not None:
+        sub_a.end_us = max(sub_a.end_us, b_end)
+    q.segments = [s for s in q.segments if s.id != b.id]
+    q.timeline.voice.clips = [c for c in q.timeline.voice.clips if c.segment != b.id]
+    q.timeline.sub.clips = [c for c in q.timeline.sub.clips if c.segment != b.id]
+    reuse_takes(q, [a.id])
+    return check(q)
+
+
+def insert_segment(p: Project, at_us: int, text: str = "", dur_us: Optional[int] = None,
+                   index: Optional[int] = None) -> Project:
+    """A new segment at `at_us`, placed in the script in time order (or at `index`, for
+    "insert above / below" a row). Its subtitle runs to the next segment's start (at most
+    4 s, at least 0.5 s) unless `dur_us` is given."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    at_us = max(0, int(at_us))
+    starts = sorted((segment_span(q, s.id)[0], s.id) for s in q.segments)
+    before = [sid for st, sid in starts if st <= at_us]
+    after = [st for st, _sid in starts if st > at_us]
+    if dur_us is None:
+        dur_us = min(4_000_000, (after[0] - at_us) if after else 4_000_000)
+    dur_us = max(MIN_SEGMENT_US, int(dur_us))
+    new_id = q.next_id("segment")
+    anchor, mode = _anchor_at(q, at_us)
+    seg = Segment(id=new_id, text=unicodedata.normalize("NFC", text or ""), anchor=anchor)
+    if index is not None:
+        q.segments.insert(max(0, min(int(index), len(q.segments))), seg)
+    elif before:
+        _place_after(q, seg, before[-1])
+    else:
+        q.segments.insert(0, seg)
+    q.timeline.voice.clips.append(VoiceClip(id=q.next_id("voice_clip"), segment=new_id, start_us=at_us,
+                                            anchor_mode=mode))
+    q.timeline.sub.clips.append(SubtitleClip(id=q.next_id("subtitle_clip"), segment=new_id, start_us=at_us,
+                                             end_us=at_us + dur_us, linked=True))
+    reuse_takes(q, [new_id])
     return check(q)
 
 

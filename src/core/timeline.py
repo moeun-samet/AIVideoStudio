@@ -1210,6 +1210,118 @@ def apply_generated_script(
     return check(q)
 
 
+# ------------------------------------------------------------------ progressive generation (P3-1)
+def _generated_times(item: Dict[str, Any]) -> Tuple[int, Optional[int]]:
+    raw_t = item.get("start_us")
+    if raw_t is not None:
+        start = max(0, int(raw_t))
+    else:
+        start = tc.parse_or(str(item.get("start") or item.get("time") or "00:00").strip(), 0)
+    end: Optional[int] = None
+    if item.get("end_us") is not None:
+        end = max(0, int(item["end_us"]))
+    elif item.get("end"):
+        end = tc.parse(str(item["end"]).strip())
+    return start, end
+
+
+def begin_generated_script(p: Project, goal: str = "", tone: str = "") -> Project:
+    """A new script is coming: the old segments and their voice and subtitle clips go."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    if goal:
+        q.generation["goal"] = unicodedata.normalize("NFC", goal)
+    if tone:
+        q.generation["tone"] = tone
+    q.segments = []
+    q.timeline.voice.clips = []
+    q.timeline.sub.clips = []
+    return check(q)
+
+
+def append_generated_segment(p: Project, item: Dict[str, Any]) -> Project:
+    """One streamed segment at its start time, with a draft voice clip and a subtitle clip
+    up to its end (or 4 s); the segment is the project's last."""
+    text = unicodedata.normalize("NFC", str(item.get("text") or "").strip())
+    if not text:
+        raise TimelineError("a generated segment needs text")
+    start, end = _generated_times(item)
+    total = timeline_length(p)
+    if end is None or end <= start:
+        end = min(total, start + 4_000_000) if total > start else start + 3_000_000
+    end = max(end, start + 500_000)
+    q = add_segment(p, text, start, end - start)
+    return q
+
+
+def reconcile_generated_segment(p: Project, segment_id: str, item: Dict[str, Any],
+                                shown_text: str) -> Project:
+    """The final script's version of a streamed segment. The text (and times) change only
+    while the segment still shows what the stream gave it: a user edit wins. Returns the
+    project itself when there is nothing to change."""
+    try:
+        seg = p.segment_by_id(segment_id)
+    except TimelineError:
+        return p
+    text = unicodedata.normalize("NFC", str(item.get("text") or "").strip())
+    if not text or seg.text != unicodedata.normalize("NFC", shown_text or ""):
+        return p
+    start, end = _generated_times(item)
+    voice = next((c for c in p.timeline.voice.clips if c.segment == segment_id), None)
+    sub = next((c for c in p.timeline.sub.clips if c.segment == segment_id), None)
+    same_times = (voice is None or voice.start_us == start) and \
+        (sub is None or end is None or (sub.start_us, sub.end_us) == (start, end))
+    if text == seg.text and same_times:
+        return p
+    q = p.copy()
+    q.segment_by_id(segment_id).text = text
+    for c in q.timeline.voice.clips:
+        if c.segment == segment_id:
+            c.start_us = start
+    for c in q.timeline.sub.clips:
+        if c.segment == segment_id:
+            c.start_us = start
+            if end is not None and end > start:
+                c.end_us = end
+            elif c.end_us <= start:
+                c.end_us = start + 500_000
+    return check(q)
+
+
+def attach_take(p: Project, take_hash: str, take: "Take") -> Project:
+    """A take finished: it joins the project's takes and every voice clip whose segment it
+    was made for (the segment's spec still hashes to it) points at it. A system update:
+    clips whose text changed meanwhile keep what they had."""
+    from src.core import takes as takes_mod
+    q = p.copy()
+    q.takes[take_hash] = take
+    for c in q.timeline.voice.clips:
+        if c.take == take_hash:
+            continue
+        try:
+            seg = q.segment_by_id(c.segment)
+        except TimelineError:
+            continue
+        if takes_mod.spec_hash(takes_mod.segment_spec(q, seg)) == take_hash:
+            c.take = take_hash
+            c.trim_in_us = 0
+            c.trim_out_us = None
+            seg.last_error = None
+    return check(q)
+
+
+def set_segment_error(p: Project, segment_ids: List[str], error: Optional[str]) -> Project:
+    """Record (or clear, with None) a failed voice for these segments."""
+    q = p.copy()
+    for sid in segment_ids:
+        try:
+            q.segment_by_id(sid).last_error = error
+        except TimelineError:
+            continue
+    return check(q)
+
+
 def add_segment(p: Project, text: str = "", start_us: int = 0, dur_us: int = 3_000_000) -> Project:
     """Append a new script segment with linked voice and subtitle clips."""
     _editable(p, "voice")

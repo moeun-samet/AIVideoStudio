@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from src.core.constants import NARRATION_STYLES
 from src.core.timeline import Project
 from src.ui_qt import widgets as W
+from src.ui_qt.panels.generation_card import GenerationProgressCard
 from src.ui_qt.khmer_text import KhmerTextEdit
 from src.ui_qt.panels.base import Panel
 from src.ui_qt.theme import fonts, tokens
@@ -175,6 +176,12 @@ class AiPanel(Panel):
         self.smart_card.hide()
         self._style_smart_card()
         lay.addWidget(self.smart_card)
+
+        # Progressive generation (editor-02): Analyze / Script / Voices with Stop
+        self.gen_card = GenerationProgressCard()
+        self.gen_card.stopRequested.connect(self.cancelRequested)
+        self.gen_card.hide()
+        lay.addWidget(self.gen_card)
 
         lay.addWidget(W.divider(False))
 
@@ -339,6 +346,26 @@ class AiPanel(Panel):
         if message:
             self.status_label.setText(message)
 
+    # progressive generation (P3-1) -----------------------------------------
+    def start_generation(self) -> None:
+        """The progress card replaces the footer bar while a script is generated."""
+        self.set_busy(True)
+        self.cancel_btn.hide()
+        self.prog_wrap.hide()
+        self.gen_card.reset()
+        self.gen_card.show()
+        self.scroll.ensureWidgetVisible(self.gen_card)
+
+    def show_generation(self, state: dict) -> None:
+        self.gen_card.show_state(state)
+
+    def end_generation(self, message: str = "") -> None:
+        self.gen_card.hide()
+        self.set_busy(False, message)
+
+    def stopping(self) -> None:
+        self.gen_card.stop.setEnabled(False)
+
     def set_progress(self, pct: int, message: str = "") -> None:
         if pct >= 0:
             v = max(0, min(100, int(pct)))
@@ -382,6 +409,7 @@ class AiPanel(Panel):
         self.generateRequested.emit(self.current_goal(), self.current_tone())
 
     def retheme(self) -> None:
+        self.gen_card.retheme()
         combo_qss = (
             f"QComboBox {{ background: {C('bg.input')}; color: {C('text.primary')};"
             f" border: 1px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"

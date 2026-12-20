@@ -1,3 +1,4 @@
+import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -174,6 +175,12 @@ def build_khmer_purity_repair_prompt(contaminated_map: Dict[str, str]) -> Tuple[
     return sys_msg, user_msg
 
 
+def ideal_segment_count(video_duration_sec: float) -> int:
+    """How many segments the script prompt asks for (also the progress card's estimate)."""
+    dur = max(4.0, float(video_duration_sec or 30.0))
+    return max(2, min(14, int(round(dur / 5.2))))
+
+
 def build_khmer_script_prompts(
     user_goal: str,
     video_duration_sec: float,
@@ -192,7 +199,7 @@ def build_khmer_script_prompts(
     # Scale word density to match actual playback speed so TTS fills each slot without dead silence
     wps = round(base_wps * speed_scale, 2)
     target_total_words = max(28, int(round(dur * wps * 0.96)))
-    ideal_segs = max(2, min(14, int(round(dur / 5.2))))
+    ideal_segs = ideal_segment_count(dur)
     avg_seg_words = max(18, int(round(target_total_words / max(1, ideal_segs))))
     seg_min_words = max(16, avg_seg_words - 3)
     seg_max_words = max(seg_min_words + 8, min(42, avg_seg_words + 6))
@@ -421,3 +428,116 @@ def polish_script_data(data: Any, video_duration_sec: float) -> Dict[str, Any]:
     else:
         data["full_script"] = _clean_spoken_khmer(data.get("full_script", ""))
     return data
+
+
+# ------------------------------------------------------------------ streaming (P3-1)
+def polish_stream_segment(seg: Any, prev_end: float, video_duration_sec: float,
+                          first: bool) -> Optional[Dict[str, str]]:
+    """One segment as it arrives from a stream, cleaned like `polish_script_data` does: the
+    same Khmer cleaning (zero Thai/foreign glyphs) and the same timecode rules, except the
+    two that need the total count (the last segment's end is fixed when the stream ends).
+    Returns None for a segment without speakable text."""
+    if not isinstance(seg, dict):
+        return None
+    txt = _clean_spoken_khmer(seg.get("text", ""))
+    if not txt:
+        return None
+    dur = max(1.0, float(video_duration_sec or 30.0))
+    s_sec = parse_timecode_sec(str(seg.get("start", "00:00")).strip())
+    e_sec = parse_timecode_sec(str(seg.get("end", "00:05")).strip())
+    if first and s_sec > 1.0:
+        s_sec = 0.0
+    elif not first and s_sec - prev_end > 0.35:
+        s_sec = prev_end
+    s_sec = max(prev_end, min(dur - 0.5, s_sec))
+    if e_sec <= s_sec + 0.4:
+        e_sec = min(dur, s_sec + 4.0)
+    e_sec = min(dur, max(s_sec + 0.5, e_sec))
+    return {"start": format_timecode_precise(s_sec), "end": format_timecode_precise(e_sec), "text": txt}
+
+
+class SegmentStreamParser:
+    """Incremental reader of a streamed JSON script: `feed(chunk)` returns the segment objects
+    completed by that chunk, in order (plan R7, T-G2).
+
+    Segments are the objects of the array under a "segments" key at any depth, or of a root
+    array of objects with "text". Chunks may split anywhere: inside a string, an escape or a
+    multi-byte character (bytes are decoded incrementally). Text before the root value (a
+    ```json fence) is skipped. An element that does not parse is skipped, not fatal: the
+    caller still parses the whole text at the end."""
+
+    def __init__(self):
+        import codecs
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.text = ""
+        self._pos = 0
+        # open containers: [kind, start, is_element]; kind "{", "[" or "S" (a segments array)
+        self._stack: List[list] = []
+        self._in_string = False
+        self._escape = False
+        self._str_start = -1
+        self._last_string = ""
+        self._key = ""                       # the key whose value comes next ("" if none)
+        self._done = False                   # the root value has closed
+        self.count = 0
+
+    def feed(self, chunk) -> List[Dict[str, Any]]:
+        if isinstance(chunk, (bytes, bytearray)):
+            chunk = self._decoder.decode(bytes(chunk))
+        if not chunk:
+            return []
+        self.text += chunk
+        out: List[Dict[str, Any]] = []
+        t, i, n, st = self.text, self._pos, len(self.text), self._stack
+        while i < n and not self._done:
+            c = t[i]
+            if self._in_string:
+                if self._escape:
+                    self._escape = False
+                elif c == "\\":
+                    self._escape = True
+                elif c == '"':
+                    self._in_string = False
+                    if st and st[-1][0] == "{":
+                        try:
+                            self._last_string = json.loads(t[self._str_start:i + 1])
+                        except ValueError:
+                            self._last_string = ""
+            elif c == '"':
+                if st:
+                    self._in_string = True
+                    self._str_start = i
+            elif c == "{":
+                st.append(["{", i, bool(st) and st[-1][0] == "S"])
+                self._key = ""
+            elif c == "[":
+                segments = not st or (st[-1][0] == "{" and self._key == "segments")
+                st.append(["S" if segments else "[", i, False])
+                self._key = ""
+            elif c == ":":
+                if st and st[-1][0] == "{":
+                    self._key = self._last_string if isinstance(self._last_string, str) else ""
+            elif c == ",":
+                self._key = ""
+            elif c in "}]" and st:
+                kind, start, element = st.pop()
+                self._key = ""
+                if c == "}" and element:
+                    seg = self._element(t[start:i + 1])
+                    if seg is not None:
+                        out.append(seg)
+                if not st:
+                    self._done = True
+            i += 1
+        self._pos = i
+        self.count += len(out)
+        return out
+
+    def _element(self, raw: str) -> Optional[Dict[str, Any]]:
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(obj, dict) or "segments" in obj or "text" not in obj:
+            return None
+        return obj

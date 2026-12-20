@@ -11,8 +11,8 @@ from typing import Dict, Optional
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QGridLayout, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QGridLayout, QHBoxLayout, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from src.core import subtitle_style as sst
 from src.core.timeline import Project
@@ -26,7 +26,8 @@ TITLE = "អក្សររត់ (Subtitle)"
 PRESETS_LABEL = "រចនាបថគំរូ (Presets)"
 HINT = "អូសអក្សររត់នៅលើ Preview ដើម្បីប្តូរទីតាំង។ កែលម្អិតនៅផ្ទាំងខាងស្តាំ។"
 BURN_TEXT = "ដុតអក្សររត់ចូលវីដេអូ (Burn subtitles)"
-EXPORT_SRT_TEXT = "នាំចេញឯកសារ .SRT (Export SRT)"
+EXPORT_SRT_TEXT = "នាំចេញ .SRT (Export)"
+IMPORT_SRT_TEXT = "នាំចូល .SRT (Import)"
 SAMPLE = "សួស្តី"
 CARD_FRAME_H = 52
 CARD_FRAME_BG = "#3A3F4A"
@@ -128,6 +129,7 @@ class SubtitlePanel(Panel):
     presetChosen = Signal(str)
     burnChanged = Signal(bool)
     exportSrtRequested = Signal()
+    importSrtRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(TITLE, "16:9", parent)
@@ -173,12 +175,17 @@ class SubtitlePanel(Panel):
 
         outer.addWidget(W.divider(False))
         foot = QWidget()
-        fl = QVBoxLayout(foot)
+        fl = QHBoxLayout(foot)
         fl.setContentsMargins(16, 10, 16, 12)
+        fl.setSpacing(8)
+        self.import_btn = W.secondary_button(IMPORT_SRT_TEXT, height=34)
+        self.import_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.import_btn.clicked.connect(lambda: self.importSrtRequested.emit())
+        fl.addWidget(self.import_btn, 1)
         self.srt_btn = W.secondary_button(EXPORT_SRT_TEXT, height=34)
         self.srt_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.srt_btn.clicked.connect(self.exportSrtRequested)
-        fl.addWidget(self.srt_btn)
+        fl.addWidget(self.srt_btn, 1)
         outer.addWidget(foot)
         self.retheme()
 

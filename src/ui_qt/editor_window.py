@@ -5,6 +5,7 @@ preview / inspector). Splitter sizes and the selected rail panel are kept in
 editor_prefs.json.
 """
 import os
+from pathlib import Path
 import sys
 import tempfile
 import threading
@@ -209,6 +210,15 @@ def _notify_windows_shell_file(path: str) -> None:
 EXPORT_BLOCKED_TEXT = "រកមិនឃើញវីដេអូដើម។ សូមរកឯកសារវិញ (Relink) មុននឹងនាំចេញ។"
 RELINK_FAILED_TEXT = "រកឯកសារវិញមិនបាន (Relink failed)"
 CANCEL_VOICE_TEXT = "បោះបង់"
+UNLINK_TIMING_LABEL = "ផ្តាច់ពេលអក្សររត់ (Unlink Timing)"
+LINK_TIMING_LABEL = "ភ្ជាប់ពេលអក្សររត់ (Link Timing)"
+UNLINK_TEXT_LABEL = "ផ្តាច់អក្សររត់ (Unlink Text)"
+LINK_TEXT_LABEL = "ភ្ជាប់អក្សររត់ (Link Text)"
+SUBTITLE_TEXT_LABEL = "កែអក្សររត់ (Edit Subtitle Text)"
+IMPORT_SRT_TITLE = "នាំចូលឯកសារ .SRT"
+IMPORT_SRT_LABEL = "នាំចូល .SRT (Import SRT)"
+IMPORT_SRT_DONE = "បាននាំចូលអក្សររត់ .SRT · ឃ្លា"
+IMPORT_SRT_FAILED = "មិនអាចអានឯកសារ .SRT បានទេ"
 DRAG_SUBTITLE_LABEL = "ប្តូរទីតាំងអក្សររត់ (Move Subtitle)"
 STYLE_LABEL = "កែទម្រង់អក្សររត់ (Subtitle Style)"
 PRESET_LABEL = "រចនាបថអក្សររត់"
@@ -392,6 +402,7 @@ class EditorWindow(QMainWindow):
         self.script_panel.insertRequested.connect(self._insert_segment_near)
         self.script_panel.splitRequested.connect(self._split_segment_at_playhead)
         self.script_panel.mergeRequested.connect(self._merge_with_next)
+        self.script_panel.subtitleLinkRequested.connect(self._set_subtitle_link)
         si = self.segment_inspector
         si.textChanged.connect(self._edit_segment_text)
         si.voiceChosen.connect(lambda sid, v: self.doc.do(timeline.set_segments, [sid], voice=v,
@@ -411,6 +422,7 @@ class EditorWindow(QMainWindow):
         self.issues_popover.segmentChosen.connect(self._go_to_issue)
         si.leaveRequested.connect(self._leave_segment_edit)
         si.splitRequested.connect(lambda sid, pos: self._split_segment(sid, text_pos=pos))
+        si.subtitleTextChanged.connect(self._set_subtitle_text)
         self.ai_panel.goalChanged.connect(self._set_goal)
         self.ai_panel.toneChanged.connect(self._set_tone)
         self.ai_panel.previewPlanRequested.connect(self._preview_smart_prompt)
@@ -440,6 +452,7 @@ class EditorWindow(QMainWindow):
         self.subtitle_panel.presetChosen.connect(self._choose_subtitle_preset)
         self.subtitle_panel.burnChanged.connect(lambda on: self._set_subtitle_style({"enabled": on}))
         self.subtitle_panel.exportSrtRequested.connect(self._export_srt)
+        self.subtitle_panel.importSrtRequested.connect(self._import_srt)
         self.style_inspector.styleChanged.connect(self._set_subtitle_style)
         self.export_panel.aspectChanged.connect(self._set_aspect)
         self.export_panel.origAudioChanged.connect(self._set_orig_audio)
@@ -1555,6 +1568,51 @@ class EditorWindow(QMainWindow):
         self.preview.set_subtitle(cue, pos, subtitle_renderer.canvas_of(p), self._subtitle_editing(),
                                   draw_text=not hasattr(self.player, "set_subtitles"))
 
+    # subtitle link and SRT (P4-4) ------------------------------------------------------
+    def _laid_out_span(self, segment_id: str):
+        """The span a linked subtitle shows now (as the preview and export lay it out)."""
+        q = self.doc.project.copy()
+        from src.services import narration_mixer
+        subtitle_renderer.apply_linked_spans(q, narration_mixer.layout(q))
+        clip = next((c for c in q.timeline.sub.clips if c.segment == segment_id), None)
+        return (clip.start_us, clip.end_us) if clip is not None else None
+
+    def _set_subtitle_link(self, segment_id: str, what: str, linked: bool) -> None:
+        """Unlinking timing freezes the subtitle where it is shown, so it does not jump."""
+        if what == "timing":
+            span = None if linked else self._laid_out_span(segment_id)
+            self.doc.do(timeline.set_subtitle_link, segment_id, timing=linked, span=span,
+                        label=LINK_TIMING_LABEL if linked else UNLINK_TIMING_LABEL)
+        else:
+            if self.doc.do(timeline.set_subtitle_link, segment_id, text=linked,
+                           label=LINK_TEXT_LABEL if linked else UNLINK_TEXT_LABEL) and not linked:
+                self._select_segment_on_timeline(segment_id)       # its own text is edited there
+
+    def _set_subtitle_text(self, segment_id: str, text: str) -> None:
+        self.doc.do(timeline.set_subtitle_text, segment_id, text, label=SUBTITLE_TEXT_LABEL,
+                    coalesce_key=f"subtitle.text.{segment_id}")
+
+    def _import_srt(self, path: Optional[str] = None) -> bool:
+        """Replace the script with an SRT's cues: one undo step (P4-4)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, IMPORT_SRT_TITLE, "", "SubRip (*.srt)")
+            if not path:
+                return False
+        try:
+            raw = Path(path).read_bytes()
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("cp1252", errors="replace")
+            cues = subtitle_renderer.parse_srt(text)
+        except OSError as err:
+            self._message("error", f"{IMPORT_SRT_FAILED}: {err}")
+            return False
+        if not self.doc.do(timeline.import_srt, cues, label=IMPORT_SRT_LABEL):
+            return False
+        self._message("info", f"{IMPORT_SRT_DONE} {len(self.doc.project.segments)}")
+        return True
+
     def _subtitle_drag_started(self) -> None:
         self._subtitle_drag_seq = getattr(self, "_subtitle_drag_seq", 0) + 1
 
@@ -1836,6 +1894,14 @@ class EditorWindow(QMainWindow):
         elif kind in ("voice", "sub"):
             menu.addAction("កែអត្ថបទឃ្លានេះ (Edit Script)", lambda: (self.rail.select("script"), self.show_panel("script")))
             menu.addAction("បំបែកអក្សររត់ (Split Subtitle)", self._split_subtitle_at_playhead)
+            sub = next((c for c in p.timeline.sub.clips if c.segment == clip_id), None) if kind == "sub" else None
+            if sub is not None:                       # P4-4: unlink / link the subtitle
+                from src.ui_qt.panels import script as script_mod
+                timing, own = sub.linked, sub.text_override is not None
+                menu.addAction(script_mod.MENU_UNLINK_TIMING if timing else script_mod.MENU_LINK_TIMING,
+                               lambda: self._set_subtitle_link(clip_id, "timing", not timing))
+                menu.addAction(script_mod.MENU_LINK_TEXT if own else script_mod.MENU_UNLINK_TEXT,
+                               lambda: self._set_subtitle_link(clip_id, "text", own))
             menu.addAction("លុបឃ្លានេះ (Delete Segment)", lambda: self._on_timeline_tool("delete"))
         else:
             menu.addAction("បំបែកវីដេអូត្រង់នេះ (Split)", lambda: self._on_timeline_tool("split"))
@@ -2192,7 +2258,6 @@ class EditorWindow(QMainWindow):
             self._message("error", "មិនទាន់មានស្គ្រីបសម្រាប់នាំចេញ .SRT ទេ។")
             return
         from src.core.constants import DEFAULT_OUTPUT_DIR
-        from src.services.subtitle_renderer import legacy_srt
 
         os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
         safe_title = default_export_stem(p, str(DEFAULT_OUTPUT_DIR), ext=".srt")
@@ -2201,16 +2266,7 @@ class EditorWindow(QMainWindow):
         )
         if not out_srt:
             return
-        vc_by_seg = {vc.segment: vc for vc in p.timeline.voice.clips}
-        sc_by_seg = {sc.segment: sc for sc in p.timeline.sub.clips}
-        segs = []
-        for seg in p.segments:
-            vc = vc_by_seg.get(seg.id)
-            sc = sc_by_seg.get(seg.id)
-            s_us = vc.start_us if vc else (sc.start_us if sc else 0)
-            e_us = sc.end_us if sc else (s_us + 3_000_000)
-            segs.append({"start": s_us / 1_000_000.0, "end": max(s_us + 500_000, e_us) / 1_000_000.0, "text": seg.text})
-        legacy_srt(segs, out_srt)
+        subtitle_renderer.export_srt(p, out_srt)      # the burned-in cues (P4-4)
         self._show_dialog(QMessageBox.Icon.Information, "នាំចេញ .SRT", f"បានរក្សាទុកឯកសារ .SRT រួចរាល់!\n{out_srt}")
 
     # Clone voice inline builder / reference playback / delete ----------------

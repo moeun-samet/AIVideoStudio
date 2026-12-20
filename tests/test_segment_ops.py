@@ -160,7 +160,8 @@ def test_script_row_menu_offers_insert_split_merge_delete(win):
     from src.ui_qt.panels import script as sp
     menu = win.script_panel.context_menu("s_2")
     acts = _menu_actions(menu)
-    assert list(acts) == [sp.MENU_INSERT_ABOVE, sp.MENU_INSERT_BELOW, sp.MENU_SPLIT, sp.MENU_MERGE, sp.MENU_DELETE]
+    assert list(acts) == [sp.MENU_INSERT_ABOVE, sp.MENU_INSERT_BELOW, sp.MENU_SPLIT, sp.MENU_MERGE,
+                          sp.MENU_UNLINK_TIMING, sp.MENU_UNLINK_TEXT, sp.MENU_DELETE]
     assert acts[sp.MENU_MERGE].isEnabled()
     assert not _menu_actions(win.script_panel.context_menu("s_8"))[sp.MENU_MERGE].isEnabled()
 

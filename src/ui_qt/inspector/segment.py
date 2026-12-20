@@ -49,6 +49,7 @@ REGENERATE_TEXT = "ផលិតសំឡេងឡើងវិញ (Regenerate)"
 STALE_HINT = "អត្ថបទបានកែ · សំឡេងចាស់ត្រូវផលិតឡើងវិញ"
 CANCEL_TIP = "ចុចដើម្បីបោះបង់ (Cancel)"
 SPLIT_HERE_TEXT = "បំបែកឃ្លាត្រង់នេះ (Split here)"
+SUB_TEXT_LABEL = "អក្សររត់ផ្ទាល់ខ្លួន (Subtitle text)"
 
 
 def overflow_hint(over_us: int) -> str:
@@ -107,6 +108,7 @@ class SegmentInspector(Panel):
     cancelRequested = Signal(str)         # the progress button clicked while generating
     leaveRequested = Signal()             # Esc in the text
     splitRequested = Signal(str, int)     # segment id, text position: "Split here" (P3-6)
+    subtitleTextChanged = Signal(str, str)   # segment id, the subtitle's own text (P4-4)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(segment_title(1), "", parent)
@@ -148,6 +150,19 @@ class SegmentInspector(Panel):
         hl.addWidget(self.stale_text, 1)
         self.stale_hint.hide()
         lay.addWidget(self.stale_hint)
+        # the subtitle's own text, when it is unlinked from the narration (P4-4)
+        self.sub_text_box = QWidget()
+        sl = QVBoxLayout(self.sub_text_box)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(4)
+        sl.addWidget(W.label(SUB_TEXT_LABEL, tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        self.sub_text_edit = KhmerTextEdit("", px=tokens.TYPE_SIZE["inspector"])
+        self.sub_text_edit.setFixedHeight(84)
+        self.sub_text_edit.edited.connect(
+            lambda t: None if self._syncing or not self.segment_id else self.subtitleTextChanged.emit(self.segment_id, t))
+        sl.addWidget(self.sub_text_edit)
+        self.sub_text_box.hide()
+        lay.addWidget(self.sub_text_box)
 
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
@@ -343,6 +358,10 @@ class SegmentInspector(Panel):
             self.speed.setValue(round(float(speed) * 100))
             self.speed_value.setText(f"{float(speed):.2f}×")
             self.policy.set_value(seg.timing_policy or p.settings.get("timing_policy", "fit"))
+            own = sub_clip.text_override if sub_clip is not None else None
+            self.sub_text_box.setVisible(own is not None)
+            if own is not None and self.sub_text_edit.text() != own:
+                self.sub_text_edit.set_text(own)
         finally:
             self._syncing = False
         self.start_tile.set_value(timecode.format_cc(start, always_cc=True) if start is not None else NO_VALUE)

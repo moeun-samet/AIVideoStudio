@@ -14,6 +14,9 @@ PlayerController (plan 5.1, 5.2): the editor's side of libmpv.
   without edits, then reloads at the current position.
 - `set_muted` / `set_volume` carry the original audio's mute and gain (P2-7). The gain is
   linear, as export applies it; mpv's `volume` is cubic, so the cube root is sent.
+- `set_subtitles(path)` shows the preview ASS (P4-1): `sub-add <file> select` once per
+  loaded file, `sub-reload` after that. `configure_subtitles(fonts_dir)` gives libass the
+  export's fonts and complex (HarfBuzz) shaping, so Khmer renders as the export burns it.
 
 The mpv object is passed in, so tests drive the controller with a fake (T-Q4).
 """
@@ -82,6 +85,11 @@ class PlayerController(QObject):
         self._narr_path: Optional[str] = None
         self._narr_id: Optional[int] = None
         self.graph = ""
+        # subtitles (P4-1): the preview ASS as an external subtitle track
+        self._sub_want: Optional[str] = None
+        self._sub_path: Optional[str] = None
+        self._sub_id: Optional[int] = None
+        self.sub_reloads = 0
 
         for name in OBSERVED:
             mpv.observe_property(name, self._observed)
@@ -198,8 +206,60 @@ class PlayerController(QObject):
         self._file_ready = True
         self._narr_id = None                 # external tracks go with the old file
         self._narr_path = None
+        self._sub_id = self._sub_path = None
         self.graph = ""
         self._apply_narration()
+        self._apply_subtitles()
+
+    # subtitles (P4-1) ---------------------------------------------------------------------
+    def configure_subtitles(self, fonts_dir: Optional[str] = None) -> None:
+        """libass as the export runs it: complex shaping, the export's fonts, the file's
+        own styles (no mpv overrides)."""
+        opts = {"sub-ass-shaper": "complex", "embeddedfonts": "yes", "sub-ass-override": "no"}
+        if fonts_dir:
+            opts["sub-fonts-dir"] = fonts_dir
+        for name, value in opts.items():
+            try:
+                self.mpv[name] = value
+            except Exception:
+                pass
+
+    def set_subtitles(self, path: Optional[str]) -> None:
+        """Show `path` (the preview ASS, rewritten in place): added once, reloaded after.
+        None: no subtitles."""
+        self._sub_want = path
+        self._apply_subtitles(reload=True)
+
+    @property
+    def subtitle_track(self) -> Optional[int]:
+        return self._sub_id
+
+    def _sub_external_id(self, path: str) -> Optional[int]:
+        name = os.path.basename(path)
+        ids = [int(t["id"]) for t in self._tracks()
+               if t.get("type") == "sub" and t.get("external")
+               and os.path.basename(str(t.get("external-filename") or "")) == name]
+        return max(ids) if ids else None
+
+    def _apply_subtitles(self, reload: bool = False) -> None:
+        if self._closed or not self.loaded or not self._file_ready:
+            return
+        want = self._sub_want
+        if want is None:
+            if self._sub_id is not None:
+                self._command("sub-remove", str(self._sub_id))
+            self._sub_id = self._sub_path = None
+            return
+        if want != self._sub_path or self._sub_id is None:
+            old = self._sub_id
+            if not self._command("sub-add", want, "select", "subtitles"):
+                return
+            self._sub_id, self._sub_path = self._sub_external_id(want), want
+            if old is not None and old != self._sub_id:
+                self._command("sub-remove", str(old))
+        elif reload:
+            if self._command("sub-reload", str(self._sub_id)):
+                self.sub_reloads += 1
 
     def _command(self, *args) -> bool:
         try:
@@ -285,6 +345,7 @@ class PlayerController(QObject):
                 self.mpv.command("stop")
             self._file_ready = False
             self._narr_id = self._narr_path = None
+            self._sub_id = self._sub_path = None
             self.url = None
             self._pos_us = None
             self._pending = None

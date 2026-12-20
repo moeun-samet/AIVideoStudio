@@ -68,6 +68,26 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P4-1 live ASS in mpv (Phase 4 start)
+- **Completed (P4-1, branch `feat/p4-1-live-ass`):** the preview now shows the subtitles the export burns in, live.
+  - New `src/core/subtitle_style.py`: one style model.
+    - The editor edits `subtitle_styles["default"]`; burn-in is `export["burn_subs"]`.
+    - Five presets (`clean`, `bold_yellow` = plan 3.2's default, `box_pill`, `tiktok_center`, `karaoke`), the design's swatches, position bands (`band`, `position_chip` "Y 68% · ក្រោម").
+    - `normalize()` folds the develop editor's top-level keys (`color` name, `font_size`, `position`, `box`, `karaoke`, `enabled`) into the default style. `Project.from_dict` calls it.
+  - `timeline.set_subtitle_style(**updates)` now edits the default style: `preset=` starts from a preset, fields are merged, `pos` is clamped, `enabled` sets burn_subs, and the old keys are translated. Editing a migrated `v1` style switches it to `custom` (the v2 writer).
+  - `subtitle_renderer`:
+    - `style_for` fills from the preset.
+    - New `apply_linked_spans` (moved from `studio_export.sync_subtitles`, shared).
+    - New `preview_lines(p)`: the export's ASS with linked spans from `narration_mixer.layout`; empty when burn-in is off, the track is hidden or there is no text.
+  - Export: `StudioExportRequest.subtitle_styles` and `burn_subs` carry the editor's style into `build()`. The editor passes them instead of the `studio_sub_*` config keys, which used mismatched names, so size, position, karaoke and burn-in had no effect on export before.
+  - New `src/ui_qt/subtitle_preview.py` (`SubtitlePreview`): writes `<project>/preview/subtitles.ass` atomically 150 ms after a change, skips unchanged documents, emits `ready(path|None)`.
+  - `PlayerController`:
+    - `configure_subtitles(fonts_dir)` sets `sub-ass-shaper=complex`, `embeddedfonts`, `sub-ass-override=no` and `sub-fonts-dir` (the export fonts dir).
+    - `set_subtitles(path)`: `sub-add … select` once per loaded file, then `sub-reload`; re-added after `file-loaded`; `sub-remove` on None.
+  - Editor: `subtitle_preview=` init param, `_init_subtitle_preview`, `_schedule_subtitle_preview` in refresh, `_on_subtitles_ready`; closed in closeEvent. The old Subtitle panel reads the v2 style.
+- **Tests:** new `tests/test_subtitle_preview.py` (14, incl. B3: a style change reaches mpv in under 300 ms, and real libmpv shows and reloads the ASS via `sub-text`). `test_qt_ai_voice_panels` now expects v2 style keys. Full suite: 925 passed.
+- **Next:** P4-2 (Subtitle panel presets + Style inspector, editor-06a).
+
 ### 2026-12-20 — P3-6 segment split, merge, insert, delete (end of Phase 3)
 - **Completed (P3-6, branch `feat/p3-6-segment-ops`, stacked on P3-5):** script segments can be split, merged and inserted as one undo step each. Takes are re-used wherever a segment's spec hash matches one the project already has.
   - `src/core/timeline.py`, new pure ops:

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.core import subtitle_style
 from src.core.timeline import Project
 from src.ui_qt import widgets as W
 from src.ui_qt.panels.base import Panel
@@ -169,20 +170,19 @@ class SubtitlePanel(Panel):
             chk.setStyleSheet(f"color: {C('text.primary')};")
 
     def update_project(self, p: Project) -> None:
-        st = p.subtitle_styles or {}
+        st = subtitle_style.default_style(p.subtitle_styles)
         self._syncing = True
         try:
-            self.enable_chk.setChecked(bool(st.get("enabled", True)))
-            col = str(st.get("color", "yellow"))
+            self.enable_chk.setChecked(bool(p.export.get("burn_subs", True)))
+            hi = str(st.get("highlight", "")).upper()
+            col = next((k for k, _km, hx in COLOR_SWATCHES if hx.upper() == hi), "yellow")
             self._color_key = col if col in self.swatch_btns else "yellow"
             for k, b in self.swatch_btns.items():
                 b.setChecked(k == self._color_key)
-            fs = max(24, min(56, int(st.get("font_size", 38))))
+            fs = max(24, min(56, int(st.get("size_px", 38))))
             self.size_slider.setValue(fs)
             self.size_label.setText(f"{fs} px")
-            pos = str(st.get("position", "bottom"))
-            if pos in ("bottom", "center", "top"):
-                self.pos_seg.set_value(pos)
+            self.pos_seg.set_value(subtitle_style.band(float(st["pos"][1])))
             self.box_chk.setChecked(bool(st.get("box", False)))
             self.karaoke_chk.setChecked(bool(st.get("karaoke", True)))
             self.srt_btn.setEnabled(bool(p.segments))

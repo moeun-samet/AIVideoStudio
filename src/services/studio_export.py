@@ -18,6 +18,7 @@ Progress messages and points are the v1 pipeline's. No Tk or Qt here.
 """
 from __future__ import annotations
 
+import copy
 import os
 import threading
 from dataclasses import dataclass, field
@@ -33,7 +34,6 @@ from src.services import narration_mixer, subtitle_renderer
 from src.services.export_jobs import NarrationExportJob, NarrationExportSettings
 from src.services.tts_engine import TtsEngine, request_for
 from src.services.tts_jobs import TtsJobQueue
-from src.utils.script_utils import format_timecode_precise
 
 CANCELLED = "ដំណើរការត្រូវបានបោះបង់"
 CUT_CANCELLED = "បានបោះបង់ការនាំចេញ ព្រោះសំឡេងលើសវីដេអូ"
@@ -64,6 +64,10 @@ class StudioExportRequest:
     extra_vf: Optional[str] = None
     overlay_png: Optional[str] = None
     keep_narration: bool = False
+    # the Qt editor's own subtitle style and burn-in (Phase 4), so the export draws what its
+    # preview shows; None: the v1 style from `config` (the CTk Studio)
+    subtitle_styles: Optional[Dict[str, Any]] = None
+    burn_subs: Optional[bool] = None
 
 
 @dataclass
@@ -170,6 +174,10 @@ class StudioExport:
                   "speed": req.speed, "pitch": req.pitch, "segments": rows}
         ctx = MigrationContext(config=req.config, profiles=req.profiles, probe=self.probe_media)
         project, _ = build_project(record, ctx)
+        if req.subtitle_styles is not None:
+            project.subtitle_styles = copy.deepcopy(dict(req.subtitle_styles))
+        if req.burn_subs is not None:
+            project.export["burn_subs"] = bool(req.burn_subs)
         return project
 
     # ---------------------------------------------------------------- takes
@@ -244,14 +252,8 @@ class StudioExport:
 
     @staticmethod
     def sync_subtitles(project: Project, placements) -> None:
-        """Linked subtitles take the laid-out audio span, rounded to centiseconds as the v1
-        pipeline's synced segments were."""
-        spans = narration_mixer.linked_subtitle_spans(project, placements)
-        for clip in project.timeline.sub.clips:
-            if clip.id in spans:
-                start_us, end_us = spans[clip.id]
-                clip.start_us = timecode.parse_or(format_timecode_precise(timecode.us_to_s(start_us)), 0)
-                clip.end_us = timecode.parse_or(format_timecode_precise(timecode.us_to_s(end_us)), 0)
+        """Linked subtitles take the laid-out audio span (shared with the preview)."""
+        subtitle_renderer.apply_linked_spans(project, placements)
 
     def write_subtitles(self, project, project_dir: Path, req, cb):
         ass_path = srt_path = None

@@ -192,8 +192,8 @@ def test_all_six_editor_panels_and_timeline_split_work(qtbot, tmp_path):
     # Embedded Subtitle controls inside Edit Video panel still update project.subtitle_styles
     win.subtitle_panel.swatch_btns["cyan"].click()
     win.subtitle_panel.size_slider.setValue(44)
-    assert win.doc.project.subtitle_styles["color"] == "cyan"
-    assert win.doc.project.subtitle_styles["font_size"] == 44
+    assert win.doc.project.subtitle_styles["default"]["highlight"] == "#5EEAD4"
+    assert win.doc.project.subtitle_styles["default"]["size_px"] == 44
 
     # Export panel updates orig_audio gain & aspect ratio
     win.export_panel.aspect_seg.set_value("9:16")

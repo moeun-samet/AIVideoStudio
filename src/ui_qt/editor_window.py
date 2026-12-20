@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBo
 
 from src.__version__ import APP_NAME
 from src.core import segment_status as ss
+from src.core import subtitle_style
 from src.core import timecode, timeline
 from src.core.logger import app_logger
 from src.core.media_info import fingerprint as media_fingerprint
@@ -46,6 +47,7 @@ from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.player import preview_graph
 from src.ui_qt.narration_preview import NarrationPreview
+from src.ui_qt.subtitle_preview import SubtitlePreview
 from src.ui_qt.prefs import EditorPrefs
 from src.ui_qt.shortcuts import ShortcutManager
 from src.ui_qt.dialogs.about import AboutDialog
@@ -223,7 +225,8 @@ class EditorWindow(QMainWindow):
 
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
-                 player=None, player_view=None, voice_jobs=None, narration_preview=None, parent=None):
+                 player=None, player_view=None, voice_jobs=None, narration_preview=None,
+                 subtitle_preview=None, parent=None):
         super().__init__(parent)
         install_wheel_guard()
         self.session = session
@@ -506,6 +509,7 @@ class EditorWindow(QMainWindow):
         self.timeline.lanes.scrubEnded.connect(self._scrub_ended)
         self._init_player(player, player_view)
         self._init_narration_preview(narration_preview)
+        self._init_subtitle_preview(subtitle_preview)
         self.overlay = ShortcutsOverlay(self)
         self.topbar.shortcutsRequested.connect(self.overlay.toggle)
         self.overlay.aboutRequested.connect(self.show_about)
@@ -627,6 +631,7 @@ class EditorWindow(QMainWindow):
         self._apply_track_flags_to_preview(p)
         self.timeline.set_project(p)
         self._schedule_narration_preview(p)
+        self._schedule_subtitle_preview(p)
         self.script_panel.update_project(p, self.timeline.lanes.model.voice)
         self._sync_inspector()
         self._update_voice_status()
@@ -672,6 +677,30 @@ class EditorWindow(QMainWindow):
         self.narration_preview = narration_preview
         if narration_preview is not None:
             narration_preview.ready.connect(self._on_narration_ready)
+
+    def _init_subtitle_preview(self, subtitle_preview=None) -> None:
+        """Live subtitles (P4-1): the export's ASS, shown by mpv with the export's fonts."""
+        if subtitle_preview is None and self.player is not None and hasattr(self.player, "set_subtitles"):
+            subtitle_preview = SubtitlePreview(parent=self)
+        self.subtitle_preview = subtitle_preview
+        if subtitle_preview is None:
+            return
+        if self.player is not None and hasattr(self.player, "configure_subtitles"):
+            self.player.configure_subtitles(_prepare_export_fonts_dir())
+        subtitle_preview.ready.connect(self._on_subtitles_ready)
+
+    def _schedule_subtitle_preview(self, p) -> None:
+        if getattr(self, "subtitle_preview", None) is None:
+            return
+        try:
+            project_dir = self.project_dir()
+        except Exception:
+            project_dir = None
+        self.subtitle_preview.schedule(p, project_dir)
+
+    def _on_subtitles_ready(self, path) -> None:
+        if self.player is not None and hasattr(self.player, "set_subtitles"):
+            self.player.set_subtitles(path)
 
     def _schedule_narration_preview(self, p) -> None:
         if getattr(self, "narration_preview", None) is None:
@@ -2567,13 +2596,9 @@ class EditorWindow(QMainWindow):
         cfg = dict(self.config) if isinstance(self.config, dict) else {}
 
         # Sync subtitle, audio, aspect & quality settings from the Editor panels
-        st = p.subtitle_styles or {}
-        cfg["studio_burn_subtitles"] = bool(st.get("enabled", True))
-        cfg["studio_sub_color"] = str(st.get("color", "yellow"))
-        cfg["studio_sub_font_size"] = int(st.get("font_size", 38))
-        cfg["studio_sub_position"] = str(st.get("position", "bottom"))
-        cfg["studio_sub_box"] = bool(st.get("box", False))
-        cfg["studio_karaoke_highlight"] = bool(st.get("karaoke", True))
+        # subtitles: the project's own style and burn-in, as the preview shows them (Phase 4)
+        sub_styles = {**(p.subtitle_styles or {}), "default": subtitle_style.default_style(p.subtitle_styles)}
+        burn_subs = bool(p.export.get("burn_subs", True))
         orig_track = p.timeline.track("orig_audio")
         cfg["studio_keep_original_audio"] = not orig_track.muted
         cfg["bg_audio_volume"] = float(orig_track.gain)
@@ -2694,6 +2719,8 @@ class EditorWindow(QMainWindow):
                 extra_vf=extra_vf,
                 overlay_png=overlay_png_tmp,
                 keep_narration=has_avatar,
+                subtitle_styles=sub_styles,
+                burn_subs=burn_subs,
             )
             cbs = StudioCallbacks(
                 notify=on_notify,
@@ -2995,6 +3022,8 @@ class EditorWindow(QMainWindow):
             self.voice_jobs.shutdown()
         if getattr(self, "narration_preview", None) is not None:
             self.narration_preview.close()
+        if getattr(self, "subtitle_preview", None) is not None:
+            self.subtitle_preview.close()
         if self._sound_player is not None:
             self._sound_player.shutdown()
         if self.player is not None:

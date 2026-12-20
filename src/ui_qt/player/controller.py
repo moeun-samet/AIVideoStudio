@@ -18,6 +18,7 @@ PlayerController (plan 5.1, 5.2): the editor's side of libmpv.
 The mpv object is passed in, so tests drive the controller with a fake (T-Q4).
 """
 import locale
+import os
 from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -51,6 +52,7 @@ class PlayerController(QObject):
     positionChanged = Signal(int)       # µs, timeline time
     playingChanged = Signal(bool)
     _seekDone = Signal()                # emitted on mpv's thread, delivered queued
+    _fileLoaded = Signal()              # likewise
 
     def __init__(self, mpv, parent: Optional[QObject] = None, tick_ms: int = TICK_MS,
                  reload_idle_ms: int = RELOAD_IDLE_MS):
@@ -73,11 +75,20 @@ class PlayerController(QObject):
         self._closed = False
         self._muted = False             # mpv starts unmuted at volume 100
         self._volume = 100.0
+        # narration (P3-5): an external audio track mixed with the source by lavfi-complex
+        self._file_ready = False
+        self._narr_want: Optional[str] = None
+        self._graph_for: Optional[Callable[[Optional[int], int], str]] = None
+        self._narr_path: Optional[str] = None
+        self._narr_id: Optional[int] = None
+        self.graph = ""
 
         for name in OBSERVED:
             mpv.observe_property(name, self._observed)
         self._seekDone.connect(self._send_pending, Qt.ConnectionType.QueuedConnection)
         mpv.event_callback("playback-restart")(self._restarted)
+        mpv.event_callback("file-loaded")(lambda _e=None: self._fileLoaded.emit())
+        self._fileLoaded.connect(self._on_file_loaded, Qt.ConnectionType.QueuedConnection)
 
         self._tick = QTimer(self)
         self._tick.setInterval(tick_ms)
@@ -168,6 +179,89 @@ class PlayerController(QObject):
         except Exception:
             pass
 
+    # narration (P3-5) ---------------------------------------------------------------------
+    def set_narration(self, path: Optional[str],
+                      graph_for: Optional[Callable[[Optional[int], int], str]] = None) -> None:
+        """Hear `path` (the narration master) with the source: it is added as an external
+        audio track and `graph_for(source audio id or None, narration id)` gives the
+        lavfi-complex that mixes them. A new path replaces the old track without touching
+        playback, so the playhead does not move. None: the source alone again."""
+        self._narr_want = path
+        self._graph_for = graph_for
+        self._apply_narration()
+
+    @property
+    def narration_track(self) -> Optional[int]:
+        return self._narr_id
+
+    def _on_file_loaded(self) -> None:
+        self._file_ready = True
+        self._narr_id = None                 # external tracks go with the old file
+        self._narr_path = None
+        self.graph = ""
+        self._apply_narration()
+
+    def _command(self, *args) -> bool:
+        try:
+            self.mpv.command(*args)
+            return True
+        except Exception:
+            return False
+
+    def _tracks(self):
+        try:
+            return list(self.mpv.track_list or [])
+        except Exception:
+            return []
+
+    def _source_audio(self) -> Optional[int]:
+        for t in self._tracks():
+            if t.get("type") == "audio" and not t.get("external"):
+                return int(t["id"])
+        return None
+
+    def _external_id(self, path: str) -> Optional[int]:
+        name = os.path.basename(path)
+        ids = [int(t["id"]) for t in self._tracks()
+               if t.get("type") == "audio" and t.get("external")
+               and os.path.basename(str(t.get("external-filename") or "")) == name]
+        return max(ids) if ids else None
+
+    def _set_graph(self, graph: str) -> bool:
+        try:
+            setattr(self.mpv, "lavfi_complex", graph)
+            if not graph:
+                setattr(self.mpv, "aid", "auto")
+        except Exception:
+            return False
+        self.graph = graph
+        return True
+
+    def _apply_narration(self) -> None:
+        if self._closed or not self.loaded or not self._file_ready:
+            return
+        want = self._narr_want
+        if want is None or self._graph_for is None:
+            if self.graph:
+                self._set_graph("")
+            if self._narr_id is not None:
+                self._command("audio-remove", str(self._narr_id))
+            self._narr_id = self._narr_path = None
+            return
+        old = None
+        if want != self._narr_path or self._narr_id is None:
+            if not self._command("audio-add", want, "auto", "narration"):
+                return
+            new = self._external_id(want)
+            if new is None:
+                return
+            old, self._narr_id, self._narr_path = self._narr_id, new, want
+        graph = self._graph_for(self._source_audio(), self._narr_id)
+        if graph != self.graph and not self._set_graph(graph):
+            self._set_graph(self._graph_for(None, self._narr_id))    # a source without sound
+        if old is not None and old != self._narr_id:
+            self._command("audio-remove", str(old))
+
     def set_source(self, url: Optional[str]) -> None:
         """Load the preview EDL (None: nothing to play). Unchanged lists are not reloaded."""
         if url == self.url:
@@ -186,7 +280,11 @@ class PlayerController(QObject):
         url = self._queued_url
         if url is None:
             if self.url is not None:
+                if self.graph:
+                    self._set_graph("")
                 self.mpv.command("stop")
+            self._file_ready = False
+            self._narr_id = self._narr_path = None
             self.url = None
             self._pos_us = None
             self._pending = None
@@ -194,6 +292,9 @@ class PlayerController(QObject):
             self._target_us = 0
             return
         at = self.position_us
+        if self.graph:                       # the next file has its own track ids
+            self._set_graph("")
+        self._file_ready = False
         self.url = url
         self._pending = None
         self._inflight = 0

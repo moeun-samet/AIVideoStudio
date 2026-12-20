@@ -263,23 +263,34 @@ class MixResult:
 
 def render(p: Project, project_dir, out_path, rate: int = SAMPLE_RATE,
            atempo: Optional[Callable] = None, length_us: Optional[int] = None,
-           cancelled: Callable[[], bool] = lambda: False) -> MixResult:
-    """Mix the narration master for `p` into `out_path` (48 kHz mono s16 WAV)."""
+           cancelled: Callable[[], bool] = lambda: False,
+           cache: Optional[Dict[tuple, object]] = None) -> MixResult:
+    """Mix the narration master for `p` into `out_path` (48 kHz mono s16 WAV).
+
+    `cache` (the preview, P3-5) keeps each take as tempo-adjusted and levelled, keyed by
+    take, trim, length, tempo and rate, so a re-render after one edit only processes the
+    clips that changed; the result equals a full render (T-X6)."""
     np = _np()
     atempo = atempo or ffmpeg_atempo()
     project_dir = Path(project_dir)
     voice_track = p.timeline.voice
+    shared = cache
     cache: Dict[str, object] = {}
 
     def rendered(clip, take_len, tempo):
-        take = p.takes[clip.take]
-        pcm = read_take(project_dir / take.file, rate)
-        a = _us_to_samples(clip.trim_in_us, rate)
-        pcm = pcm[a:a + take_len]
-        if tempo != 1.0:
-            pcm = level(atempo(pcm, rate, tempo))
-        else:
-            pcm = level(pcm)
+        key = (clip.take, int(clip.trim_in_us), int(take_len), round(float(tempo), 6), rate)
+        pcm = shared.get(key) if shared is not None else None
+        if pcm is None:
+            take = p.takes[clip.take]
+            pcm = read_take(project_dir / take.file, rate)
+            a = _us_to_samples(clip.trim_in_us, rate)
+            pcm = pcm[a:a + take_len]
+            if tempo != 1.0:
+                pcm = level(atempo(pcm, rate, tempo))
+            else:
+                pcm = level(pcm)
+            if shared is not None:
+                shared[key] = pcm
         cache[clip.id] = pcm
         return len(pcm)
 

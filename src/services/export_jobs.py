@@ -17,8 +17,44 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.core.exceptions import VideoProcessingError
 
-NARRATION_CHAIN = ("[1:a]highpass=f=80,volume={vol:.2f},acompressor=threshold=-16dB:ratio=2.2:attack=10:"
-                   "release=140:makeup=1.4,alimiter=limit=0.95")
+NARRATION_FILTERS = ("highpass=f=80,volume={vol:.2f},acompressor=threshold=-16dB:ratio=2.2:attack=10:"
+                     "release=140:makeup=1.4,alimiter=limit=0.95")
+NARRATION_CHAIN = "[1:a]" + NARRATION_FILTERS
+DEFAULT_DUCK = {"enabled": True, "threshold": 0.025, "ratio": 4.5, "attack_ms": 40, "release_ms": 260}
+AMIX = "amix=inputs=2:duration=first:dropout_transition=2:normalize=0"
+
+
+def duck_filter(duck: Optional[Dict[str, Any]] = None) -> str:
+    """The sidechain compressor that ducks the original audio under the narration, from the
+    orig_audio track's `duck` settings (the defaults are the 0a-6 values)."""
+    d = dict(DEFAULT_DUCK)
+    d.update({k: v for k, v in (duck or {}).items() if v is not None})
+    return (f"sidechaincompress=threshold={float(d['threshold']):g}:ratio={float(d['ratio']):g}:"
+            f"attack={float(d['attack_ms']):g}:release={float(d['release_ms']):g}")
+
+
+def duck_enabled(duck: Optional[Dict[str, Any]] = None) -> bool:
+    return bool((duck or DEFAULT_DUCK).get("enabled", True))
+
+
+def audio_mix_filters(narr_in: str, bg_in: Optional[str], out: str, narration_volume: float = 1.0,
+                      bg_volume: float = 0.15, duck: Optional[Dict[str, Any]] = None,
+                      use_sidechain: bool = True) -> List[str]:
+    """The audio part of the filter graph, shared by the export (`[1:a]`, `[0:a]` -> `[aout]`)
+    and the preview (`[aid2]`, `[aid1]` -> `[ao]`, plan P3-5) so both duck the same way:
+    the mastered narration, plus the original audio at `bg_volume` (None: none) compressed
+    by the narration when ducking is on."""
+    narr_chain = narr_in + NARRATION_FILTERS.format(vol=narration_volume)
+    if bg_in is None:
+        return [f"{narr_chain}{out}"]
+    if use_sidechain and duck_enabled(duck):
+        return [f"{narr_chain},asplit=2[narr_mix][narr_sc]",
+                f"{bg_in}volume={bg_volume:.2f}[bg_vol]",
+                f"[bg_vol][narr_sc]{duck_filter(duck)}[bg_duck]",
+                f"[bg_duck][narr_mix]{AMIX}{out}"]
+    return [f"{bg_in}volume={bg_volume:.2f}[bg]",
+            f"{narr_chain}[narr]",
+            f"[bg][narr]{AMIX}{out}"]
 CPU_ENCODER: Dict[str, Any] = {"codec": "libx264", "label": "CPU (libx264)",
                                "extra_args": ["-preset", "veryfast", "-crf", "21", "-threads", "0"], "is_hw": False}
 CPU_CODEC_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "0"]
@@ -52,6 +88,7 @@ class NarrationExportSettings:
     keep_original_audio: bool = True
     bg_volume: float = 0.15
     narration_volume: float = 1.0
+    duck: Optional[Dict[str, Any]] = None  # the orig_audio track's duck settings (None: defaults)
     ass_path: Optional[str] = None
     quality: str = "original"            # original | 1080p | 720p
     aspect: str = "original"             # original | 9:16 | 16:9 (v1 labels accepted)
@@ -136,20 +173,10 @@ def plan_export(s: NarrationExportSettings, has_audio: bool) -> ExportPlan:
 def build_argv(s: NarrationExportSettings, plan: ExportPlan, v_codec_args: List[str],
                use_sidechain: bool = True) -> List[str]:
     """The FFmpeg argv for one attempt."""
-    narr_chain = NARRATION_CHAIN.format(vol=s.narration_volume)
     parts = list(plan.filter_parts)
-    if plan.has_bg:
-        if use_sidechain:
-            parts.append(f"{narr_chain},asplit=2[narr_mix][narr_sc]")
-            parts.append(f"[0:a]volume={s.bg_volume:.2f}[bg_vol]")
-            parts.append("[bg_vol][narr_sc]sidechaincompress=threshold=0.025:ratio=4.5:attack=40:release=260[bg_duck]")
-            parts.append("[bg_duck][narr_mix]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
-        else:
-            parts.append(f"[0:a]volume={s.bg_volume:.2f}[bg]")
-            parts.append(f"{narr_chain}[narr]")
-            parts.append("[bg][narr]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
-    else:
-        parts.append(f"{narr_chain}[aout]")
+    parts += audio_mix_filters("[1:a]", "[0:a]" if plan.has_bg else None, "[aout]",
+                               narration_volume=s.narration_volume, bg_volume=s.bg_volume, duck=s.duck,
+                               use_sidechain=use_sidechain)
     inputs = ["-i", s.video_path, "-i", s.narration_path]
     if s.overlay_png and os.path.exists(s.overlay_png):
         inputs += ["-i", s.overlay_png]

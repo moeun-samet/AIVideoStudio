@@ -33,6 +33,7 @@ from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
 from src.ui_qt.inspector.multi import MultiInspector
 from src.ui_qt.inspector.segment import SegmentInspector
+from src.ui_qt.inspector.subtitle_style import SubtitleStyleInspector
 from src.ui_qt.issues import IssuesPopover, issues_for
 from src.ui_qt.inspector.video_clip import VideoClipInspector
 from src.ui_qt.panels.ai import AiPanel
@@ -43,6 +44,7 @@ from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
 from src.ui_qt.panels.script import ScriptPanel
 from src.ui_qt.panels.settings import SettingsPanel
+from src.ui_qt.panels.subtitle import SubtitlePanel
 from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.player import preview_graph
@@ -206,6 +208,8 @@ def _notify_windows_shell_file(path: str) -> None:
 EXPORT_BLOCKED_TEXT = "រកមិនឃើញវីដេអូដើម។ សូមរកឯកសារវិញ (Relink) មុននឹងនាំចេញ។"
 RELINK_FAILED_TEXT = "រកឯកសារវិញមិនបាន (Relink failed)"
 CANCEL_VOICE_TEXT = "បោះបង់"
+STYLE_LABEL = "កែទម្រង់អក្សររត់ (Subtitle Style)"
+PRESET_LABEL = "រចនាបថអក្សររត់"
 INSERT_SEGMENT_LABEL = "បន្ថែមឃ្លាស្គ្រីប (Add Segment)"
 SPLIT_SEGMENT_LABEL = "បំបែកឃ្លា (Split Segment)"
 MERGE_SEGMENTS_LABEL = "ភ្ជាប់ឃ្លា (Merge Segments)"
@@ -280,7 +284,7 @@ class EditorWindow(QMainWindow):
         self.ai_panel = AiPanel()
         self.voice_panel = VoicePanel()
         self.edit_video_panel = EditVideoPanel()
-        self.subtitle_panel = self.edit_video_panel.subtitle_panel
+        self.subtitle_panel = SubtitlePanel()
         self.export_panel = ExportPanel()
         self.settings_panel = SettingsPanel(config=self.config)
         self.panels = {
@@ -288,6 +292,7 @@ class EditorWindow(QMainWindow):
             "script": self.script_panel,
             "ai": self.ai_panel,
             "voice": self.voice_panel,
+            "subtitle": self.subtitle_panel,
             "edit": self.edit_video_panel,
             "export": self.export_panel,
             "settings": self.settings_panel,
@@ -315,6 +320,8 @@ class EditorWindow(QMainWindow):
         self.inspector_stack.addWidget(self.multi_inspector)
         self.segment_inspector = SegmentInspector()
         self.inspector_stack.addWidget(self.segment_inspector)
+        self.style_inspector = SubtitleStyleInspector()
+        self.inspector_stack.addWidget(self.style_inspector)
         self._clipboard: Optional[Dict[str, Any]] = None       # Copy / Paste of timeline clips
         self.h_split.addWidget(self.inspector_stack)
         # The inspector shows only while something is selected on the timeline, so the
@@ -428,10 +435,10 @@ class EditorWindow(QMainWindow):
         self.edit_video_panel.avatarChanged.connect(self._set_avatar)
         self.edit_video_panel.testAvatarTalkRequested.connect(self._test_avatar_talk)
         self.edit_video_panel.timelineAction.connect(self._on_timeline_tool)
-        self.edit_video_panel.subtitleStyleChanged.connect(self._set_subtitle_style)
-        self.edit_video_panel.exportSrtRequested.connect(self._export_srt)
-        self.edit_video_panel.splitSubtitleRequested.connect(self._split_subtitle_at_playhead)
-        self.edit_video_panel.deleteSubtitleRequested.connect(self._delete_subtitle_at_playhead)
+        self.subtitle_panel.presetChosen.connect(self._choose_subtitle_preset)
+        self.subtitle_panel.burnChanged.connect(lambda on: self._set_subtitle_style({"enabled": on}))
+        self.subtitle_panel.exportSrtRequested.connect(self._export_srt)
+        self.style_inspector.styleChanged.connect(self._set_subtitle_style)
         self.export_panel.aspectChanged.connect(self._set_aspect)
         self.export_panel.origAudioChanged.connect(self._set_orig_audio)
         self.export_panel.voiceQuickChosen.connect(self._on_export_voice_quick_chosen)
@@ -616,6 +623,7 @@ class EditorWindow(QMainWindow):
         self.ai_panel.update_project(p)
         self.voice_panel.update_project(p)
         self.edit_video_panel.update_project(p)
+        self.subtitle_panel.update_project(p)
         self.export_panel.update_project(p)
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
@@ -882,6 +890,8 @@ class EditorWindow(QMainWindow):
             self.h_split.setSizes(self._saved_h_sizes)
             self.v_split.setSizes(self._saved_v_sizes)
         self.left.setCurrentWidget(self.panels[key])
+        if hasattr(self, "style_inspector"):
+            self._sync_inspector()
         if save:
             self.prefs.set("rail", key)
             self._prefs_timer.start()
@@ -1493,11 +1503,16 @@ class EditorWindow(QMainWindow):
             return
         sid = self._selected_segment_id()
         self.script_panel.select_segment(sid)
-        if sid is not None:
+        if sid is not None and not self._style_inspector_wanted():
             view = next((v for v in lanes.model.voice if v.segment == sid), None)
             shown = self.segment_inspector.update_segment(p, sid, view)
             if shown:
                 self.inspector_stack.setCurrentWidget(self.segment_inspector)
+            self._set_inspector_visible(shown)
+            return
+        if self._style_inspector_wanted():
+            shown = self.style_inspector.update_style(p)
+            self.inspector_stack.setCurrentWidget(self.style_inspector)
             self._set_inspector_visible(shown)
             return
         if lanes.selected_kind == "video" and lanes.selected_id:
@@ -1512,6 +1527,13 @@ class EditorWindow(QMainWindow):
             if shown:
                 self.inspector_stack.setCurrentWidget(self.video_inspector)
         self._set_inspector_visible(shown)
+
+    def _style_inspector_wanted(self) -> bool:
+        """The Style inspector shows while the Subtitle panel is open and nothing but subtitle
+        clips is selected (design 06a: the subtitle is selected on the preview)."""
+        if getattr(self, "_last_editor_panel", None) != "subtitle" or self._in_settings_page:
+            return False
+        return all(kind == "sub" for kind, _key in self.timeline.lanes.selection)
 
     def _selected_segment_id(self) -> Optional[str]:
         """The segment of the single selected voice or subtitle clip (a subtitle clip's key is
@@ -2105,13 +2127,18 @@ class EditorWindow(QMainWindow):
         pitch = str(self.doc.project.settings.get("default_pitch") or "+0Hz")
         self._preview_voice(v, speed, pitch, custom_text=text)
 
-    def _set_subtitle_style(self, updates: Dict[str, Any]) -> None:
+    def _set_subtitle_style(self, updates: Dict[str, Any], coalesce_key: str = "subtitle.style") -> None:
+        """One undo step per control; drags of the same control merge (P4-2)."""
         self.doc.do(
             timeline.set_subtitle_style,
-            label="កែទម្រង់អក្សររត់ (Subtitle Style)",
-            coalesce_key="subtitle.style",
+            label=STYLE_LABEL,
+            coalesce_key=coalesce_key,
             **updates,
         )
+
+    def _choose_subtitle_preset(self, key: str) -> None:
+        self.doc.do(timeline.set_subtitle_style, preset=key,
+                    label=f"{PRESET_LABEL} {subtitle_style.PRESET_LABELS.get(key, key)}")
 
     def _set_orig_audio(self, muted: bool, gain: float) -> None:
         self.doc.do(

@@ -26,7 +26,6 @@ from src.core.timeline import Project, default_avatar, default_video_edits
 from src.ui_qt import widgets as W
 from src.ui_qt.avatar_renderer import AVATAR_PRESETS
 from src.ui_qt.panels.base import Panel
-from src.ui_qt.panels.subtitle import SubtitlePanel
 from src.ui_qt.theme import fonts, tokens
 
 C = tokens.color
@@ -172,10 +171,6 @@ class EditVideoPanel(Panel):
     avatarChanged = Signal(dict)           # partial dict for set_avatar
     testAvatarTalkRequested = Signal()     # briefly animate avatar talking on preview
     timelineAction = Signal(str)           # "split" | "delete" | "ripple" | "gap"
-    subtitleStyleChanged = Signal(dict)    # forwarded from embedded SubtitlePanel
-    exportSrtRequested = Signal()          # forwarded from embedded SubtitlePanel
-    splitSubtitleRequested = Signal()
-    deleteSubtitleRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("កាត់តវីដេអូ (Edit Video)", "Drag / Click", parent)
@@ -200,7 +195,7 @@ class EditVideoPanel(Panel):
         tw_lay.setContentsMargins(10, 10, 10, 8)
         tw_lay.setSpacing(0)
         self.subtabs = W.Segmented(
-            [("text", "អក្សរ"), ("avatar", "តុក្កតា"), ("filter", "ពណ៌"), ("cut", "កាត់ត"), ("sub", "អក្សររត់")],
+            [("text", "អក្សរ"), ("avatar", "តុក្កតា"), ("filter", "ពណ៌"), ("cut", "កាត់ត")],
             value="text",
             height=30,
         )
@@ -212,20 +207,12 @@ class EditVideoPanel(Panel):
         self.pages = QStackedWidget()
         self.pages.setObjectName("EditPages")
         self.pages.setStyleSheet("#EditPages { background: transparent; }")
-        self._page_keys = ("text", "avatar", "filter", "cut", "sub")
+        self._page_keys = ("text", "avatar", "filter", "cut")
         self.pages.addWidget(self._build_text_page())
         self.pages.addWidget(self._build_avatar_page())
         self.pages.addWidget(self._build_filter_page())
         self.pages.addWidget(self._build_cut_page())
 
-        # Embed SubtitlePanel body inside the 5th sub-tab
-        self.subtitle_panel = SubtitlePanel()
-        self.subtitle_panel.header.hide()
-        self.subtitle_panel.styleChanged.connect(self.subtitleStyleChanged)
-        self.subtitle_panel.exportSrtRequested.connect(self.exportSrtRequested)
-        self.subtitle_panel.splitSubtitleRequested.connect(self.splitSubtitleRequested)
-        self.subtitle_panel.deleteSubtitleRequested.connect(self.deleteSubtitleRequested)
-        self.pages.addWidget(self.subtitle_panel)
 
         outer.addWidget(self.pages, 1)
 
@@ -538,7 +525,6 @@ class EditVideoPanel(Panel):
 
     # model -> UI ------------------------------------------------------
     def update_project(self, p: Project) -> None:
-        self.subtitle_panel.update_project(p)
         edits = default_video_edits()
         edits.update(p.ui.get("video_edits") or {})
         self._cur_edits = edits

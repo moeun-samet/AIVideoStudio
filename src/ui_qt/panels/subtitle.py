@@ -1,19 +1,20 @@
-"""Subtitle panel (left rail 'subtitle' tab): Khmer subtitle burn-in toggle, color swatches,
-font size, screen position, background box, karaoke highlight, and .SRT export."""
+"""
+Subtitle panel (rail tab "អក្សររត់", design editor-06a, P4-2).
+
+A two-column grid of preset cards (Clean, Bold Yellow, Box Pill, TikTok Center, Karaoke).
+Each card draws the sample "សួស្តី" with the preset's real font, colours, outline, box and
+karaoke highlight on a 52 px grey frame, so the card looks like the export. Choosing a card
+applies that preset as one undo step; the Style inspector on the right tweaks it. Below the
+grid: the drag hint, the burn-in switch, and the SRT export button in the footer.
+"""
 from typing import Dict, Optional
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (
-    QCheckBox,
-    QHBoxLayout,
-    QPushButton,
-    QScrollArea,
-    QSlider,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QGridLayout, QScrollArea, QVBoxLayout,
+                               QWidget)
 
-from src.core import subtitle_style
+from src.core import subtitle_style as sst
 from src.core.timeline import Project
 from src.ui_qt import widgets as W
 from src.ui_qt.panels.base import Panel
@@ -21,184 +22,190 @@ from src.ui_qt.theme import fonts, tokens
 
 C = tokens.color
 
-COLOR_SWATCHES = (
-    ("yellow", "លឿង", "#FFD60A"),
-    ("white", "ស", "#FFFFFF"),
-    ("cyan", "ខៀវខ្ចី", "#5EEAD4"),
-    ("pink", "ផ្កាឈូក", "#F9A8D4"),
-)
+TITLE = "អក្សររត់ (Subtitle)"
+PRESETS_LABEL = "រចនាបថគំរូ (Presets)"
+HINT = "អូសអក្សររត់នៅលើ Preview ដើម្បីប្តូរទីតាំង។ កែលម្អិតនៅផ្ទាំងខាងស្តាំ។"
+BURN_TEXT = "ដុតអក្សររត់ចូលវីដេអូ (Burn subtitles)"
+EXPORT_SRT_TEXT = "នាំចេញឯកសារ .SRT (Export SRT)"
+SAMPLE = "សួស្តី"
+CARD_FRAME_H = 52
+CARD_FRAME_BG = "#3A3F4A"
+ASPECT_META = {"original": "Original", "16:9": "16:9", "9:16": "9:16"}
+
+
+def _qcolor(hex_color: str) -> QColor:
+    h = (hex_color or "#FFFFFF").lstrip("#")
+    c = QColor("#" + h[:6])
+    if len(h) == 8:
+        c.setAlpha(int(h[6:8], 16))
+    return c
+
+
+class PresetCard(QAbstractButton):
+    """6 px padding, radius 8, bg.surface; 1 px border.default, 2 px accent when chosen; a
+    52 px frame with the sample, the preset name (13 px) under it."""
+
+    def __init__(self, key: str, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.key = key
+        self.style_ = sst.preset(key)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setText(sst.PRESET_LABELS[key])
+        self.setAccessibleName(sst.PRESET_LABELS[key])
+        self.setMinimumWidth(100)
+
+    def sizeHint(self) -> QSize:
+        return QSize(130, 6 + CARD_FRAME_H + 6 + 20 + 6)
+
+    def frame_rect(self) -> QRectF:
+        return QRectF(6, 6, self.width() - 12, CARD_FRAME_H)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        chosen = self.isChecked()
+        bw = 2 if chosen else 1
+        r = QRectF(self.rect()).adjusted(bw / 2, bw / 2, -bw / 2, -bw / 2)
+        p.setPen(QPen(QColor(C("accent") if chosen else C("border.default")), bw))
+        p.setBrush(QColor(C("bg.hover") if self.underMouse() and not chosen else C("bg.surface")))
+        p.drawRoundedRect(r, tokens.RADIUS["card"], tokens.RADIUS["card"])
+        frame = self.frame_rect()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(CARD_FRAME_BG))
+        p.drawRoundedRect(frame, 4, 4)
+        self._paint_sample(p, frame)
+        p.setPen(QColor(C("text.primary")))
+        p.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
+        p.drawText(QRectF(8, frame.bottom() + 6, self.width() - 16, 20),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
+        p.end()
+
+    def _paint_sample(self, p: QPainter, frame: QRectF) -> None:
+        st = self.style_
+        centered = sst.band(float(st["pos"][1])) != "bottom"
+        font = fonts.subtitle_font(12 if centered else 11, bold=bool(st.get("bold_highlight") or st["karaoke"]))
+        fm = QFontMetricsF(font)
+        w = fm.horizontalAdvance(SAMPLE)
+        x = frame.center().x() - w / 2
+        base_y = frame.center().y() + fm.ascent() / 2 - 2 if centered else frame.bottom() - 6 - fm.descent()
+        path = QPainterPath()
+        path.addText(QPointF(x, base_y), font, SAMPLE)
+        if st.get("box"):
+            box = QRectF(x - 8, base_y - fm.ascent() - 1, w + 16, fm.height() + 2)
+            bg = QColor(0, 0, 0, int(round(float(st.get("box_opacity", 0.7)) * 255)))
+            p.setBrush(bg)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        elif st.get("outline", True):
+            p.setPen(QPen(QColor(0, 0, 0), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
+        p.setPen(Qt.PenStyle.NoPen)
+        if st.get("karaoke"):               # the spoken part in the highlight, the rest in the text colour
+            grad = QLinearGradient(x, 0, x + w, 0)
+            hi, base = _qcolor(st["highlight"]), _qcolor(st["color"])
+            grad.setColorAt(0.0, hi)
+            grad.setColorAt(0.55, hi)
+            grad.setColorAt(0.5501, base)
+            grad.setColorAt(1.0, base)
+            p.setBrush(grad)
+        else:
+            p.setBrush(_qcolor(st["color"]))
+        p.drawPath(path)
+
+    def enterEvent(self, e) -> None:
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.update()
+        super().leaveEvent(e)
 
 
 class SubtitlePanel(Panel):
-    styleChanged = Signal(dict)        # partial dict for project.subtitle_styles
+    presetChosen = Signal(str)
+    burnChanged = Signal(bool)
     exportSrtRequested = Signal()
-    splitSubtitleRequested = Signal()
-    deleteSubtitleRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
-        super().__init__("អក្សររត់ (Subtitle)", "Khmer", parent)
+        super().__init__(TITLE, "16:9", parent)
         self._syncing = False
-        self._color_key = "yellow"
-
         outer = QVBoxLayout(self.body)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         content = QWidget()
-        content.setObjectName("ScrollBody")
-        content.setStyleSheet("#ScrollBody { background: transparent; }")
+        content.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
-
-        # 0. Quick Subtitle Cut/Trim actions (កាត់អក្សររត់)
-        lay.addWidget(W.label("កាត់តអក្សររត់ (Subtitle Cut)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
-        cut_row = QHBoxLayout()
-        cut_row.setContentsMargins(0, 0, 0, 0)
-        cut_row.setSpacing(6)
-        self.split_sub_btn = W.secondary_button("បំបែកអក្សររត់ (Split)", height=30)
-        self.split_sub_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.split_sub_btn.clicked.connect(self.splitSubtitleRequested)
-        cut_row.addWidget(self.split_sub_btn, 1)
-
-        self.del_sub_btn = W.secondary_button("លុបឃ្លាត្រង់នេះ", height=30)
-        self.del_sub_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.del_sub_btn.clicked.connect(self.deleteSubtitleRequested)
-        cut_row.addWidget(self.del_sub_btn, 1)
-        lay.addLayout(cut_row)
-
+        lay.addWidget(W.label(PRESETS_LABEL, tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        self.cards: Dict[str, PresetCard] = {}
+        for i, key in enumerate(sst.PRESET_ORDER):
+            card = PresetCard(key)
+            card.clicked.connect(lambda _=False, k=key: self._choose(k))
+            grid.addWidget(card, i // 2, i % 2)
+            self.cards[key] = card
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+        self.hint = W.label(HINT, tokens.TYPE_SIZE["body"], 400, "text.secondary")
+        self.hint.setWordWrap(True)
+        lay.addWidget(self.hint)
         lay.addWidget(W.divider(False))
-
-        # 1. Burn subtitles toggle
-        self.enable_chk = QCheckBox("បង្ហាញអក្សររត់លើវីដេអូ (Burn Subtitles)")
-        self.enable_chk.setChecked(True)
-        self.enable_chk.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"], 500))
-        self.enable_chk.setStyleSheet(f"color: {C('text.primary')};")
-        self.enable_chk.toggled.connect(lambda v: self._emit({"enabled": bool(v)}))
-        lay.addWidget(self.enable_chk)
-
-        lay.addWidget(W.divider(False))
-
-        # 2. Color swatches
-        lay.addWidget(W.label("ពណ៌អក្សរ (Text Color)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
-        sw_row = QHBoxLayout()
-        sw_row.setContentsMargins(0, 0, 0, 0)
-        sw_row.setSpacing(6)
-        self.swatch_btns: Dict[str, QPushButton] = {}
-        for key, label_km, hex_col in COLOR_SWATCHES:
-            b = QPushButton(label_km)
-            b.setCheckable(True)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedHeight(28)
-            b.setFont(fonts.ui_font(tokens.TYPE_SIZE["meta"], 600))
-            b.setStyleSheet(
-                f"QPushButton {{ background: {C('bg.input')}; color: {hex_col};"
-                f" border: 1.5px solid {C('border.default')}; border-radius: {tokens.RADIUS['control']}px;"
-                f" padding: 0 8px; }}"
-                f"QPushButton:checked {{ border-color: {hex_col}; background: {C('bg.active')}; }}"
-            )
-            b.clicked.connect(lambda _=False, k=key: self._select_color(k))
-            sw_row.addWidget(b, 1)
-            self.swatch_btns[key] = b
-        self.swatch_btns["yellow"].setChecked(True)
-        lay.addLayout(sw_row)
-
-        # 3. Font size slider
-        sz_row = QHBoxLayout()
-        sz_row.setContentsMargins(0, 0, 0, 0)
-        sz_row.addWidget(W.label("ទំហំអក្សរ (Font Size)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
-        sz_row.addStretch(1)
-        self.size_label = W.label("38 px", tokens.TYPE_SIZE["body"], 600, "text.primary", mono=True)
-        sz_row.addWidget(self.size_label)
-        lay.addLayout(sz_row)
-
-        self.size_slider = QSlider(Qt.Orientation.Horizontal)
-        self.size_slider.setRange(24, 56)
-        self.size_slider.setValue(38)
-        self.size_slider.valueChanged.connect(self._on_size_changed)
-        lay.addWidget(self.size_slider)
-
-        # 4. Position segmented
-        lay.addWidget(W.label("ទីតាំងលើអេក្រង់ (Position)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
-        self.pos_seg = W.Segmented(
-            [("bottom", "ខាងក្រោម"), ("center", "កណ្តាល"), ("top", "ខាងលើ")],
-            value="bottom",
-            height=30,
-        )
-        self.pos_seg.changed.connect(lambda v: self._emit({"position": v}))
-        lay.addWidget(self.pos_seg)
-
-        lay.addWidget(W.divider(False))
-
-        # 5. Box & Karaoke options
-        self.box_chk = QCheckBox("ប្រអប់ផ្ទៃក្រោយខ្មៅ (Background Box)")
-        self.box_chk.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
-        self.box_chk.setStyleSheet(f"color: {C('text.primary')};")
-        self.box_chk.toggled.connect(lambda v: self._emit({"box": bool(v)}))
-        lay.addWidget(self.box_chk)
-
-        self.karaoke_chk = QCheckBox("រត់ពណ៌តាមពាក្យនិយាយ (Karaoke)")
-        self.karaoke_chk.setChecked(True)
-        self.karaoke_chk.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
-        self.karaoke_chk.setStyleSheet(f"color: {C('text.primary')};")
-        self.karaoke_chk.toggled.connect(lambda v: self._emit({"karaoke": bool(v)}))
-        lay.addWidget(self.karaoke_chk)
-
+        self.burn_chk = QCheckBox(BURN_TEXT)
+        self.burn_chk.setFont(fonts.ui_font(tokens.TYPE_SIZE["body"]))
+        self.burn_chk.setChecked(True)
+        self.burn_chk.toggled.connect(lambda v: None if self._syncing else self.burnChanged.emit(bool(v)))
+        lay.addWidget(self.burn_chk)
         lay.addStretch(1)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
 
-        # Pinned footer for .SRT export
         outer.addWidget(W.divider(False))
         foot = QWidget()
-        foot.setObjectName("PanelFooter")
-        foot.setStyleSheet("#PanelFooter { background: transparent; }")
         fl = QVBoxLayout(foot)
         fl.setContentsMargins(16, 10, 16, 12)
-        self.srt_btn = W.secondary_button("នាំចេញឯកសារ .SRT (Export SRT)", height=34)
+        self.srt_btn = W.secondary_button(EXPORT_SRT_TEXT, height=34)
         self.srt_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.srt_btn.clicked.connect(self.exportSrtRequested)
         fl.addWidget(self.srt_btn)
         outer.addWidget(foot)
+        self.retheme()
 
     def retheme(self) -> None:
-        for chk in (self.enable_chk, self.box_chk, self.karaoke_chk):
-            chk.setStyleSheet(f"color: {C('text.primary')};")
+        self.burn_chk.setStyleSheet(f"color: {C('text.primary')};")
+        for card in self.cards.values():
+            card.update()
+
+    @property
+    def chosen(self) -> Optional[str]:
+        return next((k for k, c in self.cards.items() if c.isChecked()), None)
 
     def update_project(self, p: Project) -> None:
-        st = subtitle_style.default_style(p.subtitle_styles)
+        st = sst.default_style(p.subtitle_styles)
+        aspect = str((p.settings.get("canvas") or {}).get("aspect", "original"))
         self._syncing = True
         try:
-            self.enable_chk.setChecked(bool(p.export.get("burn_subs", True)))
-            hi = str(st.get("highlight", "")).upper()
-            col = next((k for k, _km, hx in COLOR_SWATCHES if hx.upper() == hi), "yellow")
-            self._color_key = col if col in self.swatch_btns else "yellow"
-            for k, b in self.swatch_btns.items():
-                b.setChecked(k == self._color_key)
-            fs = max(24, min(56, int(st.get("size_px", 38))))
-            self.size_slider.setValue(fs)
-            self.size_label.setText(f"{fs} px")
-            self.pos_seg.set_value(subtitle_style.band(float(st["pos"][1])))
-            self.box_chk.setChecked(bool(st.get("box", False)))
-            self.karaoke_chk.setChecked(bool(st.get("karaoke", True)))
+            self.header.set_meta(ASPECT_META.get(aspect, aspect))
+            for k, card in self.cards.items():
+                card.setChecked(k == st.get("preset"))
+            self.burn_chk.setChecked(bool(p.export.get("burn_subs", True)))
             self.srt_btn.setEnabled(bool(p.segments))
         finally:
             self._syncing = False
 
-    def _select_color(self, key: str) -> None:
-        self._color_key = key
-        for k, b in self.swatch_btns.items():
-            b.setChecked(k == key)
-        self._emit({"color": key})
-
-    def _on_size_changed(self, val: int) -> None:
-        self.size_label.setText(f"{val} px")
-        self._emit({"font_size": int(val)})
-
-    def _emit(self, payload: dict) -> None:
+    def _choose(self, key: str) -> None:
+        for k, card in self.cards.items():
+            card.setChecked(k == key)
         if not self._syncing:
-            self.styleChanged.emit(payload)
+            self.presetChosen.emit(key)

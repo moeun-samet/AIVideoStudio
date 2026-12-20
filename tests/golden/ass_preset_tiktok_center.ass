@@ -1,0 +1,37 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Kantumruy Pro,56,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,4,2,2,36,36,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.93,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}សួស្តីអ្នកទាំងអស់\Nគ្នា!
+Dialogue: 0,0:00:02.93,0:00:04.68,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ថ្ងៃនេះខ្ញុំនឹងបង្ហា
+Dialogue: 0,0:00:04.68,0:00:06.60,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ញពីរបៀបបង្កើតគណនី\NGmail
+Dialogue: 0,0:00:06.60,0:00:08.00,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ថ្មីមួយ ជាជំហានៗ។
+Dialogue: 0,0:00:09.00,0:00:12.50,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ជាដំបូង\Nសូមបើកកម្មវិធី
+Dialogue: 0,0:00:12.50,0:00:16.00,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}Chrome ហើយវាយ\Ngmail.com
+Dialogue: 0,0:00:16.00,0:00:19.00,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}នៅលើរបារអាសយដ្ឋាន។
+Dialogue: 0,0:00:20.00,0:00:25.49,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}នៅទំព័រចូលគណនី\Nសូមចុចលើពាក្យ
+Dialogue: 0,0:00:25.49,0:00:32.00,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}«បង្កើតគណនី»\Nដែលនៅខាងក្រោមប្រអប់។
+Dialogue: 0,0:00:33.00,0:00:39.25,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}បន្ទាប់មក ជ្រើសរើស\N«សម្រាប់ផ្ទាល់ខ្លួន»
+Dialogue: 0,0:00:39.25,0:00:42.63,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ដើម្បីបង្កើតគណនីប្រើ
+Dialogue: 0,0:00:42.63,0:00:45.00,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ប្រាស់ខ្លួនឯង។
+Dialogue: 0,0:00:46.00,0:00:49.97,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}សូមវាយនាមខ្លួន\Nនិងនាមត្រកូល
+Dialogue: 0,0:00:49.97,0:00:53.64,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}របស់អ្នកឱ្យបានត្រឹម\Nត្រូវ
+Dialogue: 0,0:00:53.64,0:00:57.00,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}រួចចុចប៊ូតុង\N«បន្ទាប់»។
+Dialogue: 0,0:00:58.00,0:01:02.57,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ជ្រើសរើសថ្ងៃខែឆ្នាំ\Nកំណើត
+Dialogue: 0,0:01:02.57,0:01:09.24,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}និងភេទរបស់អ្នក។\Nព័ត៌មាននេះជួយការពារគ
+Dialogue: 0,0:01:09.24,0:01:10.00,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ណនី។
+Dialogue: 0,0:01:12.00,0:01:17.57,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ឥឡូវនេះ Gmail\Nនឹងស្នើឈ្មោះអ៊ីមែលមួ
+Dialogue: 0,0:01:17.57,0:01:21.91,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}យចំនួន ឬ\Nអ្នកអាចបង្កើតឈ្មោះ
+Dialogue: 0,0:01:21.91,0:01:23.99,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}ផ្ទាល់ខ្លួន។
+Dialogue: 0,0:01:26.00,0:01:27.84,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}សូមបង្កើតពាក្យសម្ងា\Nត់យ៉ាងតិច
+Dialogue: 0,0:01:27.84,0:01:28.75,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}៨ តួ ដែលមានអក្សរ
+Dialogue: 0,0:01:28.75,0:01:30.00,Default,,0,0,0,,{\an2\pos(960,594)}{\c&HFFFFFF&\1a&H00&}លេខ និងសញ្ញាលាយគ្នា។

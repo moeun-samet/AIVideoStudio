@@ -32,6 +32,7 @@ from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
 from src.ui_qt.inspector.multi import MultiInspector
 from src.ui_qt.inspector.segment import SegmentInspector
+from src.ui_qt.issues import IssuesPopover, issues_for
 from src.ui_qt.inspector.video_clip import VideoClipInspector
 from src.ui_qt.panels.ai import AiPanel
 from src.ui_qt.panels.base import PlaceholderPanel
@@ -383,6 +384,11 @@ class EditorWindow(QMainWindow):
         si.regenerateRequested.connect(self._regenerate_segment)
         si.cancelRequested.connect(lambda sid: self._cancel_voices([sid]))
         self.timeline.toolbar.generateAllRequested.connect(self._generate_all_voices)
+        self.timeline.toolbar.issuesRequested.connect(lambda: self.open_issues(self.timeline.toolbar.issues))
+        self.project_inspector.issuesRequested.connect(
+            lambda: self.open_issues(self.project_inspector.tiles[ss.ERROR]))
+        self.issues_popover = IssuesPopover(self)
+        self.issues_popover.segmentChosen.connect(self._go_to_issue)
         si.leaveRequested.connect(self._leave_segment_edit)
         self.ai_panel.goalChanged.connect(self._set_goal)
         self.ai_panel.toneChanged.connect(self._set_tone)
@@ -614,6 +620,7 @@ class EditorWindow(QMainWindow):
         self._sync_inspector()
         self._update_voice_status()
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
+        self.timeline.toolbar.issues.set_count(len(issues_for(p, self.timeline.lanes.model.voice)))
         self.preview.set_time(self.timeline.lanes.playhead_us, length)
         self.preview.transport.set_enabled(self.doc.has_media, can_play=self.player is not None)
         self.preview.show_missing(len(self._missing_ids()))
@@ -1477,6 +1484,19 @@ class EditorWindow(QMainWindow):
             self.script_panel.list_widget.setFocus(Qt.FocusReason.OtherFocusReason)
         else:
             self.timeline.lanes.view.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def open_issues(self, anchor) -> IssuesPopover:
+        """The Issues popover (P3-4): error and overflow segments; a row selects the clip."""
+        pop = self.issues_popover
+        pop.set_issues(issues_for(self.doc.project, self.timeline.lanes.model.voice))
+        pop.open_at(anchor, above=anchor is self.timeline.toolbar.issues)
+        return pop
+
+    def _go_to_issue(self, sid: str) -> None:
+        start = next((v.start_us for v in self.timeline.lanes.model.voice if v.segment == sid), None)
+        self._select_segment_on_timeline(sid)
+        if start is not None:
+            self.seek(start)
 
     def open_script_search(self) -> None:
         """Ctrl/Cmd+F (D12): the Script panel with its search field focused."""

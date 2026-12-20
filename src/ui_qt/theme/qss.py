@@ -102,6 +102,7 @@ QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px;
                        border: 1px solid $border_strong; background: $bg_input; }
 QCheckBox::indicator:checked { background: $accent; border-color: $accent; }
 QCheckBox::indicator:disabled { border-color: $border_default; background: $bg_panel; }
+QCheckBox::indicator:checked:disabled { background: $text_disabled; border-color: $text_disabled; }
 
 QSlider::groove:horizontal { height: 4px; background: $bg_active; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: $accent; border-radius: 2px; }

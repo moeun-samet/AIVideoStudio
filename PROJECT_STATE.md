@@ -68,6 +68,29 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P5-2 Export dialog and Video ready dialog (editor-07a/07b)
+- **Completed (P5-2, branch `feat/p5-2-export-dialog`, stacked on P5-1):**
+  - New `src/ui_qt/dialogs/export.py`:
+    - `ExportDialog` (560 px): file name (the "…" button picks another folder), Quality, Aspect segmented, Burn subtitles, Save SRT, Range radios ("ទាំងមូល 04:21.00" / "In / Out", enabled in P5-3).
+    - Footer: "កំពុង Render… ជំហាន n/3 <step>", "64% · នៅសល់ 00:41", a 6 px bar, Cancel, and Export ("កំពុងនាំចេញ…" while running).
+    - While an export runs, Cancel / × / Esc ask to cancel instead of closing.
+    - Helpers `clock`, `remaining_s`, `progress_meta`, `step_text`, `range_text`; `Scrim` (rgba(8,8,10,0.72) over the editor).
+  - New `src/ui_qt/dialogs/video_ready.py`: `VideoReadyDialog` (480 px) with a green check, a file card (96x54 thumbnail grabbed from the export, name, "04:21 · 1920×1080 · 62.8 MB · + SRT", "ចំណាយពេល 1 នាទី 52 វិនាទី") and Open video / Open folder / Close (`platform_utils.open_path` / `reveal_in_file_manager`).
+  - Services:
+    - `StudioCallbacks.step(n, label)`: `run_project` reports step 1 voice, 2 mix, 3 subtitles or render.
+    - `StudioExportResult.encoder` comes from `NarrationExportJob.encoder_label`: the encoder of the attempt that succeeded, or "Stream copy".
+    - `export_jobs.ExportQueue` runs exports one at a time in order; a waiting job can be cancelled; no UI yet (plan).
+  - `timeline.set_export_options(p, aspect=, quality=, burn_subs=, srt=)` and `aspect_of(p)`: the dialog's choices become one undo step ("Export settings").
+  - Editor:
+    - `_export` opens the dialog instead of a save-file dialog; `_start_export(opts)` runs the export through the queue and forwards progress and steps to the dialog.
+    - On success it closes the dialog and opens Video ready. Errors and cancel stay in the dialog.
+    - The SRT is moved from the staged temp file to sit beside the video (before, it was left in the temp folder).
+  - Export panel: summary rows "គុណភាព / Encoder / អក្សររត់" (`set_summary`, `subs_summary`), updated on refresh and after each export.
+  - Theme: a checked, disabled checkbox now shows a muted fill (it looked unchecked while the dialog was locked).
+- **Files:** new `src/ui_qt/dialogs/export.py`, `src/ui_qt/dialogs/video_ready.py`; `src/ui_qt/editor_window.py`, `src/ui_qt/panels/export.py`, `src/ui_qt/theme/qss.py`, `src/core/timeline.py`, `src/services/export_jobs.py`, `src/services/studio_export.py`; tests `tests/test_qt_export_timeline.py` (dialogs, editor flow, errors, cancel), `tests/test_timeline_compiler.py` (T-C6, encoder label, queue, `set_export_options`).
+- **Tests:** export dialog/editor 6, compiler/queue 17 passed. Full suite 993 passed (macOS, offscreen).
+- **Next:** P5-3 quick preview (540p ultrafast) and the In/Out range (T-C7).
+
 ### 2026-12-20 — P5-1 export compiler: the editor exports the timeline as edited
 - **Completed (P5-1, branch `feat/p5-1-timeline-compiler`):**
   - New `src/services/timeline_compiler.py`:

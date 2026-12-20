@@ -209,6 +209,9 @@ def _notify_windows_shell_file(path: str) -> None:
 
 
 EXPORT_BLOCKED_TEXT = "រកមិនឃើញវីដេអូដើម។ សូមរកឯកសារវិញ (Relink) មុននឹងនាំចេញ។"
+EXPORT_OPTIONS_LABEL = "ការកំណត់នាំចេញ (Export settings)"
+ENCODER_CPU_LABEL = "CPU (libx264)"
+ENCODER_AUTO_LABEL = "GPU ស្វ័យប្រវត្តិ (Auto)"
 RELINK_FAILED_TEXT = "រកឯកសារវិញមិនបាន (Relink failed)"
 CANCEL_VOICE_TEXT = "បោះបង់"
 UNLINK_TIMING_LABEL = "ផ្តាច់ពេលអក្សររត់ (Unlink Timing)"
@@ -235,6 +238,7 @@ def _sizes(value, count: int, default):
 
 class EditorWindow(QMainWindow):
     _processProgress = Signal(int, str)
+    _exportStep = Signal(int, str)
     _genSegment = Signal(int, int, object)      # run, index, segment dict (P3-1)
     _genStage = Signal(int, str)                # run, "script"
     _promptPlanReady = Signal(object)
@@ -498,12 +502,19 @@ class EditorWindow(QMainWindow):
         self._sound_end_timer.timeout.connect(self._on_sound_finished)
         self._has_user_edits = False
         self._cancel_event: Optional[threading.Event] = None
+        from src.services.export_jobs import ExportQueue
+        self._export_queue = ExportQueue()
+        self._export_dialog = None
+        self._ready_dialog = None
+        self._scrim_widget = None
+        self._last_encoder = ""
         self._prefetch_cancel: Optional[threading.Event] = None
         self._voxcpm_installer = None
         self._avatar_demo_timer = QTimer(self)
         self._avatar_demo_timer.setSingleShot(True)
         self._avatar_demo_timer.timeout.connect(lambda: self.preview.set_avatar_talking(False))
         self._processProgress.connect(self._on_process_progress, Qt.ConnectionType.QueuedConnection)
+        self._exportStep.connect(self._on_export_step, Qt.ConnectionType.QueuedConnection)
         self._promptPlanReady.connect(self.ai_panel.set_smart_plan, Qt.ConnectionType.QueuedConnection)
         self._genSegment.connect(self._on_gen_segment, Qt.ConnectionType.QueuedConnection)
         self._genStage.connect(self._on_gen_stage, Qt.ConnectionType.QueuedConnection)
@@ -643,6 +654,7 @@ class EditorWindow(QMainWindow):
         self.edit_video_panel.update_project(p)
         self.subtitle_panel.update_project(p)
         self.export_panel.update_project(p)
+        self._update_export_summary()
         length = timeline.timeline_length(p)
         self.preview.set_has_media(self.doc.has_media, (canvas.get("w", 1920), canvas.get("h", 1080)), length)
         self.preview.set_overlays(list(p.ui.get("video_overlays") or []))
@@ -1452,6 +1464,15 @@ class EditorWindow(QMainWindow):
         self.preview.update_processing(msg, percent=p_val, creep_cap=cap)
         self.ai_panel.set_progress(pct, msg)
         self.export_panel.set_progress(pct, msg)
+        if self._export_dialog is not None and self._export_dialog.running and pct >= 0:
+            self._export_dialog.set_progress(pct)
+
+    def _update_export_summary(self) -> None:
+        p = self.doc.project
+        if p is None:
+            return
+        self.export_panel.set_summary(str(p.export.get("quality") or "original"), self._encoder_label(),
+                                      bool(p.export.get("burn_subs", True)), bool(p.export.get("srt", False)))
 
     # timeline editing tools (Select / Split / Delete / Ripple / Track flags / Drag / Trim / Context)
     def _on_track_flag_toggled(self, track_id: str, flag: str, checked: bool) -> None:
@@ -2682,14 +2703,63 @@ class EditorWindow(QMainWindow):
             )
             return
 
+        if self._export_dialog is not None:            # one export dialog at a time
+            self._export_dialog.raise_()
+            return
         from src.core.constants import DEFAULT_OUTPUT_DIR
+        from src.ui_qt.dialogs.export import ExportDialog
         os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
         safe_title = default_export_stem(p, str(DEFAULT_OUTPUT_DIR), ext=".mp4")
-        default_out = os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.mp4")
-        out_path, _ = QFileDialog.getSaveFileName(self, "នាំចេញវីដេអូ (Export MP4)", default_out, "MP4 Video (*.mp4)")
-        if not out_path:
-            return
+        dlg = ExportDialog(
+            str(DEFAULT_OUTPUT_DIR), safe_title,
+            quality=str(quality or p.export.get("quality") or self.export_panel.current_quality() or "original"),
+            aspect=timeline.aspect_of(p), burn_subs=bool(p.export.get("burn_subs", True)),
+            srt=bool(p.export.get("srt", False)), length_us=timeline.timeline_length(p),
+            io_range=None, encoder=self._encoder_label(), parent=self)
+        self._export_dialog = dlg
+        dlg.exportRequested.connect(self._start_export)
+        dlg.cancelRequested.connect(self._cancel_active_task)
+        dlg.finished.connect(self._export_dialog_closed)
+        self._scrim().open()
+        dlg.open()
 
+    def _scrim(self):
+        if self._scrim_widget is None:
+            from src.ui_qt.dialogs.export import Scrim
+            self._scrim_widget = Scrim(self)
+        return self._scrim_widget
+
+    def _export_dialog_closed(self, _result=0) -> None:
+        self._export_dialog = None
+        if self._scrim_widget is not None:
+            self._scrim_widget.hide()
+
+    def _encoder_label(self) -> str:
+        """What the Export panel and dialog show: the encoder of the last export, else the setting."""
+        if self._last_encoder:
+            return self._last_encoder
+        hw = str((self.config or {}).get("hw_accel", "auto") if isinstance(self.config, dict) else "auto")
+        return ENCODER_CPU_LABEL if hw.lower() == "cpu" else ENCODER_AUTO_LABEL
+
+    def _on_export_step(self, n: int, label: str) -> None:
+        if self._export_dialog is not None:
+            self._export_dialog.set_step(n, label)
+
+    def _start_export(self, opts) -> None:
+        """Run the export the dialog asked for (plan P5-2): its choices become one undoable
+        edit, then the project is exported in the export queue."""
+        p = self.doc.project
+        want = dict(quality=opts.quality, burn_subs=opts.burn_subs, srt=opts.srt)
+        if (any(p.export.get(k) != v for k, v in want.items()) or opts.aspect != timeline.aspect_of(p)):
+            self.doc.do(timeline.set_export_options, aspect=opts.aspect, label=EXPORT_OPTIONS_LABEL, **want)
+            p = self.doc.project
+        out_path = opts.path
+        quality = opts.quality
+        dlg = self._export_dialog
+        if dlg is not None:
+            dlg.set_running(True)
+        started = time.monotonic()
+        primary = timeline.primary_media(p)
         total_us = max(1_000_000, timeline.timeline_length(p))
 
         v_info = p.settings.get("default_voice") or {}
@@ -2807,7 +2877,7 @@ class EditorWindow(QMainWindow):
 
             req = StudioExportRequest(
                 project_id=p.id,
-                title=p.title or safe_title,
+                title=p.title or os.path.splitext(os.path.basename(out_path))[0],
                 video_path=primary.path,
                 segments=[],
                 script_text="",
@@ -2834,6 +2904,7 @@ class EditorWindow(QMainWindow):
                 notify=on_notify,
                 progress=on_frac,
                 cancelled=cancel_ev.is_set,
+                step=lambda n, label: self._exportStep.emit(int(n), str(label)),
             )
             try:
                 res = StudioExport(
@@ -2916,38 +2987,69 @@ class EditorWindow(QMainWindow):
                 shutil.move(staged_final, out_path)
                 _notify_windows_shell_file(out_path)
                 res.output = out_path
+            if res.srt_path and os.path.isfile(res.srt_path):   # written next to the staged file
+                srt_dst = os.path.splitext(res.output)[0] + ".srt"
+                if os.path.abspath(res.srt_path) != os.path.abspath(srt_dst):
+                    shutil.move(res.srt_path, srt_dst)
+                res.srt_path = srt_dst
+            ready = {"size": None, "thumbnail": None}
+            try:
+                meta = probe_video(res.output)
+                w_s, _, h_s = str(meta.get("resolution") or "").lower().partition("x")
+                ready["size"] = (int(w_s), int(h_s)) if w_s.isdigit() and h_s.isdigit() else None
+                thumb = os.path.join(tempfile.gettempdir(), f"aivs_qt_thumb_{p.id}.png")
+                subprocess.run([ffmpeg_bin, "-y", "-v", "error", "-ss", f"{min(1.0, res.duration_s / 2):.3f}",
+                                "-i", res.output, "-frames:v", "1", "-vf", "scale=192:-2", thumb],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=no_window_flags(), timeout=30)
+                ready["thumbnail"] = thumb if os.path.isfile(thumb) else None
+            except Exception:   # noqa: BLE001 - the ready card does without them
+                pass
             self._processProgress.emit(100, "នាំចេញវីដេអូសម្រេច 100%!")
-            return res
+            return res, ready
 
-        def on_done(res):
+        def finish_ui() -> None:
             self._cancel_event = None
             self.preview.stop_processing()
             self.topbar.export.setEnabled(self.doc.has_media)
             self.export_panel.set_exporting(False)
             self.export_panel.export_btn.setEnabled(self.doc.has_media)
+
+        def on_done(result):
+            res, ready = result
+            finish_ui()
+            if res.encoder:
+                self._last_encoder = res.encoder
+            self._update_export_summary()
             self.ai_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
             self.export_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
-            self._show_dialog(
-                QMessageBox.Icon.Information,
-                "នាំចេញជោគជ័យ (Export Complete)",
-                f"បាននាំចេញវីដេអូរួចរាល់!\n{res.output}",
-            )
+            if self._export_dialog is not None:
+                self._export_dialog.set_running(False)
+                self._export_dialog.accept()
+            self._show_video_ready(res.output, res.duration_s, ready.get("size"), res.srt_path,
+                                   time.monotonic() - started, ready.get("thumbnail"))
 
         def on_error(exc: Exception):
-            self._cancel_event = None
-            self.preview.stop_processing()
-            self.topbar.export.setEnabled(self.doc.has_media)
-            self.export_panel.set_exporting(False)
-            self.export_panel.export_btn.setEnabled(self.doc.has_media)
-            if isinstance(exc, InterruptedError) or cancel_ev.is_set() or "បោះបង់" in str(exc):
-                self.ai_panel.status_label.setText("បានបោះបង់ការនាំចេញវីដេអូ។")
-                self.export_panel.status_label.setText("បានបោះបង់ការនាំចេញវីដេអូ។")
-                return
-            self.ai_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
-            self.export_panel.status_label.setText(f"នាំចេញមិនបាន៖ {exc}")
-            self._message("error", f"នាំចេញមិនបាន៖ {exc}")
+            finish_ui()
+            cancelled = isinstance(exc, InterruptedError) or cancel_ev.is_set() or "បោះបង់" in str(exc)
+            text = "បានបោះបង់ការនាំចេញវីដេអូ។" if cancelled else f"នាំចេញមិនបាន៖ {exc}"
+            self.ai_panel.status_label.setText(text)
+            self.export_panel.status_label.setText(text)
+            if self._export_dialog is not None:
+                self._export_dialog.set_error(text)
+            elif not cancelled:
+                self._message("error", text)
 
-        call_async(work, on_done, on_error)
+        queue = self._export_queue
+        call_async(lambda: queue.submit(work).result(), on_done, on_error)
+
+    def _show_video_ready(self, output, duration_s, size, srt_path, took_s, thumbnail) -> None:
+        from src.ui_qt.dialogs.video_ready import VideoReadyDialog
+        dlg = VideoReadyDialog(output, duration_s, size, srt_path, took_s, thumbnail, parent=self)
+        self._ready_dialog = dlg
+        dlg.finished.connect(lambda _r: self._scrim().hide())
+        self._scrim().open()
+        dlg.open()
 
     def _show_dialog(self, icon: QMessageBox.Icon, title: str, text: str) -> int:
         from src.ui_qt.theme import fonts as _fonts
@@ -3128,6 +3230,7 @@ class EditorWindow(QMainWindow):
         self.indexer.cancel_all()
         if self.voice_jobs is not None:
             self.voice_jobs.shutdown()
+        self._export_queue.shutdown(wait=False)
         if getattr(self, "narration_preview", None) is not None:
             self.narration_preview.close()
         if getattr(self, "subtitle_preview", None) is not None:

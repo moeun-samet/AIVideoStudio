@@ -37,6 +37,11 @@ from src.services.tts_jobs import TtsJobQueue
 
 CANCELLED = "ដំណើរការត្រូវបានបោះបង់"
 CUT_CANCELLED = "បានបោះបង់ការនាំចេញ ព្រោះសំឡេងលើសវីដេអូ"
+STEPS = 3
+STEP_VOICE = "ផលិតសំឡេង"
+STEP_MIX = "ផ្គុំសំឡេង"
+STEP_SUBS = "បញ្ចូលអក្សររត់"
+STEP_RENDER = "Render វីដេអូ"
 NO_CLONE_SAMPLE = "សូម Upload សំឡេងគំរូជាមុនសិន ដោយចុចលើប៊ូតុង [+ Clone]!"
 
 
@@ -78,6 +83,7 @@ class StudioCallbacks:
     log: Callable[[str, str], None] = lambda m, level: None
     confirm_cut: Callable[[str], bool] = lambda message: True
     cancelled: Callable[[], bool] = lambda: False
+    step: Callable[[int, str], None] = lambda n, label: None    # export dialog "ជំហាន n/3"
 
 
 @dataclass
@@ -88,6 +94,7 @@ class StudioExportResult:
     srt_path: Optional[str]
     duration_s: float
     resolution: str
+    encoder: str = ""
 
 
 def _remove(*paths) -> None:
@@ -111,6 +118,7 @@ class StudioExport:
         self.probe_media = probe_media or ffmpeg_utils.probe_media
         self.atempo, self.export_runner, self.detect_encoder = atempo, export_runner, detect_encoder
         self.lanes = lanes
+        self.last_encoder = ""
 
     # ---------------------------------------------------------------- pipeline
     def run(self, req: StudioExportRequest, cb: StudioCallbacks) -> StudioExportResult:
@@ -185,10 +193,12 @@ class StudioExport:
 
         texts = {seg.id for seg in project.segments if seg.text.strip()}
         spoken = [c for c in project.timeline.voice.clips if c.segment in texts]
+        cb.step(1, STEP_VOICE)
         cb.notify(f"កំពុងផលិតសំឡេងស៊ីចង្វាក់គ្នា ({len(spoken)} ឈុត) តាមពេលវេលាវីដេអូ...")
         self.synthesize(project, project_dir, req, cb)
 
         self._check(cb)
+        cb.step(2, STEP_MIX)
         kw = {"atempo": self.atempo} if self.atempo else {}
         mix = narration_mixer.render(project, project_dir, req.narration_path, length_us=ct.length_us,
                                      cancelled=cb.cancelled, **kw)
@@ -198,6 +208,7 @@ class StudioExport:
         ass_path, srt_path = self.write_subtitles(project, project_dir, req, cb)
 
         self._check(cb)
+        cb.step(3, STEP_SUBS if ass_path else STEP_RENDER)
         cb.progress(0.85, "សំឡេងត្រូវបានបង្កើតរួចរាល់! កំពុងកាត់តវីដេអូ Subtitle និងផ្គុំសំឡេង...")
         try:
             out = self.export(project, req, ass_path, cb, timeline=ct)
@@ -206,7 +217,7 @@ class StudioExport:
         project.export["last_output"] = out
         cb.progress(0.98, "កំពុងរក្សាទុកវីដេអូសម្រេច...")
         return StudioExportResult(out, project, mix.placements, srt_path, ct.length_s,
-                                  str(project.export.get("quality") or "original"))
+                                  str(project.export.get("quality") or "original"), self.last_encoder)
 
     @staticmethod
     def _check(cb: StudioCallbacks) -> None:
@@ -345,4 +356,6 @@ class StudioExport:
 
         job = NarrationExportJob(settings, probe=self.probe_video, detect_encoder=self.detect_encoder,
                                  runner=self.export_runner, notify=cb.notify, percent=percent)
-        return job.run(cb.cancelled)
+        out = job.run(cb.cancelled)
+        self.last_encoder = job.encoder_label
+        return out

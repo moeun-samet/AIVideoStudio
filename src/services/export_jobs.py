@@ -241,6 +241,7 @@ class NarrationExportJob:
             log = app_logger
         self._log = log
         self.attempts: List[List[str]] = []
+        self.encoder_label = ""            # the encoder of the attempt that succeeded
 
     def notify(self, msg: str) -> None:
         self._log.info(msg)
@@ -312,6 +313,10 @@ class NarrationExportJob:
                 self.attempts.append(argv)
                 rc, err_txt = self._runner(argv, duration, percent_cb=self._percent, cancel_check=cancelled)
                 if rc == 0:
+                    if not plan.needs_reencode:
+                        self.encoder_label = "Stream copy"
+                    else:
+                        self.encoder_label = CPU_ENCODER["label"] if use_cpu or not is_hw else hw.get("label", "")
                     break
             if rc != 0:
                 self._log.error(f"FFmpeg error: {err_txt}")
@@ -323,3 +328,36 @@ class NarrationExportJob:
         except Exception as e:  # v1 wraps every failure, its own included, in this message
             self._log.error(f"Execution error in NarrationExportJob: {e}", exc_info=True)
             raise VideoProcessingError(f"ដំណើរការ FFmpeg បរាជ័យ: {e}")
+
+
+class ExportQueue:
+    """Exports run one at a time, in order (plan P5-2; a queue UI is deferred). `submit(fn)`
+    returns a `concurrent.futures.Future`; a job still waiting can be cancelled."""
+
+    def __init__(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="export")
+        self._lock = threading.Lock()
+        self._jobs: List[Any] = []
+
+    def submit(self, fn: Callable[[], Any]):
+        fut = self._pool.submit(fn)
+        with self._lock:
+            self._jobs.append(fut)
+        fut.add_done_callback(self._forget)
+        return fut
+
+    def _forget(self, fut) -> None:
+        with self._lock:
+            if fut in self._jobs:
+                self._jobs.remove(fut)
+
+    @property
+    def pending(self) -> int:
+        """Jobs submitted and not finished, the running one included."""
+        with self._lock:
+            return len(self._jobs)
+
+    def shutdown(self, wait: bool = False) -> None:
+        self._pool.shutdown(wait=wait, cancel_futures=True)

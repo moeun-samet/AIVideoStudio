@@ -121,7 +121,18 @@ python build_exe.py
   - Editor: `_check_missing_media` on open (`apply_system`, no undo step); preview relink banner "រកមិនឃើញវីដេអូដើម" + Relink button (`preview_panel.show_missing`); preview gets no EDL while a clip's media is missing; export blocked with an error toast and the dialog; `_apply_relink` batch-relinks the other missing media found under the new folder (exact matches only), retries indexing, toast with Undo, and reopens the dialog if some are still missing.
   - Media panel: "រកឯកសារវិញ (Relink)" button on missing rows (`relinkMediaRequested`). Timeline: video clips on missing media draw a red hatch (`VideoView.missing`).
   - Tests: new `tests/test_qt_relink.py` (10). `tests/test_qt_timeline.make_window` now writes placeholder files for fixture media paths that do not exist (`keep_paths=True` to keep them missing). Full suite 825 passed locally.
-- **Next:** P2-9 performance pass (1-hour source, 500 clips, 60 fps pan/zoom).
+- **Completed (P2-9, branch `feat/p2-9-performance`, from main after #48):** performance pass for B4 (timeline pan and zoom at 60 fps, paint under 16 ms).
+  - Measured by hand on this Mac (offscreen, synchronous viewport repaint): a one-hour source, 500 segments (voice + sub) and 100 video clips, 1 101 clip items, with one-hour peaks and a sprite loaded. Before: fit-1h paint 17.6 ms, 1-min zoom 88 ms, 10-s zoom 630 ms (waveform computed for the whole lane), pan 101 ms. After: fit-1h 7.4 ms (max 8.1), 10-min 6.5, 1-min 4.3, 10-s 2.8, pan median 4.3 / max 4.8; zoom relayout at most ~5 ms.
+  - `timeline/items.py`:
+    - `ClipItem.visible_rect(opt)`: the exposed rect cut to what the views show; waveforms and thumbnails only cover that.
+    - `column_peaks` slices the peaks under the columns before the float32 conversion and `reduceat` (it used to convert and scan the whole hour per call).
+    - rect and boundingRect cached in `place()`.
+    - Clips narrower than `SOLID_W` (2 × radius + 2) draw as plain rects (`solid_colors()` per class), and `NarrowClipsItem` batches them by colour into one paint (`TimelineArea._update_narrow`, also on selection; a selected clip always draws itself).
+  - `theme/qss.qcolor` caches parsed colours (and returns copies).
+  - Tests: new `tests/test_qt_timeline_perf.py` (8, structural, no wall-clock bounds). Full suite 833 passed locally.
+  - Measured but not changed: one edit on the 500-segment project costs ~68 ms (mostly `Project.copy()` and the timeline rebuild); opening that project in the window takes ~1.1 s. Worth a look with the core model later (B5 wants open under 1 s).
+- **Phase 2 status:** P2-1 to P2-9 done (PRs #40-#48 merged, P2-9 PR pending). Deferred: Duck audible in preview (P3-5), status `missing` set only on open and after relink (not live while editing).
+- **Next:** Phase 3 (plan 7.6), starting with P3-1.
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

@@ -5,7 +5,7 @@ T-C4 9:16 and 16:9 + 720p on a cut timeline; T-C5 no original audio. The argv go
 tests/golden/compile_*.json (UPDATE_GOLDEN=1 rewrites them).
 """
 import json
-import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -177,7 +177,8 @@ def _mean_luma(video, at_s, tmp_path):
     import numpy as np
     from PIL import Image
     out = tmp_path / f"f{at_s}.png"
-    os.system(f'"{ffmpeg_binary()}" -v error -y -ss {at_s} -i "{video}" -frames:v 1 "{out}"')
+    subprocess.run([ffmpeg_binary(), "-v", "error", "-y", "-ss", str(at_s), "-i", str(video), "-frames:v", "1",
+                    str(out)], check=True, capture_output=True, timeout=60)
     return float(np.asarray(Image.open(out).convert("L"), dtype=float).mean())
 
 

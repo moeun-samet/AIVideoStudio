@@ -124,14 +124,15 @@ def _apply_window_branding(win: QMainWindow) -> None:
             pass
 
 
-def _prepare_export_fonts_dir() -> str:
+def _prepare_export_fonts_dir(out_dir=None) -> str:
     """Build a cached fonts directory for FFmpeg/libass containing only static crisp fonts
     (excluding KantumruyPro-Regular.ttf whose Variable Font default master is Thin-100,
-    which caused libass to render un-bolded Khmer words ultra-thin/distorted)."""
+    which caused libass to render un-bolded Khmer words ultra-thin/distorted).
+    ``out_dir`` overrides the cache location (tests)."""
     import shutil
     from src.core.constants import APP_CACHE_DIR, ASSETS_DIR
     src_dir = ASSETS_DIR / "fonts"
-    out_dir = APP_CACHE_DIR / "export_fonts"
+    out_dir = Path(out_dir) if out_dir else APP_CACHE_DIR / "export_fonts"
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         static_files = (

@@ -68,6 +68,25 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P5-1 export compiler: the editor exports the timeline as edited
+- **Completed (P5-1, branch `feat/p5-1-timeline-compiler`):**
+  - New `src/services/timeline_compiler.py`:
+    - `compile_timeline(p, range_us=None)` turns the video track into pieces, the same way as the preview EDL: clip ranges plus black/silent gaps. Splits that changed nothing merge back into one piece.
+    - It takes the size and fps of the first clip; rotated media are swapped; other sizes are scaled and padded.
+    - `plan(s, ct)` gives each clip piece its own `-ss/-t -i` input, with `setpts` and audio normalised to 48 kHz stereo and padded to the piece length. Gaps are `color` + `anullsrc`. Pieces join with `concat` into `[vcat]`/`[acat]`, then the existing aspect, quality, edits, ASS and overlay chain and the narration mastering + sidechain duck run unchanged.
+    - An untouched timeline (one piece = the whole file) compiles to the single-source export, so stream copy is kept.
+  - `export_jobs`:
+    - `plan_export` is now `plan_video(s, has_audio, src, overlay_index, pre_parts)`; `ExportPlan` carries the input layout (`source_inputs`, `bg_label`, `narr_label`, `duration_s`).
+    - `NarrationExportSettings.timeline` makes `NarrationExportJob` export a compiled timeline, with the same HW→CPU fallback that keeps ducking.
+  - **Bug fix (shipping export):** `-shortest` with a filter graph stopped at a random point, so exports were up to 0.25 s short (or 0.2-0.3 s long). Measured on 8 runs: 3.76-4.00 s for a 4 s timeline. This is the cause of the macOS smoke flakes in `test_export_jobs` and `test_studio_export`. The output is now bounded with `-t <known length>`, falling back to `-shortest` only when the length is unknown. 16/16 runs are now exact. `tests/fixtures/export_argv_v1.json` was updated (`-shortest` → `-t 3.000000`).
+  - `StudioExport.run_project(project, req, cb)` exports the editor's project as it stands:
+    - It renders missing or stale takes (cached ones reused; blank lines are no longer sent to TTS), mixes to the timeline length, writes the subtitles from the laid-out spans, and compiles.
+    - The editor's project is not changed. `StudioExportRequest.quality` overrides `project.export`.
+  - The editor's `_export` now calls `run_project` instead of rebuilding v1 rows from the script. Before, cuts, deletes and gaps on the video track were ignored and the whole source was exported.
+- **Files:** new `src/services/timeline_compiler.py`; `src/services/export_jobs.py`, `src/services/studio_export.py`, `src/ui_qt/editor_window.py`; tests: new `tests/test_timeline_compiler.py` (T-C1..T-C5 argv goldens `tests/golden/compile_*.json`, a real export of cuts + gap + silent clip checking length, size and a black gap), new `tests/test_qt_export_timeline.py`, `tests/test_studio_export.py` (`run_project` real export, take reuse), `tests/fixtures/export_argv_v1.json`.
+- **Tests:** compiler 13, export_jobs 14, studio_export 7, editor export 1 passed. Full suite 984 passed (macOS, offscreen).
+- **Next:** P5-2 Export dialog and Video ready dialog (editor-07a/07b), with T-C6 (HW→CPU keeps ducking).
+
 ### 2026-12-20 — P4-5 WYSIWYG golden (T-S5) and Edge word-timing spike (Q11)
 - **Completed (P4-5, branch `feat/p4-5-wysiwyg-golden`, stacked on P4-4):**
   - New `tests/test_wysiwyg_golden.py` (T-S5), run for every preset:

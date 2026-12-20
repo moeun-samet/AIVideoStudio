@@ -30,7 +30,7 @@ from src.core.migrate_v1 import MigrationContext, build_project
 from src.core.project_store import ProjectStore
 from src.core.timeline import Project
 from src.services import narration_layout as nl
-from src.services import narration_mixer, subtitle_renderer
+from src.services import narration_mixer, subtitle_renderer, timeline_compiler
 from src.services.export_jobs import NarrationExportJob, NarrationExportSettings
 from src.services.tts_engine import TtsEngine, request_for
 from src.services.tts_jobs import TtsJobQueue
@@ -68,6 +68,7 @@ class StudioExportRequest:
     # preview shows; None: the v1 style from `config` (the CTk Studio)
     subtitle_styles: Optional[Dict[str, Any]] = None
     burn_subs: Optional[bool] = None
+    quality: Optional[str] = None           # run_project: the export dialog's choice over project.export
 
 
 @dataclass
@@ -162,6 +163,51 @@ class StudioExport:
         return StudioExportResult(out, project, mix.placements, srt_path, v_dur,
                                   str(v_meta.get("resolution", "1080p")))
 
+    def run_project(self, project: Project, req: StudioExportRequest, cb: StudioCallbacks) -> StudioExportResult:
+        """Export the editor's project as it stands (plan P5-1): its video track with cuts and
+        gaps (`timeline_compiler`), its takes (missing or stale ones are rendered), its voice
+        layout, subtitle style and export settings. The editor's project is not changed: the
+        result carries the exported copy."""
+        self._check(cb)
+        project = copy.deepcopy(project)
+        if req.subtitle_styles is not None:
+            project.subtitle_styles = copy.deepcopy(dict(req.subtitle_styles))
+        if req.burn_subs is not None:
+            project.export["burn_subs"] = bool(req.burn_subs)
+        if req.quality:
+            project.export["quality"] = req.quality
+        voice = project.settings.get("default_voice") or {}
+        if voice.get("engine") == "voxcpm" and not (voice.get("ref_path") and os.path.exists(voice["ref_path"])):
+            raise RuntimeError(NO_CLONE_SAMPLE)
+        ct = timeline_compiler.compile_timeline(project)
+        project_dir = self.store.project_dir(project.id)
+        (project_dir / takes.AUDIO_DIR).mkdir(parents=True, exist_ok=True)
+
+        texts = {seg.id for seg in project.segments if seg.text.strip()}
+        spoken = [c for c in project.timeline.voice.clips if c.segment in texts]
+        cb.notify(f"កំពុងផលិតសំឡេងស៊ីចង្វាក់គ្នា ({len(spoken)} ឈុត) តាមពេលវេលាវីដេអូ...")
+        self.synthesize(project, project_dir, req, cb)
+
+        self._check(cb)
+        kw = {"atempo": self.atempo} if self.atempo else {}
+        mix = narration_mixer.render(project, project_dir, req.narration_path, length_us=ct.length_us,
+                                     cancelled=cb.cancelled, **kw)
+        cb.notify("សំឡេងត្រូវបានផ្គុំស៊ីចង្វាក់គ្នាតាមម៉ោងវីដេអូ ១០០%!")
+        self._confirm_cut(mix.placements, {s.id: i for i, s in enumerate(project.segments)}, req, cb)
+        self.sync_subtitles(project, mix.placements)
+        ass_path, srt_path = self.write_subtitles(project, project_dir, req, cb)
+
+        self._check(cb)
+        cb.progress(0.85, "សំឡេងត្រូវបានបង្កើតរួចរាល់! កំពុងកាត់តវីដេអូ Subtitle និងផ្គុំសំឡេង...")
+        try:
+            out = self.export(project, req, ass_path, cb, timeline=ct)
+        finally:
+            _remove(ass_path, None if req.keep_narration else req.narration_path)
+        project.export["last_output"] = out
+        cb.progress(0.98, "កំពុងរក្សាទុកវីដេអូសម្រេច...")
+        return StudioExportResult(out, project, mix.placements, srt_path, ct.length_s,
+                                  str(project.export.get("quality") or "original"))
+
     @staticmethod
     def _check(cb: StudioCallbacks) -> None:
         if cb.cancelled():
@@ -184,7 +230,8 @@ class StudioExport:
     def synthesize(self, project: Project, project_dir: Path, req: StudioExportRequest,
                    cb: StudioCallbacks) -> None:
         segments = {s.id: s for s in project.segments}
-        clips = [c for c in project.timeline.voice.clips if c.segment in segments]
+        clips = [c for c in project.timeline.voice.clips
+                 if c.segment in segments and segments[c.segment].text.strip()]
         total = len(clips)
         if not total:
             return
@@ -275,7 +322,8 @@ class StudioExport:
                 cb.log(f"Could not generate SRT subtitle: {err}", "WARNING")
         return ass_path, srt_path
 
-    def export(self, project: Project, req: StudioExportRequest, ass_path: Optional[str], cb) -> str:
+    def export(self, project: Project, req: StudioExportRequest, ass_path: Optional[str], cb,
+               timeline: Optional[timeline_compiler.CompiledTimeline] = None) -> str:
         ex = project.export
         ffmpeg = req.ffmpeg
         if not ffmpeg:
@@ -290,7 +338,7 @@ class StudioExport:
             duck=project.timeline.track("orig_audio").duck,
             quality=ex.get("quality", "original"), aspect=project.settings.get("canvas", {}).get("aspect", "original"),
             hw_accel=ex.get("hw_accel", "auto"), fonts_dir=req.fonts_dir, ffmpeg=ffmpeg,
-            extra_vf=req.extra_vf, overlay_png=req.overlay_png)
+            extra_vf=req.extra_vf, overlay_png=req.overlay_png, timeline=timeline)
 
         def percent(frac: float, msg: str) -> None:
             cb.progress(0.85 + max(0.0, min(1.0, frac)) * 0.12, msg)

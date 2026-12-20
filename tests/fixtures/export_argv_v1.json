@@ -21,7 +21,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -45,7 +46,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ]
  ],
@@ -71,7 +73,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ]
  ],
@@ -97,7 +100,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ]
  ],
@@ -129,7 +133,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -161,7 +166,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -191,7 +197,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -223,7 +230,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ]
  ],
@@ -255,7 +263,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -287,7 +296,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -317,7 +327,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -349,7 +360,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ]
  ],
@@ -381,7 +393,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -413,7 +426,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -443,7 +457,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -475,7 +490,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ]
  ],
@@ -509,7 +525,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ],
   [
@@ -541,7 +558,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ]
  ],
@@ -567,7 +585,8 @@
    "192k",
    "-movflags",
    "+faststart",
-   "-shortest",
+   "-t",
+   "3.000000",
    "<TMP>/out/final.mp4"
   ]
  ]

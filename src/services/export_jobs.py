@@ -97,6 +97,7 @@ class NarrationExportSettings:
     ffmpeg: str = "ffmpeg"
     extra_vf: Optional[str] = None       # optional video edits filter chain (filter/brightness/rotate/zoom/fade)
     overlay_png: Optional[str] = None    # optional full-res RGBA PNG of Custom Text/Badge overlays
+    timeline: Optional[Any] = None       # timeline_compiler.CompiledTimeline: export the edited timeline
 
 
 @dataclass
@@ -106,6 +107,11 @@ class ExportPlan:
     needs_reencode: bool
     has_bg: bool
     notes: List[str] = field(default_factory=list)   # progress messages, in order
+    # the input layout; the defaults are the single-source export: -i video -i narration [-i overlay]
+    source_inputs: Optional[List[str]] = None         # argv before the narration's -i (None: -i video)
+    bg_label: str = "[0:a]"
+    narr_label: str = "[1:a]"
+    duration_s: Optional[float] = None                # progress length (None: the probed source)
 
 
 def _ffmpeg_path(path: str) -> str:
@@ -113,25 +119,33 @@ def _ffmpeg_path(path: str) -> str:
 
 
 def plan_export(s: NarrationExportSettings, has_audio: bool) -> ExportPlan:
+    return plan_video(s, has_audio)
+
+
+def plan_video(s: NarrationExportSettings, has_audio: bool, src: str = "0:v", overlay_index: int = 2,
+               pre_parts: Optional[List[str]] = None) -> ExportPlan:
+    """The video half of the graph: aspect, quality, edits, ASS burn-in and overlay PNG, applied
+    to `src` (an input stream "0:v", or a filter label such as "[vcat]" that `pre_parts` make)."""
     notes: List[str] = []
-    parts: List[str] = []
+    parts: List[str] = list(pre_parts or [])
+    src_tag = src if src.startswith("[") else f"[{src}]"
     aspect_low = (s.aspect or "original").lower()
-    cur_v = "0:v"
+    cur_v = src
     if "9:16" in aspect_low or "tiktok" in aspect_low or "vertical" in aspect_low:
         notes.append("កំពុងបម្លែងទម្រង់ TikTok / Reels (9:16 Vertical Blur-Fill)...")
         parts.append(
-            "[0:v]split=2[vmain][vbg];"
+            f"{src_tag}split=2[vmain][vbg];"
             "[vbg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=22:2[vbgb];"
             "[vmain]scale=1080:1920:force_original_aspect_ratio=decrease[vfg];"
             "[vbgb][vfg]overlay=(W-w)/2:(H-h)/2[vasp]"
         )
         cur_v = "[vasp]"
     elif "16:9" in aspect_low or "youtube" in aspect_low:
-        parts.append("[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[vasp]")
+        parts.append(f"{src_tag}scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[vasp]")
         cur_v = "[vasp]"
 
     post_vf = []
-    if cur_v == "0:v":
+    if cur_v == src:
         if s.quality == "1080p":
             post_vf.append("scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2")
             notes.append("កែសម្រួលទំហំវីដេអូទៅ 1080p Full HD...")
@@ -147,25 +161,21 @@ def plan_export(s: NarrationExportSettings, has_audio: bool) -> ExportPlan:
         notes.append("បានភ្ជាប់ Subtitle អក្សរខ្មែរ (Kantumruy Pro + Complex Shaping)...")
 
     has_overlay_png = bool(s.overlay_png and os.path.exists(s.overlay_png))
+    cur_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
     if post_vf and has_overlay_png:
-        src_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
-        parts.append(f"{src_tag}{','.join(post_vf)}[vpre]")
-        parts.append("[vpre][2:v]overlay=0:0:format=auto[vout]")
+        parts.append(f"{cur_tag}{','.join(post_vf)}[vpre]")
+        parts.append(f"[vpre][{overlay_index}:v]overlay=0:0:format=auto[vout]")
         v_map, needs_reencode = "[vout]", True
         notes.append("បានភ្ជាប់អក្សរ និងស្លាកកាត់តលើវីដេអូ...")
     elif has_overlay_png:
-        src_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
-        parts.append(f"{src_tag}[2:v]overlay=0:0:format=auto[vout]")
+        parts.append(f"{cur_tag}[{overlay_index}:v]overlay=0:0:format=auto[vout]")
         v_map, needs_reencode = "[vout]", True
         notes.append("បានភ្ជាប់អក្សរ និងស្លាកកាត់តលើវីដេអូ...")
     elif post_vf:
-        src_tag = cur_v if cur_v.startswith("[") else f"[{cur_v}]"
-        parts.append(f"{src_tag}{','.join(post_vf)}[vout]")
+        parts.append(f"{cur_tag}{','.join(post_vf)}[vout]")
         v_map, needs_reencode = "[vout]", True
-    elif cur_v != "0:v":
-        v_map, needs_reencode = cur_v, True
     else:
-        v_map, needs_reencode = "0:v", False
+        v_map, needs_reencode = cur_v, cur_v.startswith("[")
     has_bg = has_audio and s.keep_original_audio and s.bg_volume > 0.01
     return ExportPlan(parts, v_map, needs_reencode, has_bg, notes)
 
@@ -174,16 +184,27 @@ def build_argv(s: NarrationExportSettings, plan: ExportPlan, v_codec_args: List[
                use_sidechain: bool = True) -> List[str]:
     """The FFmpeg argv for one attempt."""
     parts = list(plan.filter_parts)
-    parts += audio_mix_filters("[1:a]", "[0:a]" if plan.has_bg else None, "[aout]",
+    parts += audio_mix_filters(plan.narr_label, plan.bg_label if plan.has_bg else None, "[aout]",
                                narration_volume=s.narration_volume, bg_volume=s.bg_volume, duck=s.duck,
                                use_sidechain=use_sidechain)
-    inputs = ["-i", s.video_path, "-i", s.narration_path]
+    sources = ["-i", s.video_path] if plan.source_inputs is None else list(plan.source_inputs)
+    inputs = [*sources, "-i", s.narration_path]
     if s.overlay_png and os.path.exists(s.overlay_png):
         inputs += ["-i", s.overlay_png]
     return [s.ffmpeg, "-y", *inputs,
             "-filter_complex", ";".join(parts), "-map", plan.v_map, "-map", "[aout]",
             *v_codec_args,
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(Path(s.output_path))]
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", *length_args(plan.duration_s),
+            str(Path(s.output_path))]
+
+
+def length_args(duration_s: Optional[float]) -> List[str]:
+    """Bound the output by the known length. `-shortest` with a filter graph stops a few frames
+    early or late depending on thread timing (exports were 0.2 s short or long at random), so
+    it is only the fallback when the length is unknown."""
+    if duration_s and duration_s > 0:
+        return ["-t", f"{duration_s:.6f}"]
+    return ["-shortest"]
 
 
 def default_runner(argv, duration, percent_cb=None, cancel_check=None) -> Tuple[int, str]:
@@ -228,22 +249,30 @@ class NarrationExportJob:
 
     def run(self, cancelled: Optional[Callable[[], bool]] = None) -> str:
         s = self.s
-        if not os.path.exists(s.video_path):
-            raise VideoProcessingError(f"រកមិនឃើញឯកសារវីដេអូដើម: {s.video_path}")
+        sources = s.timeline.paths if s.timeline is not None else [s.video_path]
+        for path in sources:
+            if not os.path.exists(path):
+                raise VideoProcessingError(f"រកមិនឃើញឯកសារវីដេអូដើម: {path}")
         if not os.path.exists(s.narration_path):
             raise VideoProcessingError(f"រកមិនឃើញឯកសារសំឡេងអត្ថាធិប្បាយ: {s.narration_path}")
         out_file = Path(s.output_path)
         out_file.parent.mkdir(parents=True, exist_ok=True)
 
-        probe = self._probe
-        if probe is None:
-            from src.utils.ffmpeg_utils import probe_video as probe
-        info = probe(s.video_path)
-        has_audio = info.get("has_audio", False)
-        duration = info.get("duration", 0.0)
+        if s.timeline is not None:
+            from src.services import timeline_compiler
+            has_audio, duration = s.timeline.has_audio, s.timeline.length_s
+            plan = timeline_compiler.plan(s, s.timeline)
+        else:
+            probe = self._probe
+            if probe is None:
+                from src.utils.ffmpeg_utils import probe_video as probe
+            info = probe(s.video_path)
+            has_audio = info.get("has_audio", False)
+            duration = info.get("duration", 0.0)
+            plan = plan_export(s, has_audio)
+            plan.duration_s = float(duration or 0.0) or None
         self.notify(f"វីដេអូដើម: រយៈពេល {duration:.1f}s | សំឡេងដើម: {'មាន' if has_audio else 'គ្មាន'}")
 
-        plan = plan_export(s, has_audio)
         for note in plan.notes:
             self.notify(note)
         if plan.has_bg:

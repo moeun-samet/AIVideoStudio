@@ -208,3 +208,70 @@ def test_real_export_of_cuts_gaps_and_a_silent_clip(media, tmp_path):
     assert len(job.attempts) == 1
     assert _mean_luma(out, 2.5, tmp_path) < 8           # the gap is black
     assert _mean_luma(out, 1.0, tmp_path) > 30          # test pattern
+
+
+# ---------------------------------------------------------------- T-C6 and the queue (P5-2)
+def test_tc6_hw_failure_falls_back_to_cpu_and_keeps_ducking(tmp_path):
+    calls = argvs(settings(tmp_path, tc.compile_timeline(project((0, 2, 0), (6, 8, 2))), hw_accel="auto"))
+    codecs = [a[a.index("-c:v") + 1] for a in calls]
+    ducked = ["sidechaincompress" in a[a.index("-filter_complex") + 1] for a in calls]
+    assert list(zip(codecs, ducked)) == [("h264_videotoolbox", True), ("libx264", True),
+                                         ("h264_videotoolbox", False), ("libx264", False)]
+
+
+def test_successful_attempt_names_its_encoder(tmp_path):
+    seen = []
+
+    def second_ok(argv, duration, percent_cb=None, cancel_check=None):
+        seen.append(argv)
+        return (0, "") if len(seen) == 2 else (1, "hw failed")
+    s = settings(tmp_path, tc.compile_timeline(project((0, 2, 0), (6, 8, 2))), hw_accel="auto")
+    job = ej.NarrationExportJob(s, runner=second_ok, detect_encoder=lambda: {
+        "codec": "h264_videotoolbox", "label": "Apple VideoToolbox GPU", "extra_args": [], "is_hw": True})
+    job.run()
+    assert job.encoder_label == "CPU (libx264)"
+    copy_job = ej.NarrationExportJob(settings(tmp_path, tc.compile_timeline(project((0, 12, 0))), ass_path=None),
+                                     runner=lambda *a, **k: (0, ""), probe=lambda p: {"has_audio": True, "duration": 12})
+    copy_job.run()
+    assert copy_job.encoder_label == "Stream copy"
+
+
+def test_export_queue_runs_jobs_one_at_a_time_in_order():
+    import threading
+    import time
+    q = ej.ExportQueue()
+    order, running = [], []
+    gate = threading.Event()
+
+    def job(n):
+        def run():
+            running.append(n)
+            assert len(running) == 1                     # never two at once
+            if n == 0:
+                gate.wait(2)
+            order.append(n)
+            running.remove(n)
+            return n
+        return run
+    futs = [q.submit(job(n)) for n in range(3)]
+    assert q.pending == 3
+    assert futs[2].cancel()                               # still waiting: can be cancelled
+    gate.set()
+    assert [futs[0].result(2), futs[1].result(2)] == [0, 1] and order == [0, 1]
+    for _ in range(50):
+        if q.pending == 0:
+            break
+        time.sleep(0.01)
+    assert q.pending == 0
+    q.shutdown()
+
+
+def test_set_export_options_is_one_edit():
+    p = project((0, 2, 0))
+    q = T.set_export_options(p, aspect="9:16", quality="720p", burn_subs=0, srt=1)
+    assert q.export["quality"] == "720p" and q.export["burn_subs"] is False and q.export["srt"] is True
+    assert T.aspect_of(q) == "9:16" and T.aspect_of(p) == "original"
+    with pytest.raises(T.TimelineError):
+        T.set_export_options(p, quality="4k")
+    with pytest.raises(T.TimelineError):
+        T.set_export_options(p, codec="hevc")

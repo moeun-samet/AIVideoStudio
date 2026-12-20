@@ -41,6 +41,18 @@ _COMBO_QSS = (
 )
 
 
+SUMMARY_ROWS = (("quality", "គុណភាព"), ("encoder", "Encoder"), ("subs", "អក្សររត់"))
+QUALITY_SHORT = {"original": "Original", "1080p": "1080p · High", "720p": "720p · Fast"}
+
+
+def subs_summary(burn: bool, srt: bool) -> str:
+    if burn and srt:
+        return "Burn-in + SRT"
+    if burn:
+        return "Burn-in"
+    return "SRT" if srt else "គ្មាន (None)"
+
+
 class ExportPanel(Panel):
     aspectChanged = Signal(str)
     origAudioChanged = Signal(bool, float)  # (muted, gain)
@@ -66,6 +78,19 @@ class ExportPanel(Panel):
         lay = QVBoxLayout(content)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
+
+        # Summary of what Export will do (editor-07a): quality, encoder, subtitles
+        self.summary_values = {}
+        for key, name in SUMMARY_ROWS:
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(W.label(name, tokens.TYPE_SIZE["body"], 400, "text.icon"))
+            row.addStretch(1)
+            value = W.label("", tokens.TYPE_SIZE["body"], 400, "text.primary")
+            self.summary_values[key] = value
+            row.addWidget(value)
+            lay.addLayout(row)
+        lay.addWidget(W.divider(False))
 
         # 0. Active Voice quick confirmation/switch right before Export
         lay.addWidget(W.label("សំឡេងនាំចេញ (Voice Engine)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
@@ -187,6 +212,12 @@ class ExportPanel(Panel):
         self.status_label.setWordWrap(True)
         fl.addWidget(self.status_label)
         outer.addWidget(foot)
+
+    def set_summary(self, quality: str, encoder: str, burn: bool, srt: bool) -> None:
+        self.summary_values["quality"].setText(QUALITY_SHORT.get(quality, quality))
+        self.summary_values["encoder"].setText(encoder)
+        self.summary_values["subs"].setText(subs_summary(burn, srt))
+        self.set_quality(quality)
 
     def current_quality(self) -> str:
         return str(self.quality_combo.currentData() or "original")

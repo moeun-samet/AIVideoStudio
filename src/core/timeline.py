@@ -1019,6 +1019,29 @@ def set_aspect(p: Project, aspect: str) -> Project:
     return q
 
 
+EXPORT_QUALITIES = ("original", "1080p", "720p")
+
+
+def set_export_options(p: Project, aspect: Optional[str] = None, **options) -> Project:
+    """The export dialog's choices as one edit: `quality`, `burn_subs`, `srt` (project.export)
+    and the canvas `aspect`."""
+    unknown = set(options) - {"quality", "burn_subs", "srt"}
+    if unknown:
+        raise TimelineError(f"unknown export options {sorted(unknown)}")
+    if "quality" in options and options["quality"] not in EXPORT_QUALITIES:
+        raise TimelineError(f"unknown quality {options['quality']!r}")
+    q = set_aspect(p, aspect) if aspect is not None and aspect != aspect_of(p) else p.copy()
+    for key in ("burn_subs", "srt"):
+        if key in options:
+            options[key] = bool(options[key])
+    q.export.update(options)
+    return q
+
+
+def aspect_of(p: Project) -> str:
+    return str((p.settings.get("canvas") or {}).get("aspect", "original"))
+
+
 def import_media(p: Project, media: Media) -> Project:
     """Add a media item (it gets the next media id). The first readable video also becomes
     the video track's clip, and the canvas follows it when the aspect is original."""

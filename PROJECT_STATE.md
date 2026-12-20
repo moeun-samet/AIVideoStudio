@@ -105,7 +105,8 @@ python build_exe.py
   - New `src/ui_qt/inspector/multi.py` (MultiInspector): count, and for segments voice / speed / timing policy with mixed values shown as "—"; Delete. Speed drags coalesce into one undo step.
   - Editor: multi inspector in the inspector stack while 2+ clips are selected; Delete / Shift+Delete on a selection; Copy (Ctrl/Cmd+C, status line) and Paste (Ctrl/Cmd+V at the playhead, pasted clips selected, toast with Undo; refused paste shows an error toast). `shortcuts.py`: `copy`, `paste`, and `TEXT_EDIT_KEYS` so Copy / Paste / Cut / Select All stay with a focused text field.
   - Tests: new `tests/test_qt_multiselect.py` (10). Full suite 803 passed locally. PRs #43 (P2-4) and #44 (P2-5a) merged on green.
-- **Next:** P2-6 EDL preview of the edited timeline; P2-7 track headers, original volume + Duck in preview; P2-8 relink banner + dialog; P2-9 performance pass.
+- **Completed (P2-6, branch `feat/p2-6-edl-preview`, stacked on P2-5b):** the EDL preview was already built in P1-5 (`src/ui_qt/player/edl.py`: inline `edl://` of the video track, proxy when current, black/silent lavfi filler for gaps; `PlayerController.set_source` reloads at the playhead, or after `RELOAD_IDLE_MS = 250` of edit idle while playing). P2-6 checks it through the editor (T-Q10). New `tests/test_qt_preview_edl.py` (4): paused split + delete loads the cut at once at the playhead, undo reloads, a plain delete leaves filler; playing edits reload within 300 ms of the last edit at the current position; ripple delete shortens the preview. No code change was needed.
+- **Next:** P2-7 track headers, original volume + Duck in the preview (the mpv controller has no `set_muted` / `set_volume` yet, so orig-audio mute only reaches the Qt fallback player; a hidden video track is not yet filler in the EDL); P2-8 relink banner + dialog; P2-9 performance pass.
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

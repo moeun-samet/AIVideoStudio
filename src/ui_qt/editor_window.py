@@ -266,10 +266,16 @@ class EditorWindow(QMainWindow):
         self.resize(1440, 900)
         self.setMinimumSize(1100, 700)
 
+        # Built top-down (plan P5-4, B5): the window's style sheet and every container are in
+        # place before their children are added, so each widget's style is resolved once.
+        # Built bottom-up, each attach re-styled the whole subtree again (~600 ms of 1.3 s).
+        self.setStyleSheet(f"QSplitter::handle {{ background: {C('border.default')}; }}"
+                           f"QSplitter::handle:hover {{ background: {C('accent')}; }}")
         central = QWidget()
         self.central = central
         central.setObjectName("EditorRoot")
         central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
+        self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -280,8 +286,10 @@ class EditorWindow(QMainWindow):
         self.v_split.setObjectName("VSplit")
         self.v_split.setHandleWidth(1)
         self.v_split.setChildrenCollapsible(False)
+        root.addWidget(self.v_split, 1)
 
         work = QWidget()
+        self.v_split.addWidget(work)
         work_lay = QHBoxLayout(work)
         work_lay.setContentsMargins(0, 0, 0, 0)
         work_lay.setSpacing(0)
@@ -291,11 +299,13 @@ class EditorWindow(QMainWindow):
         self.h_split.setObjectName("HSplit")
         self.h_split.setHandleWidth(1)
         self.h_split.setChildrenCollapsible(False)
+        work_lay.addWidget(self.h_split, 1)
 
         self.left = QStackedWidget()
         self.left.setObjectName("LeftPanel")
         self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
         self.left.setMinimumWidth(L["min.left.w"])
+        self.h_split.addWidget(self.left)
         self.media_panel = MediaPanel()
         self.script_panel = ScriptPanel()
         self.ai_panel = AiPanel()
@@ -319,7 +329,6 @@ class EditorWindow(QMainWindow):
                 self.panels[key] = PlaceholderPanel(title, LATER_TEXT)
         for key, *_ in TABS:
             self.left.addWidget(self.panels[key])
-        self.h_split.addWidget(self.left)
 
         self.preview = PreviewPanel()
         self.preview.setMinimumWidth(L["min.preview.w"])
@@ -329,6 +338,7 @@ class EditorWindow(QMainWindow):
         self.inspector_stack.setObjectName("Inspector")
         self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
         self.inspector_stack.setMinimumWidth(0)
+        self.h_split.addWidget(self.inspector_stack)
         self.project_inspector = ProjectInspector()
         self.inspector_stack.addWidget(self.project_inspector)
         self.video_inspector = VideoClipInspector()
@@ -340,14 +350,11 @@ class EditorWindow(QMainWindow):
         self.style_inspector = SubtitleStyleInspector()
         self.inspector_stack.addWidget(self.style_inspector)
         self._clipboard: Optional[Dict[str, Any]] = None       # Copy / Paste of timeline clips
-        self.h_split.addWidget(self.inspector_stack)
         # The inspector shows only while something is selected on the timeline, so the
         # preview stays wide otherwise (user decision 2026-12-20; see _sync_inspector)
         self.inspector_stack.hide()
         for i, stretch in enumerate((0, 1, 0)):
             self.h_split.setStretchFactor(i, stretch)
-        work_lay.addWidget(self.h_split, 1)
-        self.v_split.addWidget(work)
 
         self.timeline = TimelinePanel()
         self.timeline.lanes.assets = self.assets
@@ -355,10 +362,6 @@ class EditorWindow(QMainWindow):
         self.v_split.addWidget(self.timeline)
         self.v_split.setStretchFactor(0, 1)
         self.v_split.setStretchFactor(1, 0)
-        root.addWidget(self.v_split, 1)
-        self.setCentralWidget(central)
-        self.setStyleSheet(f"QSplitter::handle {{ background: {C('border.default')}; }}"
-                           f"QSplitter::handle:hover {{ background: {C('accent')}; }}")
 
         saved_h = _sizes(self.prefs.get("h_split"), 3, DEFAULT_H_SIZES)
         if saved_h[0] < 300:
@@ -508,6 +511,8 @@ class EditorWindow(QMainWindow):
         self._ready_dialog = None
         self._scrim_widget = None
         self._last_encoder = ""
+        self._preview_cues = None
+        self._cues_ready = False
         self._prefetch_cancel: Optional[threading.Event] = None
         self._voxcpm_installer = None
         self._avatar_demo_timer = QTimer(self)
@@ -670,7 +675,8 @@ class EditorWindow(QMainWindow):
         self.timeline.set_project(p)
         self._schedule_narration_preview(p)
         self._schedule_subtitle_preview(p)
-        self._preview_cues = subtitle_renderer.preview_cues(p)
+        self._preview_cues = None      # stale: rebuilt when the overlay next needs a cue (B5)
+        self._cues_ready = True
         if self.player is not None and hasattr(self.player, "set_video_filter"):
             self.player.set_video_filter(preview_graph.canvas_vf(p))
         self.script_panel.update_project(p, self.timeline.lanes.model.voice)
@@ -1580,15 +1586,22 @@ class EditorWindow(QMainWindow):
         sel = self.timeline.lanes.selection
         return self._last_editor_panel == "subtitle" or (bool(sel) and all(k == "sub" for k, _ in sel))
 
+    def _cues(self):
+        """The preview cues, built on first use after an edit: wrapping 500 cues costs ~0.1 s,
+        and while mpv draws the subtitles and no drag box shows, nothing needs them."""
+        if self._preview_cues is None:
+            self._preview_cues = subtitle_renderer.preview_cues(self.doc.project)
+        return self._preview_cues
+
     def _update_subtitle_overlay(self) -> None:
         p = self.doc.project
-        cues = getattr(self, "_preview_cues", None)
-        if cues is None:
+        if not getattr(self, "_cues_ready", False) or p is None:
             return
-        cue = subtitle_renderer.cue_at(cues, self.timeline.lanes.playhead_us)
+        editing = self._subtitle_editing()
+        draw_text = not hasattr(self.player, "set_subtitles")
+        cue = subtitle_renderer.cue_at(self._cues(), self.timeline.lanes.playhead_us) if editing or draw_text else None
         pos = cue.pos if cue is not None else tuple(subtitle_style.default_style(p.subtitle_styles)["pos"])
-        self.preview.set_subtitle(cue, pos, subtitle_renderer.canvas_of(p), self._subtitle_editing(),
-                                  draw_text=not hasattr(self.player, "set_subtitles"))
+        self.preview.set_subtitle(cue, pos, subtitle_renderer.canvas_of(p), editing, draw_text=draw_text)
 
     # subtitle link and SRT (P4-4) ------------------------------------------------------
     def _laid_out_span(self, segment_id: str):

@@ -11,6 +11,7 @@ No Tk or Qt here; this module is shared by core (migration) and services (the TT
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -62,7 +63,9 @@ class TakeSpec:
         return d
 
 
+@functools.lru_cache(maxsize=8192)
 def spec_hash(spec: TakeSpec) -> str:
+    """Specs are frozen, so the hash is memoised: statuses are recomputed on every edit (B5)."""
     blob = json.dumps(spec.canonical(), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:HASH_LEN]
 

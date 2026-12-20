@@ -316,15 +316,26 @@ def apply_linked_spans(p, placements) -> None:
             clip.end_us = timecode.parse_or(format_timecode_precise(timecode.us_to_s(end_us)), 0)
 
 
+def laid_out(p):
+    """`p` with linked subtitle clips at their laid-out spans, without touching `p`: only the
+    subtitle clips are copied (a deep copy of a 500-segment project costs ~50 ms, B5)."""
+    from src.services import narration_mixer
+    q = copy.copy(p)
+    q.timeline = copy.copy(p.timeline)
+    sub = p.timeline.sub
+    q.timeline.tracks = [t if t is not sub else copy.copy(t) for t in p.timeline.tracks]
+    q.timeline.sub.clips = [copy.copy(c) for c in sub.clips]
+    apply_linked_spans(q, narration_mixer.layout(q))
+    return q
+
+
 def preview_lines(p) -> List[str]:
     """The ASS the export would burn in for `p` now, in timeline time: linked spans from the
     estimated layout (the mixer commits the same placements), the project's style and
     canvas. Empty when nothing would be burned in (burn-in off, track hidden, no text)."""
     if not p.export.get("burn_subs", True) or p.timeline.sub.hidden:
         return []
-    from src.services import narration_mixer
-    q = copy.deepcopy(p)
-    apply_linked_spans(q, narration_mixer.layout(q))
+    q = laid_out(p)
     if not any((r["text"] or "").strip() for r in subtitle_rows(q)):
         return []
     return ass_lines(q)
@@ -346,9 +357,7 @@ def preview_cues(p) -> List[PreviewCue]:
     spans, style and `max_chars`). Empty when nothing would be burned in."""
     if not p.export.get("burn_subs", True) or p.timeline.sub.hidden:
         return []
-    from src.services import narration_mixer
-    q = copy.deepcopy(p)
-    apply_linked_spans(q, narration_mixer.layout(q))
+    q = laid_out(p)
     base = style_for(q)
     out = []
     for row in subtitle_rows(q):
@@ -401,9 +410,7 @@ def render_srt(p, out_path) -> str:
 def export_srt_lines(p) -> List[str]:
     """The SRT the editor exports (P4-4): the burned-in subtitles' cues (linked spans from
     the layout, the style's `max_chars`), whether or not they are burned in."""
-    from src.services import narration_mixer
-    q = copy.deepcopy(p)
-    apply_linked_spans(q, narration_mixer.layout(q))
+    q = laid_out(p)
     return srt_lines(project_cues(q))
 
 

@@ -23,9 +23,18 @@ class _Job(QRunnable):
         try:
             result = self.fn()
         except Exception as exc:          # reported on the GUI thread
-            self.relay.failed.emit(exc)
+            self._emit(self.relay.failed, exc)
         else:
-            self.relay.done.emit(result)
+            self._emit(self.relay.done, result)
+
+    @staticmethod
+    def _emit(signal, value) -> None:
+        """A job that ends after the app (or its relay) is gone has no one to tell: Qt
+        raises "Signal source has been deleted" from the pool thread then (P5-4)."""
+        try:
+            signal.emit(value)
+        except RuntimeError:
+            pass
 
 
 _live = set()   # relays kept alive until their job reports

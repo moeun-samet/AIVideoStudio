@@ -30,6 +30,7 @@ from src.ui_qt.indexing import IndexController
 from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
 from src.ui_qt.inspector.multi import MultiInspector
+from src.ui_qt.inspector.segment import SegmentInspector
 from src.ui_qt.inspector.video_clip import VideoClipInspector
 from src.ui_qt.panels.ai import AiPanel
 from src.ui_qt.panels.base import PlaceholderPanel
@@ -301,6 +302,8 @@ class EditorWindow(QMainWindow):
         self.inspector_stack.addWidget(self.video_inspector)
         self.multi_inspector = MultiInspector()
         self.inspector_stack.addWidget(self.multi_inspector)
+        self.segment_inspector = SegmentInspector()
+        self.inspector_stack.addWidget(self.segment_inspector)
         self._clipboard: Optional[Dict[str, Any]] = None       # Copy / Paste of timeline clips
         self.h_split.addWidget(self.inspector_stack)
         # The inspector shows only while something is selected on the timeline, so the
@@ -362,11 +365,21 @@ class EditorWindow(QMainWindow):
         self.media_panel.relinkMediaRequested.connect(self._open_relink)
         self.preview.relinkRequested.connect(lambda: self._open_relink())
         self.relink_dialog: Optional[RelinkMediaDialog] = None
-        self.script_panel.segmentSelected.connect(lambda _sid, us: self.seek(us))
-        self.script_panel.segmentTextChanged.connect(self._edit_segment_text)
+        self.script_panel.segmentSelected.connect(self._on_script_row_selected)
+        self.script_panel.editRequested.connect(self._edit_segment)
         self.script_panel.addSegmentRequested.connect(self._add_segment)
         self.script_panel.deleteSegmentRequested.connect(self._delete_segment)
-        self.script_panel.previewSegmentRequested.connect(self._preview_segment)
+        si = self.segment_inspector
+        si.textChanged.connect(self._edit_segment_text)
+        si.voiceChosen.connect(lambda sid, v: self.doc.do(timeline.set_segments, [sid], voice=v,
+                                                          label="សំឡេង (Voice)"))
+        si.speedChanged.connect(lambda sid, x: self.doc.do(timeline.set_segments, [sid], speed=x,
+                                                           label="ល្បឿន (Speed)", coalesce_key=("segment.speed", sid)))
+        si.policyChosen.connect(lambda sid, v: self.doc.do(timeline.set_segments, [sid], timing_policy=v,
+                                                           label="ពេលវេលា (Timing)"))
+        si.playRequested.connect(self._preview_segment)
+        si.regenerateRequested.connect(self._regenerate_segment)
+        si.leaveRequested.connect(self._leave_segment_edit)
         self.ai_panel.goalChanged.connect(self._set_goal)
         self.ai_panel.toneChanged.connect(self._set_tone)
         self.ai_panel.previewPlanRequested.connect(self._preview_smart_prompt)
@@ -576,7 +589,6 @@ class EditorWindow(QMainWindow):
         self.topbar.aspect.set_value(aspect)
         self.topbar.export.setEnabled(self.doc.has_media)
         self.media_panel.update_project(p, self.assets, self.indexer.state)
-        self.script_panel.update_project(p)
         self.ai_panel.update_project(p)
         self.voice_panel.update_project(p)
         self.edit_video_panel.update_project(p)
@@ -594,6 +606,7 @@ class EditorWindow(QMainWindow):
             self.player.set_playback_rate(float(v_edits.get("speed", 1.0) or 1.0))
         self._apply_track_flags_to_preview(p)
         self.timeline.set_project(p)
+        self.script_panel.update_project(p, self.timeline.lanes.model.voice)
         self._sync_inspector()
         self.project_inspector.update_project(p, overflow=self.timeline.lanes.model.overflow_count)
         self.preview.set_time(self.timeline.lanes.playhead_us, length)
@@ -639,6 +652,7 @@ class EditorWindow(QMainWindow):
         sc.on("play_pause", lambda _k: self.play_pause())
         sc.on("frame_step", lambda k: self.step_frames(-1 if k == "Left" else 1))
         sc.on("second_step", lambda k: self.step_us(-1_000_000 if k == "Shift+Left" else 1_000_000))
+        sc.on("search", lambda _k: self.open_script_search())
 
     def _build_menu(self) -> None:
         """macOS: a native Help menu (About also goes to the app menu). Elsewhere a menu bar
@@ -1257,6 +1271,11 @@ class EditorWindow(QMainWindow):
     def _on_voice_jobs_changed(self) -> None:
         vj = self.voice_jobs
         self.timeline.lanes.set_voice_progress(vj.progress())
+        self.script_panel.update_statuses(self.doc.project, self.timeline.lanes.model.voice)
+        sid = self.segment_inspector.segment_id
+        if sid is not None and self.inspector_stack.currentWidget() is self.segment_inspector:
+            view = next((v for v in self.timeline.lanes.model.voice if v.segment == sid), None)
+            self.segment_inspector.update_segment(self.doc.project, sid, view)
         done, total = vj.counts()
         if vj.busy:
             numbers = {s.id: i for i, s in enumerate(self.doc.project.segments, 1)}
@@ -1355,6 +1374,16 @@ class EditorWindow(QMainWindow):
             shown = self.multi_inspector.update_selection(p, lanes.selection)
             if shown:
                 self.inspector_stack.setCurrentWidget(self.multi_inspector)
+            self.script_panel.select_segment(None)
+            self._set_inspector_visible(shown)
+            return
+        sid = self._selected_segment_id()
+        self.script_panel.select_segment(sid)
+        if sid is not None:
+            view = next((v for v in lanes.model.voice if v.segment == sid), None)
+            shown = self.segment_inspector.update_segment(p, sid, view)
+            if shown:
+                self.inspector_stack.setCurrentWidget(self.segment_inspector)
             self._set_inspector_visible(shown)
             return
         if lanes.selected_kind == "video" and lanes.selected_id:
@@ -1369,6 +1398,75 @@ class EditorWindow(QMainWindow):
             if shown:
                 self.inspector_stack.setCurrentWidget(self.video_inspector)
         self._set_inspector_visible(shown)
+
+    def _selected_segment_id(self) -> Optional[str]:
+        """The segment of the single selected voice or subtitle clip (a subtitle clip's key is
+        its segment id)."""
+        lanes = self.timeline.lanes
+        if len(lanes.selection) != 1:
+            return None
+        kind, key = lanes.selection[0]
+        if kind == "sub":
+            return key
+        if kind == "voice":
+            return next((c.segment for c in self.doc.project.timeline.voice.clips if c.id == key), None)
+        return None
+
+    def _select_segment_on_timeline(self, sid: str) -> None:
+        p = self.doc.project
+        clip = next((c for c in p.timeline.voice.clips if c.segment == sid), None)
+        if clip is not None:
+            self.timeline.lanes.select_clip("voice", clip.id)
+        elif any(c.segment == sid for c in p.timeline.sub.clips):
+            self.timeline.lanes.select_clip("sub", sid)
+
+    def _on_script_row_selected(self, sid: str, start_us: int) -> None:
+        """A Script row chosen: the segment is selected on the timeline (which shows the
+        Segment inspector) and the playhead goes to its start."""
+        self._select_segment_on_timeline(sid)
+        self.seek(start_us)
+
+    def _edit_segment(self, sid: str) -> None:
+        """Enter: edit the segment's text in the inspector; Esc comes back here."""
+        if self._selected_segment_id() != sid:
+            self._select_segment_on_timeline(sid)
+        if self.segment_inspector.segment_id == sid and self.inspector_stack.isVisible():
+            self._edit_return = self.focusWidget()
+            self.segment_inspector.begin_edit()
+
+    def _leave_segment_edit(self) -> None:
+        back = getattr(self, "_edit_return", None)
+        self._edit_return = None
+        if back is not None and back.isVisible():
+            back.setFocus(Qt.FocusReason.OtherFocusReason)
+        elif self.script_panel.isVisible():
+            self.script_panel.list_widget.setFocus(Qt.FocusReason.OtherFocusReason)
+        else:
+            self.timeline.lanes.view.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def open_script_search(self) -> None:
+        """Ctrl/Cmd+F (D12): the Script panel with its search field focused."""
+        if self._in_settings_page:
+            return
+        self.rail.select("script")
+        self.show_panel("script")
+        self.script_panel.open_search()
+
+    def _regenerate_segment(self, sid: str) -> None:
+        """Regenerate: the segment's voice goes to the front of the queue (P3-3 adds the
+        progress button and cancel)."""
+        if self.voice_jobs is None:
+            self._schedule_edge_tts_prefetch()
+            return
+        from src.ui_qt.voice_jobs import NOW
+        try:
+            project_dir = self.project_dir()
+        except Exception:
+            project_dir = None
+        if self.doc.project.segment_by_id(sid).last_error:
+            self.doc.apply_system(timeline.set_segment_error, [sid], None)
+        if self.voice_jobs.submit(self.doc.project, project_dir, sid, priority=NOW) is None:
+            self._message("info", "សំឡេងឃ្លានេះរួចរាល់ហើយ។")
 
     def _set_inspector_visible(self, visible: bool) -> None:
         stack = self.inspector_stack
@@ -1776,13 +1874,18 @@ class EditorWindow(QMainWindow):
     # script / subtitle / audio edits -----------------------------------------
     def _add_segment(self) -> None:
         t_us = self.timeline.lanes.playhead_us
-        self.doc.do(
+        before = {s.id for s in self.doc.project.segments}
+        if self.doc.do(
             timeline.add_segment,
             text="",
             start_us=t_us,
             dur_us=3_000_000,
             label="បន្ថែមឃ្លាស្គ្រីប (Add Segment)",
-        )
+        ):
+            new = [s.id for s in self.doc.project.segments if s.id not in before]
+            if new:                                  # the new segment is selected, ready to type
+                self._select_segment_on_timeline(new[0])
+                self._edit_segment(new[0])
 
     def _edit_segment_text(self, seg_id: str, text: str) -> None:
         self.doc.do(

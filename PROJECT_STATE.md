@@ -68,6 +68,34 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P3-2 Script panel + Segment inspector
+- **Completed (P3-2, branch `feat/p3-2-script-panel`, from main after #50):** design `editor-03`, plan 4.3 "Script row" and D12 script search.
+  - `src/ui_qt/panels/script.py` rewrite:
+    - Rows are painted by `SegmentDelegate`. Each row shows `#n`, the start (mono 12) and the status pill. Overflow and generating come from the timeline model; generating shows "កំពុងផលិត N%" with a fill.
+    - Khmer text is 14 px with line height 1.75, at most two lines. The selected row uses `accent.row` with a 3 px accent border.
+    - The header meta shows "8 ឃ្លា · 04:21". An empty note shows when there are no segments. The footer has Add / Delete.
+    - `select_segment` (no echo), `update_statuses` (pills only).
+    - Enter emits `editRequested`.
+    - Search: an icon in the header opens a field (160-240 px) with a "n/N" counter. It filters by a case-insensitive substring over the text and `extra.note`, and highlights matches in `accent.soft`. Enter / Shift+Enter jump (with wrap), selecting and seeking; Esc clears and closes. It makes no project edit.
+  - New `src/ui_qt/inspector/segment.py` (`SegmentInspector`):
+    - Header "ឃ្លា #n (Segment)" with the status pill.
+    - Text in `KhmerTextEdit` (15 px).
+    - Voice combo (project default, Piseth, Sreymom, or the segment's clone voice) and a speed slider.
+    - Start / end / audio tiles and the timing `Segmented`.
+    - Play and Regenerate (labelled Generate for drafts).
+    - Esc in the text emits `leaveRequested`.
+  - `editor_window.py`:
+    - The inspector shows for a single voice or subtitle selection (`_selected_segment_id`). Script row and timeline selection sync both ways.
+    - `_edit_segment` (Enter) focuses the text; Esc returns focus to where editing started.
+    - Ctrl/⌘+F runs `open_script_search`.
+    - Voice/speed/timing changes go through `set_segments`; speed drags are coalesced.
+    - `_regenerate_segment` queues the voice at NOW priority on `VoiceJobs`.
+    - Add selects the new segment for typing.
+    - The script panel refreshes after the timeline model, and the voice-jobs progress updates the pills and the inspector.
+  - `widgets.Segmented(pad=)`. New icons `search` and `close`.
+  - Tests: new `tests/test_qt_script_panel.py` (16). `test_qt_ai_voice_panels` now types in the Segment inspector. `test_qt_video_inspector` expects the Segment inspector for a voice clip. Full suite 864 passed locally.
+- **Next:** P3-3 (status machine + queue UI, editor-05: ProgressButton, stale hint, "ផលិតទាំងអស់", cancel toast).
+
 ### 2026-12-20 — Editor rebuild Phase 3 started: P3-1 progressive generation
 - **Completed (P3-1, branch `feat/p3-1-progressive-generation`):** progressive script generation (plan 7.6, design `editor-02`).
   - `src/utils/script_utils.py`: `SegmentStreamParser` (incremental UTF-8 JSON scanner; it reports each segment object as it closes; it handles `{"segments":[...]}`, bare lists, `[{"segments":[...]}]` and code fences); `polish_stream_segment` (the same zero-Thai clean-up `_clean_spoken_khmer` and ordering rules as the final polish); `ideal_segment_count` (used by the prompt builder, and its output is unchanged).

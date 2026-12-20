@@ -104,9 +104,9 @@ def test_shown_only_while_a_video_clip_is_selected(win, qtbot, qapp):
     assert (vi.in_field.text(), vi.out_field.text(), vi.duration.text()) == ("00:00.00", "00:48.00", "00:48.00")
     assert vi.volume.value() == 15 and vi.volume_value.text() == "15%" and vi.duck.isChecked()
     assert vi.duck.accessibleName() == VC.DUCK_TEXT and vi.duck_label.text() == VC.DUCK_TEXT
-    # a voice clip has no inspector yet (Phase 3): hidden
+    # a voice clip shows the Segment inspector (P3-2)
     click_item(qtbot, lanes, lanes.items_on("voice")[0])
-    assert not win.inspector_stack.isVisible()
+    assert win.inspector_stack.isVisible() and win.inspector_stack.currentWidget() is win.segment_inspector
     select_video(win, qtbot, 1)
     assert win.inspector_stack.isVisible() and vi.header.title.text() == "Video clip B"
     # Esc clears the selection and hides it

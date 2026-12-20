@@ -23,6 +23,8 @@ ICONS: Dict[str, Tuple[str, float]] = {
     "voice": ('<path d="M9 3h6v11H9zM5 11a7 7 0 0 0 14 0M12 18v3"/>', 2),
     "subtitle": ('<path d="M3 5h18v14H3zM7 14h4M13 14h4M7 10h10"/>', 2),
     "plus": ('<path d="M12 5v14M5 12h14"/>', 2),
+    "search": ('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', 2),
+    "close": ('<path d="M6 6l12 12M18 6L6 18"/>', 2),
     "upload": ('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 2),
     "prev_frame": ('<path d="M6 5v14M18 6l-8 6 8 6z"/>', 2),
     "next_frame": ('<path d="M18 5v14M6 6l8 6-8 6z"/>', 2),

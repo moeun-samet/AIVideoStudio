@@ -65,6 +65,18 @@ def ffmpeg_binary() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
+def mp3_tone(out: Path, hz: int = 440, duration_s: float = 0.6, bitrate: str = "96k") -> Path:
+    """An MP3 sine tone, standing in for what Edge TTS downloads. The app only decodes MP3, so
+    this is built with the imageio-ffmpeg binary (it has an MP3 encoder) even when
+    AIVS_TEST_FFMPEG points at our own FFmpeg program, which has none on macOS."""
+    import imageio_ffmpeg
+    res = _run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-f", "lavfi", "-i", f"sine=frequency={hz}:duration={duration_s:g}", "-b:a", bitrate, str(out)])
+    if res.returncode != 0:
+        raise RuntimeError(f"could not build {out}: {res.stderr.strip()[-300:]}")
+    return Path(out)
+
+
 def _run(argv: List[str]) -> subprocess.CompletedProcess:
     return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=120)

@@ -68,6 +68,23 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P4-3 drag position, Y chip, safe areas, 9:16 canvas (editor-06b)
+- **Completed (P4-3, branch `feat/p4-3-subtitle-drag`, stacked on P4-2):**
+  - New `src/ui_qt/player/subtitle_overlay.py`:
+    - `SubtitleOverlay` (mouse-transparent) paints the safe-area guides: action safe 5 % dashed accent with an "Action safe" label, title safe 10 % dashed white, crisp whole-pixel lines. For the QtMultimedia fallback player (no libass) it also draws the current cue.
+    - `SubtitleDragBox`: 1.5 px accent box, white side handles, chip "Y 68% · ក្រោម". Dragging (global mouse positions) moves the style `pos`; x snaps to the centre and the text stays inside the canvas.
+    - Pure helpers `cue_rect`, `snap`, `scale_of`.
+  - `subtitle_renderer.preview_cues(p)` / `cue_at`: cues wrapped exactly as the ASS writer wraps them, with linked spans, style and pos.
+  - `preview_graph.canvas_vf(p)`: the export canvas in mpv `vf` at half size. 16:9 pad; 9:16 blur-fill with `gblur` (the LGPL libmpv has no GPL `boxblur`; verified with real mpv → 540x960). `PlayerController.set_video_filter(vf)`.
+  - `FramePlaceholder` holds `sub_overlay` and `sub_box`. The transport's safe-area toggle is now enabled with media and drives the guides. PreviewPanel signals `subtitleMoved` / `subtitleDragStarted` / `subtitleDragFinished`, method `set_subtitle(...)`.
+  - Editor:
+    - `refresh` computes `_preview_cues` and sets the canvas vf.
+    - `_update_subtitle_overlay` runs on playhead moves and selection changes.
+    - The box shows while the Subtitle panel is open or a subtitle clip is selected (`_subtitle_editing`).
+    - `_drag_subtitle` makes one undo step per drag (merge on a per-drag coalesce key).
+- **Tests:** new `tests/test_subtitle_overlay.py` (10): T-Q14 drag → `\pos` in the ASS (one undo step), chip, guides pixels, fallback text, 9:16 fraction, real libmpv 9:16 canvas. Full suite: 955 passed.
+- **Next:** P4-4 (unlink text/timing, SRT import/export, T-S4).
+
 ### 2026-12-20 — P4-2 Subtitle panel presets + Style inspector (editor-06a)
 - **Completed (P4-2, branch `feat/p4-2-subtitle-style`, stacked on P4-1):**
   - The rail has a "អក្សររត់ (Subtitle)" tab after Voice (`rail.TABS`). The old subtitle sub-tab of Edit Video is gone, with its split and delete buttons; split and delete stay in the timeline menus.

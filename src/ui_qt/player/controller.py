@@ -90,6 +90,7 @@ class PlayerController(QObject):
         self._sub_path: Optional[str] = None
         self._sub_id: Optional[int] = None
         self.sub_reloads = 0
+        self.vf = ""
 
         for name in OBSERVED:
             mpv.observe_property(name, self._observed)
@@ -210,6 +211,18 @@ class PlayerController(QObject):
         self.graph = ""
         self._apply_narration()
         self._apply_subtitles()
+
+    # canvas (P4-3) ------------------------------------------------------------------------
+    def set_video_filter(self, vf: str) -> None:
+        """The export canvas transform (`preview_graph.canvas_vf`); "" for none."""
+        vf = vf or ""
+        if vf == self.vf or self._closed:
+            return
+        try:
+            self.mpv.vf = vf
+        except Exception:
+            return
+        self.vf = vf
 
     # subtitles (P4-1) ---------------------------------------------------------------------
     def configure_subtitles(self, fonts_dir: Optional[str] = None) -> None:

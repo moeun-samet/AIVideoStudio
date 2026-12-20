@@ -15,6 +15,7 @@ from src.core import timecode
 from src.ui_qt.avatar_renderer import draw_cute_studio_avatar
 from src.ui_qt.document import is_video_path
 from src.ui_qt.panels.edit_video import MIME_VIDEO_ITEM
+from src.ui_qt.player.subtitle_overlay import SubtitleDragBox, SubtitleOverlay
 from src.ui_qt.theme import fonts, icons, tokens
 from src.ui_qt import widgets as W
 
@@ -736,6 +737,8 @@ class FramePlaceholder(QWidget):
         self.zoom = 1.0
         self.view: Optional[QWidget] = None
         self.canvas_overlay = VideoCanvasOverlay(self)
+        self.sub_overlay = SubtitleOverlay(self)          # P4-3: safe areas, fallback cue text
+        self.sub_box = SubtitleDragBox(self.sub_overlay, self)
         self.scan_overlay = ScanOverlay(self)
 
     def set_zoom(self, zoom: float) -> None:
@@ -748,8 +751,7 @@ class FramePlaceholder(QWidget):
         view.setParent(self)
         self._place()
         view.show()
-        self.canvas_overlay.raise_()
-        self.scan_overlay.raise_()
+        self._raise_overlays()
 
     def set_canvas(self, w: int, h: int) -> None:
         self.aspect = (w or 16, h or 9)
@@ -761,9 +763,14 @@ class FramePlaceholder(QWidget):
         if self.view is not None:
             self.view.setGeometry(*rect)
         self.canvas_overlay.setGeometry(*rect)
-        self.canvas_overlay.raise_()
+        self.sub_overlay.setGeometry(*rect)
         self.scan_overlay.setGeometry(*rect)
-        self.scan_overlay.raise_()
+        self._raise_overlays()
+        self.sub_box.relayout()
+
+    def _raise_overlays(self) -> None:
+        for w in (self.canvas_overlay, self.sub_overlay, self.sub_box, self.scan_overlay):
+            w.raise_()
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
@@ -907,7 +914,7 @@ class TransportBar(QFrame):
         for b in (self.prev, self.next):
             b.setEnabled(on)
         self.play.setEnabled(on and can_play)
-        self.safe.setEnabled(False)
+        self.safe.setEnabled(on)
         for b in (self.zoom_out, self.fit, self.zoom_in, self.replace_video_btn):
             b.setEnabled(on)
 
@@ -1005,6 +1012,9 @@ class PreviewPanel(QFrame):
     avatarClosed = Signal()
     cancelProcessingRequested = Signal()
     relinkRequested = Signal()
+    subtitleMoved = Signal(float, float)          # P4-3: style position while dragging
+    subtitleDragStarted = Signal()
+    subtitleDragFinished = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -1062,6 +1072,9 @@ class PreviewPanel(QFrame):
         self.frame.canvas_overlay.avatarResized.connect(self.avatarResized)
         self.frame.canvas_overlay.avatarClosed.connect(self.avatarClosed)
         self.frame.scan_overlay.cancelRequested.connect(self.cancelProcessingRequested)
+        self.frame.sub_box.moved.connect(self.subtitleMoved)
+        self.frame.sub_box.dragStarted.connect(self.subtitleDragStarted)
+        self.frame.sub_box.dragFinished.connect(self.subtitleDragFinished)
         self.stack.addWidget(self.frame)
         lay.addWidget(self.stage, 1)
         self.seek_bar = VideoSeekSlider()
@@ -1072,6 +1085,7 @@ class PreviewPanel(QFrame):
         self.transport.zoomStepRequested.connect(self._step_preview_zoom)
         self.transport.fitRequested.connect(self._reset_preview_zoom)
         self.transport.replaceVideoRequested.connect(self.replaceVideoRequested)
+        self.transport.safeAreaToggled.connect(self.frame.sub_overlay.set_show_safe)
         lay.addWidget(self.transport)
 
     def _step_preview_zoom(self, delta: float) -> None:
@@ -1085,6 +1099,16 @@ class PreviewPanel(QFrame):
 
     def set_player_view(self, view: QWidget) -> None:
         self.frame.set_view(view)
+
+    def set_subtitle(self, cue, pos, play_res, editing: bool, draw_text: bool) -> None:
+        """The cue at the playhead (or None), the style position, the canvas PlayRes; the
+        drag box shows while `editing`; `draw_text` when the player cannot show ASS (P4-3)."""
+        frame = self.frame
+        if frame.sub_box.dragging:           # the drag owns the position until it ends
+            pos = frame.sub_overlay.pos
+        frame.sub_overlay.set_cue(cue, pos, play_res)
+        frame.sub_overlay.set_draw_text(draw_text)
+        frame.sub_box.set_editing(editing)
 
     def show_missing(self, count: int) -> None:
         """The relink banner while `count` media files are missing (0 hides it)."""

@@ -19,6 +19,8 @@ from src.ui_qt.theme import fonts, icons, tokens
 from src.ui_qt import widgets as W
 
 C = tokens.color
+RELINK_BANNER_TEXT = "រកមិនឃើញវីដេអូដើម"          # plan 3.6: "រកមិនឃើញវីដេអូដើម · Relink"
+RELINK_BUTTON_TEXT = "Relink"
 
 DROP_TITLE = "អូសវីដេអូមកទីនេះ"
 DROP_HINT = "ឬចុចដើម្បីជ្រើសរើស · Drop a screen recording to start"
@@ -1002,6 +1004,7 @@ class PreviewPanel(QFrame):
     avatarResized = Signal(int)
     avatarClosed = Signal()
     cancelProcessingRequested = Signal()
+    relinkRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -1020,6 +1023,24 @@ class PreviewPanel(QFrame):
                                   f" font-size: {tokens.TYPE_SIZE['body']}px; }}")
         self.banner.hide()
         lay.addWidget(self.banner)
+        # media used by the project is gone (plan 3.6): preview is blocked until relink
+        self.relink_banner = QFrame()
+        self.relink_banner.setObjectName("RelinkBanner")
+        rl = QHBoxLayout(self.relink_banner)
+        rl.setContentsMargins(12, 6, 12, 6)
+        rl.setSpacing(8)
+        self.relink_text = QLabel(RELINK_BANNER_TEXT)
+        self.relink_text.setObjectName("RelinkBannerText")
+        rl.addWidget(self.relink_text, 1)
+        self.relink_button = QPushButton(RELINK_BUTTON_TEXT)
+        self.relink_button.setObjectName("RelinkBannerButton")
+        self.relink_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.relink_button.setFixedHeight(26)
+        self.relink_button.clicked.connect(self.relinkRequested)
+        rl.addWidget(self.relink_button)
+        self._style_relink_banner()
+        self.relink_banner.hide()
+        lay.addWidget(self.relink_banner)
         self.stage = QWidget()
         self.stack = QStackedLayout(self.stage)
         empty = QWidget()
@@ -1065,6 +1086,21 @@ class PreviewPanel(QFrame):
     def set_player_view(self, view: QWidget) -> None:
         self.frame.set_view(view)
 
+    def show_missing(self, count: int) -> None:
+        """The relink banner while `count` media files are missing (0 hides it)."""
+        self.relink_text.setText(RELINK_BANNER_TEXT if count <= 1 else f"{RELINK_BANNER_TEXT} ({count})")
+        self.relink_banner.setVisible(count > 0)
+
+    def _style_relink_banner(self) -> None:
+        self.relink_banner.setStyleSheet(
+            f"#RelinkBanner {{ background: {C('toast.error.bg')}; border: none;"
+            f" border-bottom: 1px solid {C('toast.error.border')}; }}"
+            f"#RelinkBannerText {{ color: {C('danger.fg')}; background: transparent;"
+            f" font-size: {tokens.TYPE_SIZE['body']}px; }}"
+            f"#RelinkBannerButton {{ color: {C('text.primary')}; background: {C('bg.hover')};"
+            f" border: 1px solid {C('border.strong')}; border-radius: 6px; padding: 0 12px; }}"
+            f"#RelinkBannerButton:hover {{ border-color: {C('accent')}; }}")
+
     def show_problem(self, text: str) -> None:
         """Full-width banner above the preview (plan 5.6); empty text hides it."""
         self.banner.setText(text)
@@ -1089,6 +1125,7 @@ class PreviewPanel(QFrame):
             f" color: {C('danger.fg')}; padding: 8px 12px;"
             f" font-size: {tokens.TYPE_SIZE['body']}px; }}"
         )
+        self._style_relink_banner()
 
     def set_overlays(self, overlays: List[Dict[str, Any]]) -> None:
         self.frame.canvas_overlay.set_overlays(overlays)

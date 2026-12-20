@@ -66,6 +66,7 @@ class VideoView:
     end_us: int
     label: str                  # "Clip A · 00:00–00:48"
     src_in_us: int = 0          # source time at start_us (thumbnails, waveform)
+    missing: bool = False       # its media file is gone (plan 3.6): red "missing" pattern
 
 
 @dataclass(frozen=True)
@@ -164,9 +165,10 @@ def build(p: Optional[Project], progress: Optional[Dict[str, float]] = None) -> 
                                 orphaned=bool(c.orphaned)))
 
     vids = []
+    gone = {m.id for m in p.media if m.status == "missing"}
     for i, c in enumerate(sorted(p.timeline.video.clips, key=lambda c: c.start_us)):
         label = f"Clip {clip_letter(i)} · {timecode.format_whole(c.start_us)}–{timecode.format_whole(c.end_us)}"
-        vids.append(VideoView(c.id, c.media, c.start_us, c.end_us, label, c.src_in_us))
+        vids.append(VideoView(c.id, c.media, c.start_us, c.end_us, label, c.src_in_us, c.media in gone))
     spans: List[List[int]] = []
     for v in vids:                     # one lane over touching clips (design 03); gaps stay empty
         if spans and spans[-1][1] == v.start_us:

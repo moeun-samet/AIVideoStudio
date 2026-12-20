@@ -430,6 +430,31 @@ def batch_candidates(project: Project, relinked_id: str, new_path: str,
     return out
 
 
+def mark_missing(project: Project) -> Project:
+    """The open-time check (plan 3.6, step 1): media whose file is gone get status `missing`,
+    and a missing one whose file is back is `ok` again. Returns the project itself when
+    nothing changed."""
+    gone = set(missing_media(project))
+    if all((m.status == "missing") == (m.id in gone) for m in project.media
+           if m.status in ("ok", "missing")):
+        return project
+    p = project.copy()
+    for m in p.media:
+        if m.id in gone and m.status == "ok":
+            m.status = "missing"
+        elif m.id not in gone and m.status == "missing":
+            m.status = "ok"
+    return p
+
+
+def relink_all(project: Project, relinks: Iterable[Tuple[str, str, object]]) -> Project:
+    """Several relinks (one file, then the batch found next to it) as one undoable edit."""
+    p = project
+    for media_id, new_path, fp in relinks:
+        p = relink(p, media_id, new_path, fp)
+    return p
+
+
 def relink(project: Project, media_id: str, new_path: str, fingerprint) -> Project:
     """An undoable edit: the media points at the new file. Derived files stay when the bytes
     are the same (the next index run re-uses them), otherwise they are rebuilt."""

@@ -467,7 +467,7 @@ class EditorWindow(QMainWindow):
         _apply_window_branding(self)
         self.refresh()
         self.indexer.schedule()             # an opened project may still need its derived files
-        QTimer.singleShot(0, self._check_recovery)
+        QTimer.singleShot(0, self, self._check_recovery)     # cancelled if the window is gone first
         if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             if bool((self.config or {}).get("auto_clean_temp", True)):
                 from src.services.storage_cleaner import auto_clean_stale_temp

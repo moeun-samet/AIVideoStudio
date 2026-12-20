@@ -48,8 +48,10 @@ class Dot(QWidget):
 
 class Toast(QFrame):
     def __init__(self, text: str, kind: str = INFO, action: str = "",
-                 on_action: Optional[Callable[[], None]] = None, parent: Optional[QWidget] = None):
+                 on_action: Optional[Callable[[], None]] = None, parent: Optional[QWidget] = None,
+                 on_dismiss: Optional[Callable[["Toast"], None]] = None):
         super().__init__(parent)
+        self._on_dismiss = on_dismiss
         self.kind = kind if kind in DOT else INFO
         self.setObjectName("Toast")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -101,6 +103,9 @@ class Toast(QFrame):
     def dismiss(self) -> None:
         self.timer.stop()
         self.hide()
+        cb, self._on_dismiss = self._on_dismiss, None
+        if cb is not None:
+            cb(self)
         self.deleteLater()
 
 
@@ -116,8 +121,7 @@ class ToastHost:
     def show(self, text: str, kind: str = INFO, action: str = "",
              on_action: Optional[Callable[[], None]] = None) -> Toast:
         self.clear()
-        t = Toast(text, kind, action, on_action, self.window)
-        t.destroyed.connect(lambda *_a, t=t: self._gone(t))
+        t = Toast(text, kind, action, on_action, self.window, on_dismiss=self._gone)
         self.current = t
         t.adjustSize()
         self.place()

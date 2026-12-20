@@ -240,3 +240,23 @@ def test_run_project_exports_the_edited_timeline(env, media):
     assert env["fake"].calls == [] and seen[0][1] == 4.0
     graph = seen[0][0][seen[0][0].index("-filter_complex") + 1]
     assert "concat=n=2:v=1:a=1[vcat][acat]" in graph and "sidechaincompress" in graph and "ass=" in graph
+
+
+@pytest.mark.media
+def test_run_project_exports_an_in_out_range(env, media):
+    p = editor_project(env, media)
+    seen = {}
+
+    def runner(argv, duration, percent_cb=None, cancel_check=None):
+        graph = argv[argv.index("-filter_complex") + 1]
+        ass = graph.split("ass='", 1)[1].split("'", 1)[0].replace("\\:", ":")
+        seen.update(argv=argv, duration=duration, ass=Path(ass).read_text(encoding="utf-8"))
+        return 0, ""
+    res = se.StudioExport(env["store"], env["runner"].engine, export_runner=runner).run_project(
+        p, request(env, range_us=(2 * timecode.US_PER_S, 4 * timecode.US_PER_S)), se.StudioCallbacks())
+    a = seen["argv"]
+    narr = a.index(str(env["tmp"] / "narr.wav"))
+    assert a[narr - 3:narr] == ["-ss", "2.000000", "-i"] and seen["duration"] == 2.0 and res.duration_s == 2.0
+    events = [ln for ln in seen["ass"].splitlines() if ln.startswith("Dialogue:")]
+    assert events and all(ln.split(",")[1] < "0:00:02.00" for ln in events)   # line 3 (at 2.4 s) now starts at 0.4 s
+    assert not any("សួស្ដី" in ln for ln in events)                           # line 1 is outside the range

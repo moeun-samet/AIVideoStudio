@@ -48,6 +48,7 @@ QUALITIES = (
     ("original", "Original · គុណភាពដើម (H.264)"),
     ("1080p", "1080p · High (H.264)"),
     ("720p", "720p · Fast (H.264)"),
+    ("540p", "540p · Quick preview (ultrafast)"),
 )
 ASPECTS = (("original", "Original"), ("16:9", "16:9"), ("9:16", "9:16"))
 

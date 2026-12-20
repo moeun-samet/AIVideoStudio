@@ -1019,7 +1019,7 @@ def set_aspect(p: Project, aspect: str) -> Project:
     return q
 
 
-EXPORT_QUALITIES = ("original", "1080p", "720p")
+EXPORT_QUALITIES = ("original", "1080p", "720p", "540p")   # 540p: quick preview (P5-3)
 
 
 def set_export_options(p: Project, aspect: Optional[str] = None, **options) -> Project:

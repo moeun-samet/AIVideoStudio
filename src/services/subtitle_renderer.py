@@ -369,6 +369,18 @@ def cue_at(cues: Sequence[PreviewCue], t_us: int) -> Optional[PreviewCue]:
     return next((c for c in cues if c.start_us <= t_us < c.end_us), None)
 
 
+def shift_to_range(p, lo_us: int, hi_us: int) -> None:
+    """Subtitle clips in place, in the time of an export of [lo, hi): clipped to the range,
+    moved by -lo, and dropped when nothing of them is left (In/Out export, P5-3)."""
+    keep = []
+    for c in p.timeline.sub.clips:
+        a, b = max(lo_us, c.start_us), min(hi_us, c.end_us)
+        if b > a:
+            c.start_us, c.end_us = a - lo_us, b - lo_us
+            keep.append(c)
+    p.timeline.sub.clips = keep
+
+
 def render_ass(p, out_path) -> str:
     return _write(out_path, ass_lines(p))
 

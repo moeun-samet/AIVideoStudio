@@ -68,6 +68,15 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — Editor rebuild Phase 2 started: P2-1 clip items
+- **Context:** Phase 1 of `docs/editor-redesign/IMPLEMENTATION_PLAN.md` is complete (PRs #25-#38). Phase 2 builds on the Qt editor code from the `develop` merge (6fdb3d3) and brings it up to the plan and the `editor-03`/`editor-04`/`editor-components` designs. PR #39 fixes `main` CI after that merge.
+- **Completed (P2-1, branch `feat/p2-1-clip-items`):**
+  - `src/ui_qt/timeline/items.py`: every clip paints its body, then (selected) a 2 px white border with 6 px white trim handles at both ends. Voice clips draw the take waveform (1 px bars every 4 px at 80%, ready green / stale amber), mapped through the clip's tempo and trim. A `generating` state fills left to right with the progress. An overflow body has no right border, and the striped tail has a dashed white slot boundary. Clips narrower than 14 px draw only their box.
+  - `src/ui_qt/timeline/model.py`: `VoiceView` carries take, trim, tempo, audio start and progress; `build(p, progress={segment: 0..1})` adds the `generating` status (Phase 3 job queue will feed it via `TimelineArea.set_voice_progress`).
+  - `src/ui_qt/media_assets.py`: `wav_peaks()` + `MediaAssets.take_peaks()` (cached by take hash and mtime); added the missing `MediaAssets.clear()` that the storage cleaner already called.
+  - Tests: new `tests/test_qt_clip_items.py` (10 tests). Full suite: 755 passed (macOS, offscreen).
+- **Next:** P2-2 move/trim with snapping and the snap chip, then P2-3 to P2-9.
+
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**
   - Added deterministic explicit timestamp cue extractor (`extract_explicit_timestamp_cues`) supporting ASCII & Khmer numerals (`០-៩`), ranges (`00:00 - 00:15`, `នាទី X ដល់ Y`), single anchors (`វិនាទីទី X`, `at HH:MM:SS`), and smooth gap filling across any video genre in `src/utils/prompt_planner.py`.

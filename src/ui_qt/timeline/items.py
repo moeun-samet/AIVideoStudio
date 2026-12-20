@@ -1,6 +1,11 @@
-"""Clip items on the timeline scene (plan 4.3; design editor-03). Scene x is pixels at the
-current zoom (items are re-laid out on zoom so text and borders keep their pixel sizes);
-scene y is the track row. Read-only in P1-7: Phase 2 adds selection, trim handles and drags."""
+"""Clip items on the timeline scene (plan 4.3; designs editor-03 and editor-components).
+Scene x is pixels at the current zoom (items are re-laid out on zoom so text and borders keep
+their pixel sizes); scene y is the track row.
+
+Every clip paints its body (`paint_body`) and, when selected, the 2 px white border with
+6 px white trim handles at both ends. Level of detail: a clip narrower than `MIN_TEXT_W`
+shows its box only; waveforms and thumbnails are drawn for the exposed part at the current
+zoom, one peak per pixel column."""
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
@@ -16,6 +21,12 @@ from src.ui_qt.timeline import model
 C = tokens.color
 S = tokens.STATUS
 RADIUS = tokens.RADIUS["clip"]
+HANDLE_W = 6                 # white trim handle inside the 2 px selection border
+SELECT_W = 2
+MIN_TEXT_W = 14              # narrower clips draw no text, waveform or thumbnails
+WAVE_PITCH = 4               # voice waveform: one 1 px bar every 4 px (editor-components)
+WAVE_OPACITY = 0.8
+LINE_H = 17                  # first line of a voice clip: dot, #n, label
 
 # (background, border, dot, label colour) per voice status (design 02, 03, 05)
 VOICE_COLORS: Dict[str, Tuple[str, str, str, str]] = {
@@ -24,7 +35,12 @@ VOICE_COLORS: Dict[str, Tuple[str, str, str, str]] = {
     ss.DRAFT: (S["draft"]["bg"], S["draft"]["border"], S["draft"]["dot"], S["draft"]["fg"]),
     ss.ERROR: (S["error"]["bg"], S["error"]["border"], S["error"]["border"], S["error"]["fg"]),
     model.OVERFLOW: (S["ready"]["bg"], S["overflow"]["border"], S["overflow"]["border"], S["error"]["fg"]),
+    model.GENERATING: (S["generating"]["bg"], S["generating"]["border"], S["generating"]["border"],
+                       S["generating"]["fg"]),
 }
+# waveform colour per status; draft, generating and error clips have no audio to show
+WAVE_COLORS: Dict[str, str] = {ss.READY: S["ready"]["wave"], model.OVERFLOW: S["ready"]["wave"],
+                               ss.STALE: S["stale"]["wave"]}
 
 
 def _rounded(rect: QRectF, radii=(RADIUS, RADIUS, RADIUS, RADIUS)) -> QPainterPath:
@@ -70,23 +86,66 @@ class ClipItem(QGraphicsItem):
         return self.rect().adjusted(-1, -1, 1, 1)
 
     def box(self, painter: QPainter, bg: str, border: str, width: float = 1.0,
-            radii=(RADIUS, RADIUS, RADIUS, RADIUS)) -> QRectF:
+            radii=(RADIUS, RADIUS, RADIUS, RADIUS), open_right: bool = False) -> QRectF:
+        """Fill and border; `open_right` leaves the right side unbordered (a body that an
+        overflow tail continues). Selected: 2 px white border on all sides."""
         if self.selected_flag:
             border = C("selection")
-            width = 2.0
+            width = float(SELECT_W)
+            open_right = False
         r = self.rect().adjusted(width / 2, width / 2, -width / 2, -width / 2)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(QPen(qcolor(border), width))
+        if not open_right:
+            painter.setPen(QPen(qcolor(border), width))
+            painter.setBrush(qcolor(bg))
+            painter.drawPath(_rounded(r, radii))
+            return r
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(qcolor(bg))
-        painter.drawPath(_rounded(r, radii))
+        painter.drawPath(_rounded(self.rect(), radii))
+        tl, _tr, _br, bl = radii
+        edge = QPainterPath()
+        edge.moveTo(self.rect().right() + 1, r.top())
+        edge.lineTo(r.left() + tl, r.top())
+        edge.quadTo(r.left(), r.top(), r.left(), r.top() + tl)
+        edge.lineTo(r.left(), r.bottom() - bl)
+        edge.quadTo(r.left(), r.bottom(), r.left() + bl, r.bottom())
+        edge.lineTo(self.rect().right() + 1, r.bottom())
+        painter.setPen(QPen(qcolor(border), width))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(edge)
         return r
+
+    def handle_rects(self) -> Tuple[QRectF, QRectF]:
+        """The left and right trim handles of a selected clip (border included)."""
+        r = self.rect()
+        w = min(SELECT_W + HANDLE_W, r.width() / 2)
+        return QRectF(r.left(), r.top(), w, r.height()), QRectF(r.right() - w, r.top(), w, r.height())
+
+    def paint_handles(self, painter: QPainter) -> None:
+        left, right = self.handle_rects()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(qcolor(C("selection")))
+        painter.drawPath(_rounded(left, (RADIUS, 0, 0, RADIUS)))
+        painter.drawPath(_rounded(right, (0, RADIUS, RADIUS, 0)))
+
+    def paint(self, painter: QPainter, opt, _w=None) -> None:
+        self.paint_body(painter, opt)
+        if self.selected_flag:
+            self.paint_handles(painter)
+
+    def paint_body(self, painter: QPainter, opt) -> None:
+        self.box(painter, C("bg.hover"), C("border.strong"))
 
 
 class SubClipItem(ClipItem):
     """#2A2552 / #5144C9, text #E4E0FF 12 px, padding 0 8, elided."""
 
-    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+    def paint_body(self, painter: QPainter, _opt) -> None:
         r = self.box(painter, C("sub.clip.bg"), C("sub.clip.border"))
+        if r.width() < MIN_TEXT_W:
+            return
         font = fonts.ui_font(tokens.TYPE_SIZE["meta"])
         painter.setFont(font)
         painter.setPen(qcolor("sub.clip.fg"))
@@ -97,45 +156,108 @@ class SubClipItem(ClipItem):
 
 
 class VoiceClipItem(ClipItem):
-    """Status colours (plan 3.4): first line is a 7 px dot, `#n` (mono) and the label, padding
-    4 8. The waveform from the take peaks arrives with the media indexer (P1-6)."""
+    """Status colours (plan 3.4; editor-components): first line is a 7 px dot, `#n` (mono) and
+    the label, padding 4 8. Below it, ready and stale clips draw the take's waveform (1 px
+    bars every 4 px at 80% in the status wave colour, mapped through the clip's tempo);
+    generating clips fill left to right with the progress. An overflowing body has no right
+    border: the striped tail continues it."""
+
+    def __init__(self, row_y: float, row_h: float, data=None, peaks=None):
+        super().__init__(row_y, row_h, data)
+        self.peaks = peaks            # media_assets.Peaks of the take, or None
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemUsesExtendedStyleOption, True)
 
     def colors(self) -> Tuple[str, str, str, str]:
         return VOICE_COLORS.get(self.data_.status, VOICE_COLORS[ss.DRAFT])
 
-    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+    def wave_rect(self) -> QRectF:
+        r = self.rect().adjusted(1, 4, -1, -4)
+        return QRectF(r.left(), r.top() + LINE_H + 2, r.width(), max(0.0, r.bottom() - r.top() - LINE_H - 2))
+
+    def wave_bars(self, exposed: QRectF):
+        """(x, half height) of each waveform bar within `exposed`: one bar per WAVE_PITCH
+        columns at scene x multiples of the pitch, each the loudest of its columns."""
+        v = self.data_
+        if self.peaks is None or v.audio_start_us is None or self.data_.status not in WAVE_COLORS:
+            return []
+        wr = self.wave_rect()
+        if wr.height() < 4 or wr.width() < MIN_TEXT_W:
+            return []
+        a, b = self.span
+        us_per_px = (b - a) / max(1.0, self.x1 - self.x0)
+        c0 = int(max(wr.left(), exposed.left()) // WAVE_PITCH * WAVE_PITCH)
+        c1 = int(min(wr.right(), exposed.right() + 1))
+        if c1 <= c0:
+            return []
+        t0 = a + (c0 - self.x0) * us_per_px                  # timeline time at column c0
+        src0 = v.trim_in_us + (t0 - v.audio_start_us) * v.tempo
+        cols = column_peaks(self.peaks.values, self.peaks.per_sec, src0, us_per_px * v.tempo, c1 - c0)
+        half = wr.height() / 2
+        out = []
+        for i in range(0, len(cols), WAVE_PITCH):
+            x = c0 + i
+            if x < wr.left() or src0 + i * us_per_px * v.tempo < 0:
+                continue
+            peak = float(cols[i:i + WAVE_PITCH].max())
+            if peak > 0:
+                out.append((x + 0.5, max(0.5, peak * half)))
+        return out
+
+    def paint_body(self, painter: QPainter, opt) -> None:
         bg, border, dot, fg = self.colors()
-        r = self.box(painter, bg, border)
+        status = self.data_.status
+        r = self.box(painter, bg, border, radii=(RADIUS, 0, 0, RADIUS) if status == model.OVERFLOW else
+                     (RADIUS,) * 4, open_right=status == model.OVERFLOW)
+        if status == model.GENERATING and self.data_.progress:
+            painter.save()
+            painter.setClipPath(_rounded(r, (RADIUS,) * 4))
+            fill = QRectF(r.left(), r.top(), r.width() * self.data_.progress, r.height())
+            painter.fillRect(fill, qcolor(S["generating"]["fill"]))
+            painter.restore()
+        if r.width() < MIN_TEXT_W:
+            return
+        exposed = opt.exposedRect if opt is not None else self.boundingRect()
+        bars = self.wave_bars(exposed)
+        if bars:
+            wr = self.wave_rect()
+            cy = wr.center().y()
+            col = qcolor(WAVE_COLORS[status])
+            col.setAlphaF(WAVE_OPACITY)
+            painter.save()
+            painter.setClipRect(wr)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            painter.setPen(QPen(col, 1))
+            painter.drawLines([QLineF(x, cy - h, x, cy + h) for x, h in bars])
+            painter.restore()
         inner = r.adjusted(8, 4, -8, -4)
         if inner.width() <= 2:
             return
         painter.save()
         painter.setClipRect(inner)
-        line_h = 17
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(qcolor(dot))
-        painter.drawEllipse(QRectF(inner.left(), inner.top() + (line_h - 7) / 2, 7, 7))
+        painter.drawEllipse(QRectF(inner.left(), inner.top() + (LINE_H - 7) / 2, 7, 7))
         x = inner.left() + 7 + 6
         mono = fonts.mono_font(tokens.TYPE_SIZE["meta"])
         painter.setFont(mono)
         painter.setPen(qcolor("text.primary"))
         num = f"#{self.data_.number}"
-        painter.drawText(QRectF(x, inner.top(), inner.right() - x, line_h),
+        painter.drawText(QRectF(x, inner.top(), inner.right() - x, LINE_H),
                          Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, num)
         x += QFontMetrics(mono).horizontalAdvance(num) + 6
         ui = fonts.ui_font(tokens.TYPE_SIZE["meta"])
         painter.setFont(ui)
         painter.setPen(qcolor(fg))
-        painter.drawText(QRectF(x, inner.top(), max(0, inner.right() - x), line_h),
+        painter.drawText(QRectF(x, inner.top(), max(0, inner.right() - x), LINE_H),
                          Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.data_.label)
         painter.restore()
 
 
 class OverflowTailItem(ClipItem):
     """The audio past the slot: 1 px #EF4444 border without the left side, radius 0 4 4 0,
-    135° stripes #EF4444 / #4A1515, 4 px each."""
+    135° stripes #EF4444 / #4A1515, 4 px each; a 1 px dashed white line where the slot ends."""
 
-    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+    def paint_body(self, painter: QPainter, _opt) -> None:
         r = self.rect()
         path = _rounded(r, (0, RADIUS, RADIUS, 0))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -161,6 +283,11 @@ class OverflowTailItem(ClipItem):
         edge.quadTo(h.right(), h.bottom(), h.right() - RADIUS, h.bottom())
         edge.lineTo(h.left(), h.bottom())
         painter.drawPath(edge)
+        boundary = QPen(qcolor(S["overflow"]["boundary"]), 1)
+        boundary.setDashPattern([3, 3])
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setPen(boundary)
+        painter.drawLine(QLineF(r.left() + 0.5, r.top(), r.left() + 0.5, r.bottom()))
 
 
 class VideoClipItem(ClipItem):
@@ -195,9 +322,9 @@ class VideoClipItem(ClipItem):
             x += step
         return out
 
-    def paint(self, painter: QPainter, opt, _w=None) -> None:
+    def paint_body(self, painter: QPainter, opt) -> None:
         r = self.box(painter, C("bg.hover"), C("border.strong"))
-        if self.sprite is not None:
+        if self.sprite is not None and r.width() >= MIN_TEXT_W:
             exposed = opt.exposedRect if opt is not None else self.boundingRect()
             painter.save()
             painter.setClipPath(_rounded(self.rect().adjusted(1, 1, -1, -1), (RADIUS - 1,) * 4))
@@ -289,7 +416,7 @@ class OrigAudioItem(ClipItem):
             out += [(c0 + i + 0.5, max(0.5, float(v) * half)) for i, v in enumerate(values)]
         return out
 
-    def paint(self, painter: QPainter, opt, _w=None) -> None:
+    def paint_body(self, painter: QPainter, opt) -> None:
         bg_tok = C("bg.active") if self.muted else C("orig.lane.bg")
         bd_tok = C("danger.border") if self.muted else C("orig.lane.border")
         r = self.box(painter, bg_tok, bd_tok)

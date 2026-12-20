@@ -202,6 +202,8 @@ class TimelinePanel(QFrame):
         row.addWidget(self.lanes, 1)
         lay.addLayout(row, 1)
         self.toolbar.zoom.valueChanged.connect(self._slider_zoom)
+        self.lanes.snap_enabled = self.toolbar.snap.isChecked()
+        self.toolbar.snapToggled.connect(lambda on: setattr(self.lanes, "snap_enabled", bool(on)))
         self.lanes.zoomChanged.connect(self._sync_slider)
         self.lanes.view.verticalScrollBar().valueChanged.connect(self.headers.set_scroll_y)
         self.headers.wheelScrolled.connect(self._on_header_wheel)

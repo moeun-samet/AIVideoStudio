@@ -458,6 +458,83 @@ class PlayheadLine(QGraphicsItem):
         painter.fillRect(QRectF(0, 0, 1, self.h), qcolor("playhead"))
 
 
+class SnapGuideItem(QGraphicsItem):
+    """Dashed 1 px accent.link line through the tracks where a drag snapped (editor-04)."""
+
+    def __init__(self, height: float):
+        super().__init__()
+        self.h = height
+        self.setZValue(110)
+        self.setVisible(False)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-1, 0, 3, self.h)
+
+    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+        pen = QPen(qcolor("accent.link"), 1)
+        pen.setDashPattern([4, 3])
+        painter.setPen(pen)
+        painter.drawLine(QLineF(0.5, 0, 0.5, self.h))
+
+
+class SnapChipItem(QGraphicsItem):
+    """"Snap · 00:46.00 (+1.00s)": accent chip, radius 4, padding 2 8, white mono 12 with the
+    delta in accent.link; 8 px right of the guide, 6 px below the top of the tracks."""
+    DX, TOP = 8, 6
+
+    def __init__(self):
+        super().__init__()
+        self.text, self.delta = "", ""
+        self.setZValue(111)
+        self.setVisible(False)
+
+    def set_text(self, text: str, delta: str) -> None:
+        self.prepareGeometryChange()
+        self.text, self.delta = text, delta
+
+    def _metrics(self):
+        font = fonts.mono_font(tokens.TYPE_SIZE["meta"])
+        fm = QFontMetrics(font)
+        main_w = fm.horizontalAdvance(self.text + " ")
+        return font, fm, main_w, main_w + fm.horizontalAdvance(self.delta)
+
+    def boundingRect(self) -> QRectF:
+        _f, fm, _m, w = self._metrics()
+        return QRectF(self.DX, self.TOP, w + 16, fm.height() + 4)
+
+    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+        font, fm, main_w, _total = self._metrics()
+        r = self.boundingRect()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(qcolor("accent"))
+        painter.drawRoundedRect(r, RADIUS, RADIUS)
+        painter.setFont(font)
+        painter.setPen(QColor("#FFFFFF"))
+        text_r = r.adjusted(8, 2, -8, -2)
+        painter.drawText(text_r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text)
+        painter.setPen(qcolor("accent.link"))
+        painter.drawText(text_r.adjusted(main_w, 0, 0, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         self.delta)
+
+
+class TrimEdgeItem(QGraphicsItem):
+    """The edge being trimmed: a 2 px white line with a 3 px white glow at 15% (editor-04)."""
+
+    def __init__(self, height: float):
+        super().__init__()
+        self.h = height
+        self.setZValue(105)
+        self.setVisible(False)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-5, 0, 10, self.h)
+
+    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+        painter.fillRect(QRectF(-4, 0, 8, self.h), QColor(255, 255, 255, round(0.15 * 255)))
+        painter.fillRect(QRectF(-1, 0, 2, self.h), QColor("#FFFFFF"))
+
+
 def text_of(item: Optional[QGraphicsItem]) -> str:
     """The visible label of a clip item (for tests and accessibility)."""
     if isinstance(item, SubClipItem):

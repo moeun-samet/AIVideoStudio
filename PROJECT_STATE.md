@@ -75,7 +75,13 @@ python build_exe.py
   - `src/ui_qt/timeline/model.py`: `VoiceView` carries take, trim, tempo, audio start and progress; `build(p, progress={segment: 0..1})` adds the `generating` status (Phase 3 job queue will feed it via `TimelineArea.set_voice_progress`).
   - `src/ui_qt/media_assets.py`: `wav_peaks()` + `MediaAssets.take_peaks()` (cached by take hash and mtime); added the missing `MediaAssets.clear()` that the storage cleaner already called.
   - Tests: new `tests/test_qt_clip_items.py` (10 tests). Full suite: 755 passed (macOS, offscreen).
-- **Next:** P2-2 move/trim with snapping and the snap chip, then P2-3 to P2-9.
+- **Completed (P2-2, branch `feat/p2-2-snapping`, stacked on P2-1):**
+  - New `src/ui_qt/timeline/snapping.py` (pure): targets are the playhead, 00:00, timeline end, markers, segment bounds (subtitle spans) and clip edges on every track except the dragged clip (and a dragged voice clip's linked subtitle); 8 px reach; a move snaps whichever edge is nearer.
+  - `src/ui_qt/timeline/view.py`: drags snap live (Snap toggle on, Alt off), showing the dashed snap guide, the chip `Snap · 00:46.00 (+1.00s)` and, for trims, the white edge line (`items.SnapGuideItem`, `SnapChipItem`, `TrimEdgeItem`). Esc cancels. One signal on release = one undo step.
+  - `src/ui_qt/editor_window.py`: removed the old 180 ms playhead-only snap; a refused move now puts the clip back (it used to stay where it was dropped).
+  - Tests: new `tests/test_qt_snapping.py` (12). Full suite: 767 passed.
+  - Known gap for P2-4: refused edits still show a modal `QMessageBox` with the model's English error text; P2-4's error toasts replace it.
+- **Next:** P2-3 Split/Delete/Ripple + Video clip inspector, then P2-4 to P2-9.
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

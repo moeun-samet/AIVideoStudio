@@ -1,11 +1,13 @@
 """
 The timeline lanes (plan 4.2, 4.3; T-Q5): a ruler over a QGraphicsView with one item per
-clip and the playhead. Read-only in P1-7: a click or drag on the ruler or the lanes moves the
-playhead (`seekRequested`), the toolbar slider and Ctrl/⌘+wheel zoom, a plain wheel scrolls,
-and Fit shows the whole timeline.
+clip and the playhead. A click or drag on the ruler or empty lanes moves the playhead
+(`seekRequested`), the toolbar slider and Ctrl/⌘+wheel zoom, a plain wheel scrolls, and Fit
+shows the whole timeline.
 
-The playhead is owned here until the player lands (P1-5); `set_playhead` is how the player
-will drive it.
+Dragging a video or voice clip moves it; dragging a video clip's edge trims it (P2-2). While
+dragging, the clip snaps to the targets in `snapping` (Snap on, Alt not held) and the snap
+guide and chip show where; a trim also shows the edge line. Esc cancels the drag. The edit is
+one signal, sent on release, so it becomes one undo step.
 """
 from typing import List, Optional
 
@@ -18,7 +20,7 @@ from src.core.timeline import Project
 from src.ui_qt.theme import fonts, tokens
 from src.ui_qt.theme.qss import qcolor
 from src.ui_qt.timeline import items as I
-from src.ui_qt.timeline import model, scale
+from src.ui_qt.timeline import model, scale, snapping
 from src.ui_qt.timeline.headers import TRACK_ROWS
 
 C = tokens.color
@@ -128,6 +130,9 @@ class TimelineView(QGraphicsView):
         self._drag_orig_x0 = 0.0
         self._drag_orig_x1 = 0.0
         self._moved_far = False
+        self._drag_span = (0, 0)            # the dragged clip's (start, end) in µs at the press
+        self._drag_us = 0                   # the new start (move) or edge (trim) in µs
+        self._drag_targets: list = []
 
     def _hit_clip(self, scene_pt: QPointF) -> Optional[I.ClipItem]:
         for it in reversed(self.area.clip_items):
@@ -177,25 +182,19 @@ class TimelineView(QGraphicsView):
                 self.area.select_clip(hit.kind, hit.clip_key)
                 r = hit.rect()
                 edge_pad = 7.0
+                mode = ""
                 if hit.kind == "video" and r.width() > 24 and abs(scene_pt.x() - r.left()) <= edge_pad:
-                    self._drag_mode = "trim_l"
-                    self._drag_item = hit
-                    self._drag_orig_x0, self._drag_orig_x1 = hit.x0, hit.x1
-                    self.setCursor(Qt.CursorShape.SizeHorCursor)
-                    e.accept()
-                    return
-                if hit.kind == "video" and r.width() > 24 and abs(scene_pt.x() - r.right()) <= edge_pad:
-                    self._drag_mode = "trim_r"
-                    self._drag_item = hit
-                    self._drag_orig_x0, self._drag_orig_x1 = hit.x0, hit.x1
-                    self.setCursor(Qt.CursorShape.SizeHorCursor)
-                    e.accept()
-                    return
-                if hit.kind in ("video", "voice"):
-                    self._drag_mode = "move"
-                    self._drag_item = hit
-                    self._drag_orig_x0, self._drag_orig_x1 = hit.x0, hit.x1
-                    self.area.seek_to_view_x(e.position().x())
+                    mode = "trim_l"
+                elif hit.kind == "video" and r.width() > 24 and abs(scene_pt.x() - r.right()) <= edge_pad:
+                    mode = "trim_r"
+                elif hit.kind in ("video", "voice"):
+                    mode = "move"
+                if mode:
+                    self._begin_drag(mode, hit)
+                    if mode == "move":
+                        self.area.seek_to_view_x(e.position().x())
+                    else:
+                        self.setCursor(Qt.CursorShape.SizeHorCursor)
                     e.accept()
                     return
             else:
@@ -217,19 +216,8 @@ class TimelineView(QGraphicsView):
             if abs(dx) > 4.0:
                 self._moved_far = True
             if self._moved_far:
-                if self._drag_mode == "move":
-                    nx0 = max(0.0, self._drag_orig_x0 + dx)
-                    w = self._drag_orig_x1 - self._drag_orig_x0
-                    self._drag_item.place(nx0, nx0 + w)
-                    self._drag_item.update()
-                elif self._drag_mode == "trim_l":
-                    nx0 = max(0.0, min(self._drag_orig_x1 - 12.0, self._drag_orig_x0 + dx))
-                    self._drag_item.place(nx0, self._drag_orig_x1)
-                    self._drag_item.update()
-                elif self._drag_mode == "trim_r":
-                    nx1 = max(self._drag_orig_x0 + 12.0, self._drag_orig_x1 + dx)
-                    self._drag_item.place(self._drag_orig_x0, nx1)
-                    self._drag_item.update()
+                use_snap = self.area.snap_enabled and not (e.modifiers() & Qt.KeyboardModifier.AltModifier)
+                self._drag_to(dx, use_snap)
             return
         # Hover cursor feedback for trim handles on video clips
         if not self.area.model.empty:
@@ -249,29 +237,84 @@ class TimelineView(QGraphicsView):
             self.area.scrubEnded.emit(self.area.playhead_us)
             return super().mouseReleaseEvent(e)
         if self._drag_mode in ("move", "trim_l", "trim_r") and self._drag_item is not None:
-            mode = self._drag_mode
-            item = self._drag_item
-            moved = self._moved_far
-            self._drag_mode = ""
-            self._drag_item = None
-            self._moved_far = False
-            self.setCursor(Qt.CursorShape.ArrowCursor)
-            if moved:
-                if mode == "move":
-                    new_start_us = scale.us_for(item.x0, self.area.pps)
-                    self.area.clipMoved.emit(item.kind, item.clip_key, max(0, new_start_us))
-                elif mode == "trim_l":
-                    delta_us = scale.us_for(item.x0, self.area.pps) - scale.us_for(self._drag_orig_x0, self.area.pps)
-                    self.area.videoTrimmed.emit(item.clip_key, "in", delta_us)
-                elif mode == "trim_r":
-                    delta_us = scale.us_for(item.x1, self.area.pps) - scale.us_for(self._drag_orig_x1, self.area.pps)
-                    self.area.videoTrimmed.emit(item.clip_key, "out", delta_us)
-            else:
+            mode, item, moved = self._drag_mode, self._drag_item, self._moved_far
+            self._end_drag()
+            a, b = self._drag_span
+            if moved and mode == "move" and self._drag_us != a:
+                self.area.clipMoved.emit(item.kind, item.clip_key, self._drag_us)
+            elif moved and mode == "trim_l" and self._drag_us != a:
+                self.area.videoTrimmed.emit(item.clip_key, "in", self._drag_us - a)
+            elif moved and mode == "trim_r" and self._drag_us != b:
+                self.area.videoTrimmed.emit(item.clip_key, "out", self._drag_us - b)
+            elif not moved:
                 self.area.scrubEnded.emit(self.area.playhead_us)
+            else:
+                self.area.relayout_items()          # dropped where it started: no edit
             return
         super().mouseReleaseEvent(e)
 
+    # ------------------------------------------------------------------ drags (P2-2)
+    def _begin_drag(self, mode: str, item: I.ClipItem) -> None:
+        self._drag_mode, self._drag_item = mode, item
+        self._drag_orig_x0, self._drag_orig_x1 = item.x0, item.x1
+        self._drag_span = tuple(int(v) for v in item.span)
+        self._drag_us = self._drag_span[0] if mode != "trim_r" else self._drag_span[1]
+        self._moved_far = False
+        a = self.area
+        self._drag_targets = snapping.targets(a.model, a.playhead_us, a.markers, exclude=(item.kind, item.clip_key))
+
+    def _drag_to(self, dx_px: float, use_snap: bool) -> None:
+        """Place the dragged clip for a mouse offset of dx_px, snapping when asked."""
+        a = self.area
+        item, mode = self._drag_item, self._drag_mode
+        start, end = self._drag_span
+        d_us = scale.us_for(dx_px, a.pps) if dx_px >= 0 else -scale.us_for(-dx_px, a.pps)
+        within = snapping.threshold_us(a.pps) if use_snap else -1
+        min_len = max(scale.us_for(12, a.pps), 1)
+        if mode == "move":
+            res = snapping.snap_move(start + d_us, end - start, self._drag_targets, within)
+            self._drag_us = res.value_us
+            item.place(scale.x_for(res.value_us, a.pps), scale.x_for(res.value_us + end - start, a.pps))
+            delta = res.value_us - start
+            edge_x = None
+        elif mode == "trim_l":
+            cand = max(0, min(end - min_len, start + d_us))
+            res = snapping.snap_edge(cand, self._drag_targets, within)
+            if not (0 <= res.value_us <= end - min_len):
+                res = snapping.SnapResult(cand, None)
+            self._drag_us = res.value_us
+            item.place(scale.x_for(res.value_us, a.pps), self._drag_orig_x1)
+            delta, edge_x = res.value_us - start, scale.x_for(res.value_us, a.pps)
+        else:
+            cand = max(start + min_len, end + d_us)
+            res = snapping.snap_edge(cand, self._drag_targets, within)
+            if res.value_us < start + min_len:
+                res = snapping.SnapResult(cand, None)
+            self._drag_us = res.value_us
+            item.place(self._drag_orig_x0, scale.x_for(res.value_us, a.pps))
+            delta, edge_x = res.value_us - end, scale.x_for(res.value_us, a.pps)
+        item.update()
+        a.show_snap(res.target.us if res.target else None, delta, edge_x)
+
+    def _end_drag(self) -> None:
+        self._drag_mode = ""
+        self._drag_item = None
+        self._moved_far = False
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.area.show_snap(None, 0, None)
+
+    def cancel_drag(self) -> bool:
+        """Esc: put the clip back and make no edit."""
+        if self._drag_item is None:
+            return False
+        self._end_drag()
+        self.area.relayout_items()
+        return True
+
     def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key.Key_Escape and self.cancel_drag():
+            e.accept()
+            return
         if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not self.area.model.empty:
             self.area.deleteSelectedRequested.emit()
             e.accept()
@@ -314,6 +357,8 @@ class TimelineArea(QWidget):
         self.takes: dict = {}
         self.project: Optional[Project] = None
         self.voice_progress: dict = {}  # {segment id: 0..1} while its voice is being made
+        self.markers: List[int] = []     # marker times (µs), snap targets
+        self.snap_enabled = True
         self._orig_muted = False
         self.selected_kind = ""
         self.selected_id = ""
@@ -329,6 +374,11 @@ class TimelineArea(QWidget):
         lay.addWidget(self.view, 1)
         self.playhead = I.PlayheadLine(TRACKS_H)
         self.view.scene().addItem(self.playhead)
+        self.snap_guide = I.SnapGuideItem(TRACKS_H)
+        self.snap_chip = I.SnapChipItem()
+        self.trim_edge = I.TrimEdgeItem(TRACKS_H)
+        for it in (self.snap_guide, self.snap_chip, self.trim_edge):
+            self.view.scene().addItem(it)
         self.clip_items: List[I.ClipItem] = []
         self.view.horizontalScrollBar().valueChanged.connect(lambda _v: self.ruler.update())
         self.setMinimumWidth(200)
@@ -365,6 +415,7 @@ class TimelineArea(QWidget):
         self.model = model.build(p, self.voice_progress)
         self.media = {m.id: m for m in p.media} if p is not None else {}
         self.takes = dict(p.takes) if p is not None else {}
+        self.markers = sorted(m.t_us for m in p.timeline.markers) if p is not None else []
         self._orig_muted = bool(p.timeline.track("orig_audio").muted) if p is not None else False
         if self.model.empty:
             self._fitted_once = False
@@ -446,6 +497,27 @@ class TimelineArea(QWidget):
         self.playhead.setPos(int(scale.x_for(self.playhead_us, self.pps)), 0)
         self.ruler.update()
         self.view.viewport().update()
+
+    def relayout_items(self) -> None:
+        """Put every clip back where the model says (after a cancelled or no-op drag)."""
+        self._relayout()
+
+    def show_snap(self, target_us: Optional[int], delta_us: int, trim_x: Optional[float]) -> None:
+        """The snap guide and chip at target_us (hidden when None) and the trim edge line at
+        scene x trim_x (hidden when None)."""
+        if target_us is None:
+            self.snap_guide.setVisible(False)
+            self.snap_chip.setVisible(False)
+        else:
+            x = int(round(scale.x_for(target_us, self.pps)))
+            self.snap_guide.setPos(x, 0)
+            self.snap_chip.set_text(snapping.chip_text(target_us), snapping.delta_text(delta_us))
+            self.snap_chip.setPos(x, 0)
+            self.snap_guide.setVisible(True)
+            self.snap_chip.setVisible(True)
+        self.trim_edge.setVisible(trim_x is not None)
+        if trim_x is not None:
+            self.trim_edge.setPos(int(round(trim_x)), 0)
 
     # ------------------------------------------------------------------ zoom
     def set_zoom(self, pps: float, anchor_view_x: Optional[float] = None) -> None:

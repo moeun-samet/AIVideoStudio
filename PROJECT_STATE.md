@@ -68,6 +68,28 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P4-5 WYSIWYG golden (T-S5) and Edge word-timing spike (Q11)
+- **Completed (P4-5, branch `feat/p4-5-wysiwyg-golden`, stacked on P4-4):**
+  - New `tests/test_wysiwyg_golden.py` (T-S5), run for every preset:
+    - The project ASS is rendered by libmpv through `PlayerController.configure_subtitles` / `set_subtitles` (`screenshot-to-file ... subtitles`) and by FFmpeg's `ass` filter with the export fonts dir, complex shaping and the export path escaping.
+    - Source: a flat grey 1280x720 clip.
+    - The test asserts:
+      - Both frames show the subtitle.
+      - Luma SSIM over the padded subtitle box is at least 0.98 (local scores: 0.985 karaoke to 0.9999).
+      - The average colour in the box drifts by at most 6 per channel.
+    - Luma, not RGB, because the export blends onto 4:2:0 and softens colour edges; whole-frame SSIM let a missing subtitle pass.
+    - A guard test checks that a frame without the subtitle fails.
+  - `editor_window._prepare_export_fonts_dir(out_dir=None)`: optional target folder so tests don't write to the app cache.
+  - `docs/editor-redesign/SPIKES.md` Q11 (edge-tts 7.4.2, generic sample text):
+    - Edge reports boundaries only at spaces, so plain Khmer gives phrase timing.
+    - Joining words with U+200B gives per-word timing but makes the reading about 7 % longer.
+    - Sreymom with WordBoundary often dropped connections.
+    - Decision: word-level karaoke stays deferred. Phrase offsets could later replace the character-count split in `Cue.word_spans`.
+- **Files:** `tests/test_wysiwyg_golden.py`, `src/ui_qt/editor_window.py`, `docs/editor-redesign/SPIKES.md`.
+- **Tests:** `tests/test_wysiwyg_golden.py` 6 passed (5 presets plus the guard).
+- **Phase 4 status:** P4-1..P4-5 done (PRs #56–#60).
+- **Next:** Phase 5 (plan 7.8, export compiler and polish).
+
 ### 2026-12-20 — P4-4 subtitle link and unlink, SRT import and export (editor-06b)
 - **Completed (P4-4, branch `feat/p4-4-subtitle-link-srt`, stacked on P4-3):**
   - `timeline.py` ops:

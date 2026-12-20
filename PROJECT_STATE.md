@@ -81,7 +81,13 @@ python build_exe.py
   - `src/ui_qt/editor_window.py`: removed the old 180 ms playhead-only snap; a refused move now puts the clip back (it used to stay where it was dropped).
   - Tests: new `tests/test_qt_snapping.py` (12). Full suite: 767 passed.
   - Known gap for P2-4: refused edits still show a modal `QMessageBox` with the model's English error text; P2-4's error toasts replace it.
-- **Next:** P2-3 Split/Delete/Ripple + Video clip inspector, then P2-4 to P2-9.
+- **Completed (P2-3, branch `feat/p2-3-video-inspector`, stacked on P2-2):**
+  - **User decision (2026-12-20):** the right inspector column (320 px) shows only while a clip is selected and hides otherwise (develop had hidden it for a wide preview). Voice/subtitle selections get the Segment inspector in Phase 3; until then they leave it hidden.
+  - New `src/ui_qt/inspector/video_clip.py` (`VideoClipInspector`, editor-04): title "Video clip B", thumbnail strip from the sprite, In/Out source timecodes (Enter applies, Esc/bad input revert, refused trims show the real values), duration, original-audio volume slider (coalesced into one undo step) + Duck, Split (enabled only with the playhead inside the clip) and Delete. Locked video track disables the clip edits.
+  - `src/core/timeline.py`: `set_orig_duck()`. `editor_window.py`: `_sync_inspector` / `_set_inspector_visible` (inspector takes its width from the preview), wiring. Timeline: Esc with no drag clears the selection.
+  - Orphaned voice clips (their video moment was cut out) are flagged with a dashed amber outline and a tooltip (`VoiceView.orphaned`).
+  - Tests: new `tests/test_qt_video_inspector.py` (10). Full suite: 777 passed.
+- **Next:** P2-4 undo toasts, autosave, recovery dialog (and error toasts replacing the modal `QMessageBox` for refused edits), then P2-5 to P2-9.
 
 ### 2026-12-13 — Universal Prompt + Explicit Timestamp Engine, Handoff Docs & `main` Merge
 - **Completed:**

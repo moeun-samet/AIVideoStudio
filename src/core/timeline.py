@@ -1275,6 +1275,17 @@ def set_orig_audio(p: Project, muted: Optional[bool] = None, gain: Optional[floa
     return check(q)
 
 
+def set_orig_duck(p: Project, enabled: bool) -> Project:
+    """Turn ducking of the original audio under the narration on or off; the other duck
+    settings (threshold, ratio, attack, release) are kept."""
+    q = p.copy()
+    track = q.timeline.track("orig_audio")
+    duck = dict(track.duck or _default_duck())
+    duck["enabled"] = bool(enabled)
+    track.duck = duck
+    return check(q)
+
+
 def set_track_flags(
     p: Project,
     track_id: str,

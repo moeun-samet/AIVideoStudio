@@ -311,6 +311,9 @@ class TimelineArea(QWidget):
         self.model = model.build(None)
         self.assets = None              # media_assets.MediaAssets: thumbnails and waveforms
         self.media: dict = {}
+        self.takes: dict = {}
+        self.project: Optional[Project] = None
+        self.voice_progress: dict = {}  # {segment id: 0..1} while its voice is being made
         self._orig_muted = False
         self.selected_kind = ""
         self.selected_id = ""
@@ -358,8 +361,10 @@ class TimelineArea(QWidget):
     # ------------------------------------------------------------------ content
     def set_project(self, p: Optional[Project]) -> None:
         was_empty = self.model.empty
-        self.model = model.build(p)
+        self.project = p
+        self.model = model.build(p, self.voice_progress)
         self.media = {m.id: m for m in p.media} if p is not None else {}
+        self.takes = dict(p.takes) if p is not None else {}
         self._orig_muted = bool(p.timeline.track("orig_audio").muted) if p is not None else False
         if self.model.empty:
             self._fitted_once = False
@@ -369,6 +374,13 @@ class TimelineArea(QWidget):
             self.zoomChanged.emit(self.pps)
         self.playhead_us = min(self.playhead_us, max(0, self.model.length_us))
         self._rebuild()
+
+    def set_voice_progress(self, progress: Optional[dict]) -> None:
+        """Segments whose voice is being made, {segment id: 0..1} (the job queue, Phase 3)."""
+        self.voice_progress = dict(progress or {})
+        if self.project is not None:
+            self.model = model.build(self.project, self.voice_progress)
+            self._rebuild()
 
     def _rebuild(self) -> None:
         scene = self.view.scene()
@@ -385,7 +397,8 @@ class TimelineArea(QWidget):
             it.kind, it.clip_key = "sub", s.segment
             it.selected_flag = (self.selected_kind == "sub" and self.selected_id == s.segment)
         for v in m.voice:
-            it = self._add(I.VoiceClipItem(vy, vh, v), v.start_us, v.end_us)
+            peaks = self.assets.take_peaks(v.take, self.takes.get(v.take)) if self.assets is not None else None
+            it = self._add(I.VoiceClipItem(vy, vh, v, peaks=peaks), v.start_us, v.end_us)
             it.kind, it.clip_key = "voice", v.clip_id
             it.selected_flag = (self.selected_kind == "voice" and self.selected_id == v.clip_id)
             if v.tail_end_us is not None:

@@ -3,8 +3,9 @@ What the timeline draws, computed from the project alone (no Qt), so it can be t
 without a display. Voice clips are placed by the narration planner, the same one the mix
 uses, so a clip on screen covers exactly the audio that will be heard.
 
-Statuses follow plan 3.4 (`segment_status`) plus `overflow` from the layout. `generating`
-needs the job queue (Phase 3).
+Statuses follow plan 3.4 (`segment_status`) plus `overflow` from the layout and
+`generating` from the job queue: `build(p, progress=...)` takes {segment id: 0..1} for the
+segments whose voice is being made (the queue arrives in Phase 3).
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -15,6 +16,7 @@ from src.core.timeline import Project, timeline_length
 from src.services import narration_mixer
 
 OVERFLOW = "overflow"
+GENERATING = "generating"
 DRAFT_SPAN_US = 2_000_000          # a draft clip with no subtitle span to borrow
 
 STATUS_TEXT = {
@@ -23,6 +25,10 @@ STATUS_TEXT = {
     ss.ERROR: "បរាជ័យ · សាកម្តងទៀត",
     OVERFLOW: "លើសពេល",
 }
+
+
+def generating_label(progress: float) -> str:
+    return f"កំពុងផលិត {round(max(0.0, min(1.0, progress)) * 100)}%"
 
 
 @dataclass(frozen=True)
@@ -35,6 +41,11 @@ class VoiceView:
     status: str                 # draft | ready | stale | error | overflow
     label: str                  # "6.4s" when ready, else the status text
     tail_end_us: Optional[int] = None   # overflow: striped tail [end_us, tail_end_us)
+    take: Optional[str] = None          # take hash whose waveform the clip draws
+    trim_in_us: int = 0                 # take time at audio_start_us
+    tempo: float = 1.0                  # take seconds per timeline second
+    audio_start_us: Optional[int] = None  # where the take is heard; None: not placed
+    progress: Optional[float] = None    # generating: 0..1
 
 
 @dataclass(frozen=True)
@@ -103,7 +114,8 @@ def project_fps(p: Project) -> Tuple[int, int]:
     return 30, 1
 
 
-def build(p: Optional[Project]) -> TimelineModel:
+def build(p: Optional[Project], progress: Optional[Dict[str, float]] = None) -> TimelineModel:
+    progress = progress or {}
     if p is None:
         return TimelineModel(0, (), (), (), (), "", (30, 1))
     length = timeline_length(p)
@@ -124,8 +136,10 @@ def build(p: Optional[Project]) -> TimelineModel:
             status = ss.DRAFT
         pl = placed.get(c.id)
         tail = None
+        audio_start, tempo = None, 1.0
         if pl is not None and pl.placed:
             start, end = pl.start_us, pl.end_us
+            audio_start, tempo = start, pl.tempo
             if pl.overflow > 0 and status == ss.READY:
                 status = OVERFLOW
                 tail, end = end, max(start, end - pl.overflow_us)
@@ -135,8 +149,17 @@ def build(p: Optional[Project]) -> TimelineModel:
             s0, s1 = sub_span.get(c.segment, (c.start_us, c.start_us + DRAFT_SPAN_US))
             end = c.start_us + max(s1 - s0, 1)
             dur = 0
-        label = seconds_label(dur) if status == ss.READY else STATUS_TEXT.get(status, "")
-        voices.append(VoiceView(c.id, c.segment, numbers.get(c.segment, 0), start, end, status, label, tail))
+        frac = progress.get(c.segment)
+        if frac is not None:
+            status, tail = GENERATING, None       # the old audio and its overflow no longer apply
+            end = max(end, start + 1)
+            label = generating_label(frac)
+        else:
+            label = seconds_label(dur) if status == ss.READY else STATUS_TEXT.get(status, "")
+        voices.append(VoiceView(c.id, c.segment, numbers.get(c.segment, 0), start, end, status, label, tail,
+                                take=c.take if status in (ss.READY, ss.STALE, OVERFLOW) else None,
+                                trim_in_us=c.trim_in_us, tempo=tempo, audio_start_us=audio_start,
+                                progress=None if frac is None else max(0.0, min(1.0, float(frac)))))
 
     vids = []
     for i, c in enumerate(sorted(p.timeline.video.clips, key=lambda c: c.start_us)):

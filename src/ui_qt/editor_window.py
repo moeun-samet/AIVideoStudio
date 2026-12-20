@@ -25,6 +25,7 @@ from src.ui_qt.document import NEW_TITLE, VIDEO_EXTENSIONS, EditorDocument
 from src.ui_qt.indexing import IndexController
 from src.ui_qt.media_assets import MediaAssets
 from src.ui_qt.inspector.project import ProjectInspector
+from src.ui_qt.inspector.multi import MultiInspector
 from src.ui_qt.inspector.video_clip import VideoClipInspector
 from src.ui_qt.panels.ai import AiPanel
 from src.ui_qt.panels.base import PlaceholderPanel
@@ -288,6 +289,9 @@ class EditorWindow(QMainWindow):
         self.inspector_stack.addWidget(self.project_inspector)
         self.video_inspector = VideoClipInspector()
         self.inspector_stack.addWidget(self.video_inspector)
+        self.multi_inspector = MultiInspector()
+        self.inspector_stack.addWidget(self.multi_inspector)
+        self._clipboard: Optional[Dict[str, Any]] = None       # Copy / Paste of timeline clips
         self.h_split.addWidget(self.inspector_stack)
         # The inspector shows only while something is selected on the timeline, so the
         # preview stays wide otherwise (user decision 2026-12-20; see _sync_inspector)
@@ -406,6 +410,12 @@ class EditorWindow(QMainWindow):
         vi.duckToggled.connect(lambda on: self.doc.do(timeline.set_orig_duck, on, label="Duck សំឡេងដើម (Duck)"))
         vi.splitRequested.connect(lambda _cid: self._on_timeline_tool("split"))
         vi.deleteRequested.connect(self._delete_video_clip)
+        mi = self.multi_inspector
+        mi.voiceChosen.connect(lambda v: self._set_selected_segments(voice=v, label="សំឡេង (Voice)"))
+        mi.speedChanged.connect(lambda x: self._set_selected_segments(speed=x, label="ល្បឿន (Speed)",
+                                                                       coalesce="multi.speed"))
+        mi.policyChosen.connect(lambda v: self._set_selected_segments(timing_policy=v, label="ពេលវេលា (Timing)"))
+        mi.deleteRequested.connect(lambda: self._delete_selection(False))
         self.timeline.lanes.clipMoved.connect(self._on_timeline_clip_moved)
         self.timeline.lanes.videoTrimmed.connect(self._on_timeline_video_trimmed)
         self.timeline.lanes.deleteSelectedRequested.connect(lambda: self._on_timeline_tool("delete"))
@@ -592,6 +602,8 @@ class EditorWindow(QMainWindow):
         sc.on("delete", lambda _k: self.timeline.lanes.selected_kind and self._on_timeline_tool("delete"))
         sc.on("ripple_delete", lambda _k: self.timeline.lanes.selected_kind and self._on_timeline_tool("ripple"))
         sc.on("marker", lambda _k: self._toggle_marker())
+        sc.on("copy", lambda _k: self._copy_selection())
+        sc.on("paste", lambda _k: self._paste())
         sc.on("in_out", lambda k: self._set_in_out(k))
         sc.on("zoom", lambda k: self.timeline.lanes.zoom_by(-2 if k == "-" else 2))
         sc.on("fit", lambda _k: self.timeline.lanes.fit())
@@ -1122,6 +1134,12 @@ class EditorWindow(QMainWindow):
         lanes = self.timeline.lanes
         p = self.doc.project
         shown = False
+        if len(lanes.selection) >= 2:
+            shown = self.multi_inspector.update_selection(p, lanes.selection)
+            if shown:
+                self.inspector_stack.setCurrentWidget(self.multi_inspector)
+            self._set_inspector_visible(shown)
+            return
         if lanes.selected_kind == "video" and lanes.selected_id:
             media = None
             try:
@@ -1168,6 +1186,47 @@ class EditorWindow(QMainWindow):
         label = "កាត់ក្បាលវីដេអូ (Trim In)" if src_in_us is not None else "កាត់ចុងវីដេអូ (Trim Out)"
         if not self.doc.do(timeline.trim_video, clip_id, src_in_us=src_in_us, src_out_us=src_out_us, label=label):
             self._sync_inspector()             # refused: show the clip's real values again
+
+    # selections, copy and paste (P2-5b) ---------------------------------------------
+    def _set_selected_segments(self, label: str, coalesce: Optional[str] = None, **fields) -> None:
+        ids = list(self.multi_inspector.segment_ids)
+        if ids:
+            key = (coalesce, tuple(ids)) if coalesce else None
+            self.doc.do(timeline.set_segments, ids, label=label, coalesce_key=key, **fields)
+
+    def _delete_selection(self, ripple: bool) -> None:
+        sel = list(self.timeline.lanes.selection)
+        n = len(timeline.selection_video(self.doc.project, sel)) + len(timeline.selection_segments(self.doc.project, sel))
+        label = "លុប និងបង្រួមចន្លោះ (Ripple Delete)" if ripple else "លុប (Delete)"
+        if self.doc.do(timeline.delete_selection, sel, ripple=ripple, label=label):
+            self.timeline.lanes.select_clip("", "")
+            self._toast_undo(f"បានលុប {n} (Ripple Delete)" if ripple else f"បានលុប {n} (Delete)")
+
+    def _copy_selection(self) -> None:
+        sel = list(self.timeline.lanes.selection)
+        if not sel:
+            return
+        try:
+            self._clipboard = timeline.copy_payload(self.doc.project, sel)
+        except timeline.TimelineError:
+            return
+        n = len(self._clipboard["items"])
+        self.timeline.toolbar.set_status(f"បានចម្លង {n} (Copy)")
+
+    def _paste(self) -> None:
+        """Paste at the playhead, keeping the copied clips' spacing; the pasted clips become
+        the selection."""
+        if not self._clipboard or not self.doc.has_media:
+            return
+        got = {}
+
+        def apply(p):
+            q, pasted = timeline.paste(p, self._clipboard, self.timeline.lanes.playhead_us)
+            got["sel"] = pasted
+            return q
+        if self.doc.do(apply, label="បិទភ្ជាប់ (Paste)"):
+            self.timeline.lanes.set_selection(got.get("sel", []))
+            self._toast_undo(f"បានបិទភ្ជាប់ {len(got.get('sel', []))} (Paste)")
 
     def _delete_video_clip(self, clip_id: str) -> None:
         if self.doc.do(timeline.delete_video_clip, clip_id, ripple=False, label="លុបឃ្លីបវីដេអូ (Delete)"):
@@ -1266,6 +1325,9 @@ class EditorWindow(QMainWindow):
             ok = self.doc.do(timeline.insert_gap, t_us, 1_000_000, label="បន្ថែមចន្លោះខ្មៅ (Insert 1s Gap)")
             if ok:
                 self.timeline.toolbar.set_status("បានបន្ថែមចន្លោះខ្មៅ 1 វិនាទី")
+            return
+        if tool in ("delete", "ripple") and len(self.timeline.lanes.selection) >= 2:
+            self._delete_selection(tool == "ripple")
             return
         if tool in ("delete", "ripple"):
             # Respect whatever the user selected on the Timeline (Original Audio, Voice, Sub, or Video!)

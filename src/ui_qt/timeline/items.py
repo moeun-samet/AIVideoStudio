@@ -487,6 +487,31 @@ class MarkerLineItem(QGraphicsItem):
         painter.fillRect(QRectF(0, 0, 1, self.h), qcolor("accent"))
 
 
+class MarqueeItem(QGraphicsItem):
+    """The rubber band of a marquee selection: 1 px accent border over accent at 12%."""
+
+    def __init__(self):
+        super().__init__()
+        self.r = QRectF()
+        self.setZValue(120)
+        self.setVisible(False)
+
+    def set_rect(self, r: QRectF) -> None:
+        self.prepareGeometryChange()
+        self.r = QRectF(r).normalized()
+
+    def boundingRect(self) -> QRectF:
+        return self.r.adjusted(-1, -1, 1, 1)
+
+    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+        fill = qcolor("accent")
+        fill.setAlphaF(0.12)
+        painter.fillRect(self.r, fill)
+        painter.setPen(QPen(qcolor("accent"), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(self.r.adjusted(0.5, 0.5, -0.5, -0.5))
+
+
 class SnapGuideItem(QGraphicsItem):
     """Dashed 1 px accent.link line through the tracks where a drag snapped (editor-04)."""
 

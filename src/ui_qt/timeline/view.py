@@ -4,7 +4,10 @@ clip and the playhead. A click or drag on the ruler or empty lanes moves the pla
 (`seekRequested`), the toolbar slider and Ctrl/⌘+wheel zoom, a plain wheel scrolls, and Fit
 shows the whole timeline.
 
-Dragging a video or voice clip moves it; dragging a video clip's edge trims it (P2-2). While
+Dragging a video or voice clip moves it; dragging a video clip's edge trims it (P2-2).
+Shift or Ctrl/⌘ + click adds or removes a clip from the selection, and a drag that starts on
+empty lanes draws a marquee that selects the clips it touches (P2-5b); a plain click there
+still moves the playhead. While
 dragging, the clip snaps to the targets in `snapping` (Snap on, Alt not held) and the snap
 guide and chip show where; a trim also shows the edge line. Esc cancels the drag. The edit is
 one signal, sent on release, so it becomes one undo step.
@@ -167,6 +170,9 @@ class TimelineView(QGraphicsView):
         self._drag_span = (0, 0)            # the dragged clip's (start, end) in µs at the press
         self._drag_us = 0                   # the new start (move) or edge (trim) in µs
         self._drag_targets: list = []
+        self._collapse_to = None            # (kind, key) to keep alone if the press ends as a click
+        self._marquee_origin = QPointF()
+        self._marquee_base: list = []
 
     def _hit_clip(self, scene_pt: QPointF) -> Optional[I.ClipItem]:
         for it in reversed(self.area.clip_items):
@@ -212,8 +218,20 @@ class TimelineView(QGraphicsView):
         if e.button() == Qt.MouseButton.LeftButton:
             self._drag_start_x = scene_pt.x()
             self._moved_far = False
+            self._collapse_to = None
+            mods = e.modifiers()
+            extend = bool(mods & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier
+                                  | Qt.KeyboardModifier.MetaModifier))
+            if hit is not None and extend and hit.kind != "orig_audio":
+                self.area.toggle_selected(hit.kind, hit.clip_key)
+                e.accept()
+                return
             if hit is not None:
-                self.area.select_clip(hit.kind, hit.clip_key)
+                key = (hit.kind, hit.clip_key)
+                if key in self.area.selection and len(self.area.selection) > 1:
+                    self._collapse_to = key          # a click (no drag) keeps only this one
+                else:
+                    self.area.select_clip(hit.kind, hit.clip_key)
                 r = hit.rect()
                 edge_pad = 7.0
                 mode = ""
@@ -231,8 +249,20 @@ class TimelineView(QGraphicsView):
                         self.setCursor(Qt.CursorShape.SizeHorCursor)
                     e.accept()
                     return
+                if self._collapse_to is not None:
+                    self.area.select_clip(*self._collapse_to)
+                    self._collapse_to = None
             else:
-                self.area.select_clip("", "")
+                # empty lanes: the click seeks; a drag from here draws a marquee
+                self._marquee_origin = scene_pt
+                self._marquee_base = list(self.area.selection) if extend else []
+                if not extend:
+                    self.area.select_clip("", "")
+                self._drag_mode = "marquee"
+                self.dragging = True                 # a quick seek now, the exact one on release
+                self.area.seek_to_view_x(e.position().x())
+                e.accept()
+                return
             self._drag_mode = "scrub"
             self.dragging = True
             self.area.seek_to_view_x(e.position().x())
@@ -242,6 +272,16 @@ class TimelineView(QGraphicsView):
 
     def mouseMoveEvent(self, e) -> None:
         scene_pt = self.mapToScene(e.position().toPoint())
+        if self._drag_mode == "marquee":
+            o = self._marquee_origin
+            if not self._moved_far and (abs(scene_pt.x() - o.x()) > 4 or abs(scene_pt.y() - o.y()) > 4):
+                self._moved_far = True
+            if self._moved_far:
+                r = QRectF(o, scene_pt).normalized()
+                self.area.marquee.set_rect(r)
+                self.area.marquee.setVisible(True)
+                self.area.set_selection(self._marquee_base + self.area.keys_in(r))
+            return
         if self._drag_mode == "scrub" and self.dragging:
             self.area.seek_to_view_x(e.position().x())
             return
@@ -265,6 +305,13 @@ class TimelineView(QGraphicsView):
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e) -> None:
+        if self._drag_mode == "marquee":
+            self._drag_mode = ""
+            self.dragging = False
+            self._moved_far = False
+            self.area.marquee.setVisible(False)
+            self.area.scrubEnded.emit(self.area.playhead_us)     # exact frame where the press seeked
+            return super().mouseReleaseEvent(e)
         if self._drag_mode == "scrub" and self.dragging:
             self.dragging = False
             self._drag_mode = ""
@@ -281,6 +328,8 @@ class TimelineView(QGraphicsView):
             elif moved and mode == "trim_r" and self._drag_us != b:
                 self.area.videoTrimmed.emit(item.clip_key, "out", self._drag_us - b)
             elif not moved:
+                if self._collapse_to is not None:
+                    self.area.select_clip(*self._collapse_to)
                 self.area.scrubEnded.emit(self.area.playhead_us)
             else:
                 self.area.relayout_items()          # dropped where it started: no edit
@@ -401,6 +450,7 @@ class TimelineArea(QWidget):
         self._orig_muted = False
         self.selected_kind = ""
         self.selected_id = ""
+        self.selection: list = []
         self.pps = scale.pps_for_slider(40)
         self.playhead_us = 0
         self._fitted_once = False
@@ -416,19 +466,51 @@ class TimelineArea(QWidget):
         self.snap_guide = I.SnapGuideItem(TRACKS_H)
         self.snap_chip = I.SnapChipItem()
         self.trim_edge = I.TrimEdgeItem(TRACKS_H)
-        for it in (self.snap_guide, self.snap_chip, self.trim_edge):
+        self.marquee = I.MarqueeItem()
+        for it in (self.snap_guide, self.snap_chip, self.trim_edge, self.marquee):
             self.view.scene().addItem(it)
         self.clip_items: List[I.ClipItem] = []
         self.view.horizontalScrollBar().valueChanged.connect(lambda _v: self.ruler.update())
         self.setMinimumWidth(200)
 
+    # ------------------------------------------------------------------ selection
+    # `selection` lists (kind, key) in the order chosen; the last one is the primary, also
+    # kept as selected_kind / selected_id. selectionChanged carries the primary.
     def select_clip(self, kind: str, clip_key: str) -> None:
-        self.selected_kind = kind
-        self.selected_id = clip_key
+        self.set_selection([(kind, clip_key)] if kind else [])
+
+    def set_selection(self, keys) -> None:
+        out = []
+        for k in keys:
+            k = (str(k[0]), str(k[1]))
+            if k[0] and k not in out:
+                out.append(k)
+        self.selection = out
+        self.selected_kind, self.selected_id = out[-1] if out else ("", "")
+        chosen = set(out)
         for it in self.clip_items:
-            it.selected_flag = bool(kind and it.kind == kind and it.clip_key == clip_key)
-            it.update()
-        self.selectionChanged.emit(kind, clip_key)
+            flag = (it.kind, it.clip_key) in chosen
+            if flag != it.selected_flag:
+                it.selected_flag = flag
+                it.update()
+        self.selectionChanged.emit(self.selected_kind, self.selected_id)
+
+    def toggle_selected(self, kind: str, clip_key: str) -> None:
+        key = (kind, clip_key)
+        if key in self.selection:
+            self.set_selection([k for k in self.selection if k != key])
+        else:
+            self.set_selection(self.selection + [key])
+
+    def keys_in(self, scene_rect: QRectF):
+        """(kind, key) of the clips a marquee touches (the original-audio lane is not a clip)."""
+        out = []
+        for it in self.clip_items:
+            if isinstance(it, (I.OverflowTailItem, I.OrigAudioItem)) or not it.kind:
+                continue
+            if it.rect().intersects(scene_rect):
+                out.append((it.kind, it.clip_key))
+        return out
 
     # ------------------------------------------------------------------ coordinates
     @property
@@ -487,6 +569,13 @@ class TimelineArea(QWidget):
                 scene.addItem(line)
                 self.marker_items.append(line)
         m = self.model
+        # forget selected clips that no longer exist (deleted, undone); no signal: the editor
+        # re-reads the selection after every change
+        present = ({("sub", x.segment) for x in m.sub} | {("voice", x.clip_id) for x in m.voice}
+                   | {("video", x.clip_id) for x in m.video} | ({("orig_audio", "orig_audio")} if m.orig else set()))
+        self.selection = [k for k in self.selection if k in present]
+        self.selected_kind, self.selected_id = self.selection[-1] if self.selection else ("", "")
+        chosen = set(self.selection)
         sy, sh = ROWS["sub"]
         vy, vh = ROWS["voice"]
         dy, dh = ROWS["video"]
@@ -494,18 +583,18 @@ class TimelineArea(QWidget):
         for s in m.sub:
             it = self._add(I.SubClipItem(sy, sh, s), s.start_us, s.end_us)
             it.kind, it.clip_key = "sub", s.segment
-            it.selected_flag = (self.selected_kind == "sub" and self.selected_id == s.segment)
+            it.selected_flag = ("sub", s.segment) in chosen
         for v in m.voice:
             peaks = self.assets.take_peaks(v.take, self.takes.get(v.take)) if self.assets is not None else None
             it = self._add(I.VoiceClipItem(vy, vh, v, peaks=peaks), v.start_us, v.end_us)
             it.kind, it.clip_key = "voice", v.clip_id
-            it.selected_flag = (self.selected_kind == "voice" and self.selected_id == v.clip_id)
+            it.selected_flag = ("voice", v.clip_id) in chosen
             if v.tail_end_us is not None:
                 self._add(I.OverflowTailItem(vy, vh, v), v.end_us, v.tail_end_us).setZValue(1)
         for i, c in enumerate(m.video):
             item = self._add(I.VideoClipItem(dy, dh, c, sprite=self._asset("sprite", c.media)), c.start_us, c.end_us)
             item.kind, item.clip_key = "video", c.clip_id
-            item.selected_flag = (self.selected_kind == "video" and self.selected_id == c.clip_id)
+            item.selected_flag = ("video", c.clip_id) in chosen
             # touching video clips keep a 2 px gap between them, as in the design
             item.trim = (1 if i and m.video[i - 1].end_us == c.start_us else 0,
                          1 if i + 1 < len(m.video) and m.video[i + 1].start_us == c.end_us else 0)
@@ -516,7 +605,7 @@ class TimelineArea(QWidget):
                 I.OrigAudioItem(oy, oh, m.orig_label, show_label=(i == 0), pieces=pieces, muted=self._orig_muted),
                 a, b,
             )
-            oi.selected_flag = (self.selected_kind == "orig_audio")
+            oi.selected_flag = ("orig_audio", "orig_audio") in chosen
         self._relayout()
 
     def _asset(self, kind: str, media_id: str):

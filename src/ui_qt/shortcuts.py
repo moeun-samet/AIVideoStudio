@@ -53,7 +53,14 @@ REGISTRY: Tuple[Shortcut, ...] = (
     Shortcut("save", "app", "រក្សាទុក (Save)", ("Ctrl/⌘", "S"), ("Ctrl+S",), overlay=False),
     Shortcut("search", "app", "ស្វែងរក (Search)", ("Ctrl/⌘", "F"), ("Ctrl+F",), overlay=False),
     Shortcut("shortcuts", "app", "ផ្លូវកាត់ក្តារចុច (Shortcuts)", ("?",), ("?",), overlay=False),
+    Shortcut("copy", "editing", "ចម្លង (Copy)", ("Ctrl/⌘", "C"), ("Ctrl+C",), overlay=False),
+    Shortcut("paste", "editing", "បិទភ្ជាប់ (Paste)", ("Ctrl/⌘", "V"), ("Ctrl+V",), overlay=False),
 )
+
+# Edit keys that belong to a focused text field even though they use Ctrl/⌘: copying text
+# must not copy timeline clips.
+TEXT_EDIT_KEYS = (QKeySequence.StandardKey.Copy, QKeySequence.StandardKey.Paste,
+                  QKeySequence.StandardKey.Cut, QKeySequence.StandardKey.SelectAll)
 
 
 def by_id(shortcut_id: str) -> Shortcut:
@@ -95,7 +102,7 @@ class TextFocusGuard(QObject):
 
     def eventFilter(self, obj, event) -> bool:
         if event.type() == QEvent.Type.ShortcutOverride and is_text_input(QApplication.focusWidget()):
-            if not int(event.modifiers().value) & COMMAND_MASK:
+            if not int(event.modifiers().value) & COMMAND_MASK or any(event.matches(k) for k in TEXT_EDIT_KEYS):
                 event.accept()
         return False
 

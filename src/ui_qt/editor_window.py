@@ -45,6 +45,7 @@ from src.ui_qt.dialogs.shortcuts_overlay import ABOUT_LINK, ShortcutsOverlay
 from src.ui_qt import widgets as W
 from src.ui_qt.preview_panel import PreviewPanel
 from src.ui_qt.theme import qss, tokens
+from src.ui_qt.timeline import scale
 from src.ui_qt.timeline.panel import TimelinePanel
 from src.ui_qt.topbar import TopBar
 from src.ui_qt.wheel_guard import install_wheel_guard
@@ -585,6 +586,13 @@ class EditorWindow(QMainWindow):
         sc.on("export", lambda _k: self.topbar.export.isEnabled() and self._export())
         sc.on("shortcuts", lambda _k: self.overlay.toggle())
         sc.on("snap", lambda _k: self.timeline.toolbar.snap.toggle())
+        sc.on("split", lambda _k: self.doc.has_media and self._on_timeline_tool("split"))
+        # Delete keys act on the selection only (the toolbar buttons also fall back to the
+        # clip under the playhead)
+        sc.on("delete", lambda _k: self.timeline.lanes.selected_kind and self._on_timeline_tool("delete"))
+        sc.on("ripple_delete", lambda _k: self.timeline.lanes.selected_kind and self._on_timeline_tool("ripple"))
+        sc.on("marker", lambda _k: self._toggle_marker())
+        sc.on("in_out", lambda k: self._set_in_out(k))
         sc.on("zoom", lambda k: self.timeline.lanes.zoom_by(-2 if k == "-" else 2))
         sc.on("fit", lambda _k: self.timeline.lanes.fit())
         sc.on("play_pause", lambda _k: self.play_pause())
@@ -1073,6 +1081,38 @@ class EditorWindow(QMainWindow):
             self.timeline.toolbar.set_status("បានបិទសំឡេងដើមវីដេអូ (Muted)" if checked else "បានបើកសំឡេងដើមវីដេអូឡើងវិញ")
         elif track_id == "sub" and flag == "eye":
             self._set_subtitle_style({"enabled": not checked})
+
+    # markers and In / Out (P2-5) ---------------------------------------------------
+    def _near_us(self) -> int:
+        """How close counts as "the same place" for M / I / O: 4 px at the zoom, at least a frame."""
+        lanes = self.timeline.lanes
+        num, den = lanes.model.fps
+        frame = int(timecode.US_PER_S * den / max(1, num))
+        return max(frame, scale.us_for(4, lanes.pps))
+
+    def _toggle_marker(self) -> None:
+        """M: a marker at the playhead, or remove the one already there."""
+        if not self.doc.has_media:
+            return
+        t = self.timeline.lanes.playhead_us
+        had = len(self.doc.project.timeline.markers)
+        if self.doc.do(timeline.toggle_marker, t, within_us=self._near_us(), label="Marker"):
+            added = len(self.doc.project.timeline.markers) > had
+            self.timeline.toolbar.set_status(
+                f"{'បានដាក់' if added else 'បានលុប'} Marker នៅ {timecode.format_cc(t, always_cc=True)}")
+
+    def _set_in_out(self, key: str) -> None:
+        """I / O: the In or Out point at the playhead; pressed again on the same spot, cleared."""
+        if not self.doc.has_media:
+            return
+        t = self.timeline.lanes.playhead_us
+        tl = self.doc.project.timeline
+        if key == "I":
+            same = tl.in_us is not None and abs(tl.in_us - t) <= self._near_us()
+            self.doc.do(timeline.set_in_point, None if same else t, label="In")
+        else:
+            same = tl.out_us is not None and abs(tl.out_us - t) <= self._near_us()
+            self.doc.do(timeline.set_out_point, None if same else t, label="Out")
 
     # inspector (P2-3): shown only while a clip is selected --------------------------
     def _sync_inspector(self) -> None:

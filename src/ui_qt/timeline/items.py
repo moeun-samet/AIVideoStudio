@@ -472,6 +472,21 @@ class PlayheadLine(QGraphicsItem):
         painter.fillRect(QRectF(0, 0, 1, self.h), qcolor("playhead"))
 
 
+class MarkerLineItem(QGraphicsItem):
+    """1 px accent line through the tracks at a marker (plan 4.3); its triangle is on the ruler."""
+
+    def __init__(self, height: float):
+        super().__init__()
+        self.h = height
+        self.setZValue(50)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-1, 0, 3, self.h)
+
+    def paint(self, painter: QPainter, _opt, _w=None) -> None:
+        painter.fillRect(QRectF(0, 0, 1, self.h), qcolor("accent"))
+
+
 class SnapGuideItem(QGraphicsItem):
     """Dashed 1 px accent.link line through the tracks where a drag snapped (editor-04)."""
 

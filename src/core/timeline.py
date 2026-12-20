@@ -1275,6 +1275,50 @@ def set_orig_audio(p: Project, muted: Optional[bool] = None, gain: Optional[floa
     return check(q)
 
 
+# ------------------------------------------------------------------ markers and In / Out (P2-5)
+def toggle_marker(p: Project, t_us: int, within_us: int = 0, label: str = "") -> Project:
+    """M: add a marker at t, or remove the one already within `within_us` of t."""
+    q = p.copy()
+    t_us = max(0, int(t_us))
+    near = [m for m in q.timeline.markers if abs(m.t_us - t_us) <= within_us]
+    if near:
+        hit = min(near, key=lambda m: abs(m.t_us - t_us))
+        q.timeline.markers = [m for m in q.timeline.markers if m is not hit]
+    else:
+        q.timeline.markers.append(Marker(id=q.next_id("marker"), t_us=t_us, label=label))
+        q.timeline.markers.sort(key=lambda m: m.t_us)
+    return check(q)
+
+
+def remove_marker(p: Project, marker_id: str) -> Project:
+    q = p.copy()
+    before = len(q.timeline.markers)
+    q.timeline.markers = [m for m in q.timeline.markers if m.id != marker_id]
+    if len(q.timeline.markers) == before:
+        raise TimelineError(f"no marker {marker_id}")
+    return check(q)
+
+
+def set_in_point(p: Project, t_us: Optional[int]) -> Project:
+    """I: the In point at t (None clears it). An Out point at or before t is cleared."""
+    q = p.copy()
+    tl = q.timeline
+    tl.in_us = None if t_us is None else max(0, int(t_us))
+    if tl.in_us is not None and tl.out_us is not None and tl.out_us <= tl.in_us:
+        tl.out_us = None
+    return check(q)
+
+
+def set_out_point(p: Project, t_us: Optional[int]) -> Project:
+    """O: the Out point at t (None clears it). An In point at or after t is cleared."""
+    q = p.copy()
+    tl = q.timeline
+    tl.out_us = None if t_us is None else max(0, int(t_us))
+    if tl.in_us is not None and tl.out_us is not None and tl.in_us >= tl.out_us:
+        tl.in_us = None
+    return check(q)
+
+
 def set_orig_duck(p: Project, enabled: bool) -> Project:
     """Turn ducking of the original audio under the narration on or off; the other duck
     settings (threshold, ratio, attack, release) are kept."""

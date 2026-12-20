@@ -76,6 +76,8 @@ class RulerWidget(QWidget):
                            scale.ruler_label(t))
             t += minor_us
         if not a.model.empty:
+            self.paint_in_out(p, h)
+            self.paint_markers(p, h)
             x = a.view_x(a.playhead_us)
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(Qt.PenStyle.NoPen)
@@ -92,6 +94,38 @@ class RulerWidget(QWidget):
                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                            timecode.format_cc(a.playhead_us, always_cc=True))
         p.end()
+
+    def in_out_span(self):
+        """(x0, x1) of the In/Out band in ruler coordinates, or None."""
+        a = self.area
+        if a.in_us is None and a.out_us is None:
+            return None
+        a0 = a.in_us if a.in_us is not None else 0
+        b0 = a.out_us if a.out_us is not None else a.model.length_us
+        return a.view_x(a0), a.view_x(b0)
+
+    def paint_in_out(self, p: QPainter, h: int) -> None:
+        """accent at 15% over the ruler between In and Out (plan 4.3)."""
+        span = self.in_out_span()
+        if span is None:
+            return
+        col = qcolor("accent")
+        col.setAlphaF(0.15)
+        p.fillRect(QRectF(span[0], 0, max(1.0, span[1] - span[0]), h - 1), col)
+        edge = qcolor("accent")
+        for x, present in ((span[0], self.area.in_us is not None), (span[1], self.area.out_us is not None)):
+            if present:
+                p.fillRect(QRectF(int(x), 0, 1, h - 1), edge)
+
+    def paint_markers(self, p: QPainter, h: int) -> None:
+        """An 8 px accent triangle at the bottom of the ruler, pointing at the tracks."""
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor("accent"))
+        for t in self.area.markers:
+            x = int(round(self.area.view_x(t))) + 0.5
+            if -8 <= x <= self.width() + 8:
+                p.drawPolygon(QPolygonF([QPointF(x - 4, h - 9), QPointF(x + 4, h - 9), QPointF(x, h - 1)]))
 
     def mousePressEvent(self, e) -> None:
         if e.button() == Qt.MouseButton.LeftButton and not self.area.model.empty:
@@ -360,6 +394,9 @@ class TimelineArea(QWidget):
         self.project: Optional[Project] = None
         self.voice_progress: dict = {}  # {segment id: 0..1} while its voice is being made
         self.markers: List[int] = []     # marker times (µs), snap targets
+        self.marker_items: List[I.MarkerLineItem] = []
+        self.in_us: Optional[int] = None
+        self.out_us: Optional[int] = None
         self.snap_enabled = True
         self._orig_muted = False
         self.selected_kind = ""
@@ -418,6 +455,8 @@ class TimelineArea(QWidget):
         self.media = {m.id: m for m in p.media} if p is not None else {}
         self.takes = dict(p.takes) if p is not None else {}
         self.markers = sorted(m.t_us for m in p.timeline.markers) if p is not None else []
+        self.in_us = p.timeline.in_us if p is not None else None
+        self.out_us = p.timeline.out_us if p is not None else None
         self._orig_muted = bool(p.timeline.track("orig_audio").muted) if p is not None else False
         if self.model.empty:
             self._fitted_once = False
@@ -437,9 +476,16 @@ class TimelineArea(QWidget):
 
     def _rebuild(self) -> None:
         scene = self.view.scene()
-        for it in self.clip_items:
+        for it in self.clip_items + self.marker_items:
             scene.removeItem(it)
         self.clip_items = []
+        self.marker_items = []
+        if not self.model.empty:
+            for t in self.markers:
+                line = I.MarkerLineItem(TRACKS_H)
+                line.t_us = t
+                scene.addItem(line)
+                self.marker_items.append(line)
         m = self.model
         sy, sh = ROWS["sub"]
         vy, vh = ROWS["voice"]
@@ -493,6 +539,8 @@ class TimelineArea(QWidget):
             a, b = it.span
             left, right = it.trim
             it.place(scale.x_for(a, self.pps) + left, scale.x_for(b, self.pps) - right)
+        for line in self.marker_items:
+            line.setPos(int(round(scale.x_for(line.t_us, self.pps))), 0)
         content_w = scale.x_for(span, self.pps) + (0 if self.model.empty else scale.END_PAD_PX)
         self.view.scene().setSceneRect(QRectF(0, 0, max(content_w, self.lanes_width()), TRACKS_H))
         self.playhead.setVisible(not self.model.empty)

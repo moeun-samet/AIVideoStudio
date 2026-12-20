@@ -17,6 +17,7 @@ No Tk or Qt here.
 """
 from __future__ import annotations
 
+import copy
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
@@ -173,8 +174,12 @@ def _style_color(hex_color: str) -> str:
 
 # ------------------------------------------------------------------ v2 writer
 def style_for(p, name: str = "default") -> Dict[str, Any]:
+    """A clip style with every field: the default style (filled from its preset, Phase 4)
+    under the clip's own style."""
+    from src.core import subtitle_style
     styles = p.subtitle_styles or {}
-    return {**DEFAULT_STYLE, **(styles.get(name) or styles.get("default") or {})}
+    base = {**DEFAULT_STYLE, **subtitle_style.default_style(styles)}
+    return base if name == "default" else {**base, **(styles.get(name) or {})}
 
 
 def canvas_of(p) -> Tuple[int, int]:
@@ -294,6 +299,34 @@ def ass_lines(p) -> List[str]:
         return legacy_ass_lines([{k: r[k] for k in ("start", "end", "text")} for r in subtitle_rows(p)],
                                 **_legacy_kwargs(p))
     return v2_ass_lines(p)
+
+
+def apply_linked_spans(p, placements) -> None:
+    """Linked subtitle clips take their voice clip's laid-out audio span, rounded to
+    centiseconds as the v1 pipeline's synced segments were (plan 3.3). Export and preview
+    both call this, so the preview's subtitles sit where the export's do. Mutates `p`."""
+    from src.services import narration_mixer
+    from src.utils.script_utils import format_timecode_precise
+    spans = narration_mixer.linked_subtitle_spans(p, placements)
+    for clip in p.timeline.sub.clips:
+        if clip.id in spans:
+            start_us, end_us = spans[clip.id]
+            clip.start_us = timecode.parse_or(format_timecode_precise(timecode.us_to_s(start_us)), 0)
+            clip.end_us = timecode.parse_or(format_timecode_precise(timecode.us_to_s(end_us)), 0)
+
+
+def preview_lines(p) -> List[str]:
+    """The ASS the export would burn in for `p` now, in timeline time: linked spans from the
+    estimated layout (the mixer commits the same placements), the project's style and
+    canvas. Empty when nothing would be burned in (burn-in off, track hidden, no text)."""
+    if not p.export.get("burn_subs", True) or p.timeline.sub.hidden:
+        return []
+    from src.services import narration_mixer
+    q = copy.deepcopy(p)
+    apply_linked_spans(q, narration_mixer.layout(q))
+    if not any((r["text"] or "").strip() for r in subtitle_rows(q)):
+        return []
+    return ass_lines(q)
 
 
 def render_ass(p, out_path) -> str:

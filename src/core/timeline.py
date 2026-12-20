@@ -508,6 +508,9 @@ class Project:
         known["timeline"] = Timeline.from_dict(known.get("timeline") or {})
         for key in ("generation", "subtitle_styles", "export", "ui"):
             known[key] = copy.deepcopy(known.get(key) or {})
+        from src.core import subtitle_style     # the develop editor's top-level style keys (Phase 4)
+        known["subtitle_styles"], known["export"] = subtitle_style.normalize(known["subtitle_styles"],
+                                                                             known["export"])
         return cls(**known, extra=copy.deepcopy(extra))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -1548,9 +1551,32 @@ def insert_segment(p: Project, at_us: int, text: str = "", dur_us: Optional[int]
 
 
 def set_subtitle_style(p: Project, **updates: Any) -> Project:
-    """Update project.subtitle_styles keys (enabled, color, font_size, position, box, karaoke)."""
+    """Change the default subtitle style (Phase 4): `preset` starts from that preset, other
+    keys are style fields (size_px, max_chars, color, highlight, outline, outline_px, box,
+    box_opacity, pos, karaoke, ...). `enabled` turns burn-in on or off (export.burn_subs).
+    The develop editor's keys (color names, font_size, position) are translated."""
+    from src.core import subtitle_style as sst
     q = p.copy()
-    q.subtitle_styles.update(copy.deepcopy(updates))
+    updates = dict(updates)
+    chosen = updates.pop("preset", None)
+    fields, burn = sst.updates_for(updates)
+    if chosen is not None:
+        if chosen not in sst.PRESETS:
+            raise TimelineError(f"no subtitle preset {chosen!r}")
+        style = sst.preset(chosen)
+    else:
+        style = sst.default_style(q.subtitle_styles)
+        if fields and style.get("preset") == "v1":     # a migrated style: edits leave the v1 writer
+            style.pop("v1", None)
+            style["preset"] = "custom"
+    if "pos" in fields:
+        x, y = (float(v) for v in fields["pos"])
+        fields["pos"] = [round(min(max(x, 0.0), 1.0), 4), round(min(max(y, 0.0), 1.0), 4)]
+    if fields or chosen is not None:
+        style.update(fields)
+        q.subtitle_styles[sst.DEFAULT_NAME] = style
+    if burn is not None:
+        q.export["burn_subs"] = burn
     return q
 
 

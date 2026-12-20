@@ -386,6 +386,19 @@ def render_srt(p, out_path) -> str:
     return _write(out_path, srt_lines(project_cues(p)))
 
 
+def export_srt_lines(p) -> List[str]:
+    """The SRT the editor exports (P4-4): the burned-in subtitles' cues (linked spans from
+    the layout, the style's `max_chars`), whether or not they are burned in."""
+    from src.services import narration_mixer
+    q = copy.deepcopy(p)
+    apply_linked_spans(q, narration_mixer.layout(q))
+    return srt_lines(project_cues(q))
+
+
+def export_srt(p, out_path) -> str:
+    return _write(out_path, export_srt_lines(p))
+
+
 # ------------------------------------------------------------------ SRT import
 _SRT_TIME = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})")
 

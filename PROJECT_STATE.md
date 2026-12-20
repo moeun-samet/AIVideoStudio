@@ -68,6 +68,24 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P4-4 subtitle link and unlink, SRT import and export (editor-06b)
+- **Completed (P4-4, branch `feat/p4-4-subtitle-link-srt`, stacked on P4-3):**
+  - `timeline.py` ops:
+    - `set_subtitle_link(p, segment_id, timing=, text=, span=)`: unlinking timing freezes the laid-out span; unlinking text copies the segment text into `text_override`.
+    - `set_subtitle_text(p, sid, text)` edits the override.
+    - `import_srt(p, cues)`: one segment per cue, unlinked subtitle clips at the cue times, voice clips at cue starts, reusing takes. TimelineError when there are no cues.
+  - `subtitle_renderer.export_srt_lines(p)` / `export_srt(p, path)`: SRT from the project with linked spans, the same cues the preview shows.
+  - UI:
+    - Script row context menu and the timeline subtitle-clip menu get "unlink/link timing" and "unlink/link text".
+    - The Segment inspector shows an editable subtitle-text field while the text is unlinked.
+    - The Subtitle panel footer has "Import .SRT" and "Export .SRT".
+  - Editor:
+    - `_set_subtitle_link`, `_set_subtitle_text`, `_import_srt(path=None)` (utf-8-sig, cp1252 fallback).
+    - `_export_srt` now goes through `subtitle_renderer.export_srt`, replacing the legacy writer.
+- **Files:** `src/core/timeline.py`, `src/services/subtitle_renderer.py`, `src/ui_qt/panels/script.py`, `src/ui_qt/panels/subtitle.py`, `src/ui_qt/inspector/segment.py`, `src/ui_qt/editor_window.py`, `tests/test_segment_ops.py`, new `tests/test_subtitle_link_srt.py`.
+- **Tests:** `tests/test_subtitle_link_srt.py` 9 passed (T-S4 SRT round trip, unlink timing/text, menus, inspector field, editor import/export). Full suite 963 passed (macOS, offscreen).
+- **Next:** P4-5 WYSIWYG golden (T-S5) and the Q11 Edge word-timing spike.
+
 ### 2026-12-20 — P4-3 drag position, Y chip, safe areas, 9:16 canvas (editor-06b)
 - **Completed (P4-3, branch `feat/p4-3-subtitle-drag`, stacked on P4-2):**
   - New `src/ui_qt/player/subtitle_overlay.py`:

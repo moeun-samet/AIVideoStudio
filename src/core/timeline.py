@@ -1550,6 +1550,69 @@ def insert_segment(p: Project, at_us: int, text: str = "", dur_us: Optional[int]
     return check(q)
 
 
+# ------------------------------------------------------------------ subtitle link / SRT (P4-4)
+def _sub_of(q: Project, segment_id: str) -> SubtitleClip:
+    clip = next((c for c in q.timeline.sub.clips if c.segment == segment_id), None)
+    if clip is None:
+        raise TimelineError(f"segment {segment_id!r} has no subtitle clip")
+    return clip
+
+
+def set_subtitle_link(p: Project, segment_id: str, timing: Optional[bool] = None, text: Optional[bool] = None,
+                      span: Optional[Tuple[int, int]] = None) -> Project:
+    """Link or unlink a subtitle from its segment (plan 3.3).
+    timing=False freezes its span (at `span`, the laid-out span the viewer saw, when given):
+    it no longer follows the voice. timing=True follows the voice again.
+    text=False gives it its own copy of the segment text (`text_override`), edited apart
+    from the narration; text=True shows the segment text again."""
+    _editable(p, "sub")
+    q = p.copy()
+    clip = _sub_of(q, segment_id)
+    if timing is not None:
+        clip.linked = bool(timing)
+        if not timing and span is not None:
+            a, b = int(span[0]), int(span[1])
+            if b > a:
+                clip.start_us, clip.end_us = a, b
+    if text is not None:
+        clip.text_override = None if text else q.segment_by_id(segment_id).text
+    return check(q)
+
+
+def set_subtitle_text(p: Project, segment_id: str, text: str) -> Project:
+    """The subtitle's own text (its segment's text stays the narration). Unlinks the text."""
+    _editable(p, "sub")
+    q = p.copy()
+    _sub_of(q, segment_id).text_override = unicodedata.normalize("NFC", text or "")
+    return check(q)
+
+
+def import_srt(p: Project, cues: Sequence[Tuple[int, int, str]]) -> Project:
+    """Replace the script with an SRT's cues: one segment per cue (line breaks become
+    spaces), its subtitle at the cue's exact times and unlinked, so they are kept when the
+    voice is generated; the voice clip starts at the cue. Takes the project already has for
+    a cue's text are re-used."""
+    _editable(p, "voice")
+    _editable(p, "sub")
+    q = p.copy()
+    rows = [(int(a), int(b), " ".join(str(t).split())) for a, b, t in cues if str(t).strip() and int(b) > int(a)]
+    if not rows:
+        raise TimelineError("the SRT has no cues")
+    q.segments = []
+    q.timeline.voice.clips = []
+    q.timeline.sub.clips = []
+    for a, b, text in sorted(rows, key=lambda r: r[0]):
+        sid = q.next_id("segment")
+        anchor, mode = _anchor_at(q, a)
+        q.segments.append(Segment(id=sid, text=unicodedata.normalize("NFC", text), anchor=anchor))
+        q.timeline.voice.clips.append(VoiceClip(id=q.next_id("voice_clip"), segment=sid, start_us=a,
+                                                anchor_mode=mode))
+        q.timeline.sub.clips.append(SubtitleClip(id=q.next_id("subtitle_clip"), segment=sid, start_us=a,
+                                                 end_us=b, linked=False))
+    reuse_takes(q, [s.id for s in q.segments])
+    return check(q)
+
+
 def set_subtitle_style(p: Project, **updates: Any) -> Project:
     """Change the default subtitle style (Phase 4): `preset` starts from that preset, other
     keys are style fields (size_px, max_chars, color, highlight, outline, outline_px, box,

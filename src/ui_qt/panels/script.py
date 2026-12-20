@@ -46,6 +46,10 @@ MENU_INSERT_BELOW = "បន្ថែមឃ្លាខាងក្រោម (Ins
 MENU_SPLIT = "បំបែកឃ្លាត្រង់ Playhead (Split at playhead)"
 MENU_MERGE = "ភ្ជាប់ជាមួយឃ្លាបន្ទាប់ (Merge with next)"
 MENU_DELETE = "លុបឃ្លា (Delete)"
+MENU_UNLINK_TIMING = "ផ្តាច់ពេលអក្សររត់ពីសំឡេង (Unlink subtitle timing)"
+MENU_LINK_TIMING = "ភ្ជាប់ពេលអក្សររត់នឹងសំឡេងវិញ (Link subtitle timing)"
+MENU_UNLINK_TEXT = "ផ្តាច់អក្សររត់ពីស្គ្រីប (Unlink subtitle text)"
+MENU_LINK_TEXT = "ភ្ជាប់អក្សររត់នឹងស្គ្រីបវិញ (Link subtitle text)"
 EMPTY_TEXT = "មិនទាន់មានស្គ្រីបទេ។ បង្កើតស្គ្រីបនៅផ្ទាំង AI ឬចុច «បន្ថែមឃ្លា»។"
 ADD_TEXT = "+ បន្ថែមឃ្លា (Add)"
 DELETE_TEXT = "លុប"
@@ -73,6 +77,9 @@ class Row:
     text: str
     note: str = ""
     progress: Optional[float] = None
+    sub_linked: bool = True             # the subtitle follows the voice's timing (P4-4)
+    sub_own_text: bool = False          # the subtitle has its own text
+    has_sub: bool = True
 
 
 def pill_text(status: str, progress: Optional[float] = None) -> str:
@@ -105,8 +112,10 @@ def rows_for(p: Project, voices: Optional[Sequence] = None) -> List[Row]:
             status, progress = ss.base_status(p, seg.id), None
             c = clip_by_seg.get(seg.id) or sub_by_seg.get(seg.id)
             start = c.start_us if c is not None else 0
+        sub = sub_by_seg.get(seg.id)
         out.append(Row(seg.id, i, int(start), status, seg.text or "", str(seg.extra.get("note") or ""),
-                       progress))
+                       progress, sub_linked=bool(sub.linked) if sub else True,
+                       sub_own_text=bool(sub is not None and sub.text_override is not None), has_sub=sub is not None))
     return out
 
 
@@ -276,6 +285,7 @@ class ScriptPanel(Panel):
     insertRequested = Signal(str, bool)       # segment_id, below (else above)
     splitRequested = Signal(str)              # segment_id: split at the playhead
     mergeRequested = Signal(str)              # segment_id: merge with the next one
+    subtitleLinkRequested = Signal(str, str, bool)   # segment_id, "timing" | "text", linked (P4-4)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("ស្គ្រីប (Script)", "0 ឃ្លា", parent)
@@ -436,6 +446,15 @@ class ScriptPanel(Panel):
         menu.addAction(MENU_SPLIT, lambda: self.splitRequested.emit(segment_id))
         merge = menu.addAction(MENU_MERGE, lambda: self.mergeRequested.emit(segment_id))
         merge.setEnabled(segment_id in ids and ids.index(segment_id) + 1 < len(ids))
+        row = next((r for r in self.rows if r.segment_id == segment_id), None)
+        if row is not None and row.has_sub:
+            menu.addSeparator()
+            timing = row.sub_linked
+            menu.addAction(MENU_UNLINK_TIMING if timing else MENU_LINK_TIMING,
+                           lambda: self.subtitleLinkRequested.emit(segment_id, "timing", not timing))
+            own = row.sub_own_text
+            menu.addAction(MENU_LINK_TEXT if own else MENU_UNLINK_TEXT,
+                           lambda: self.subtitleLinkRequested.emit(segment_id, "text", own))
         menu.addSeparator()
         menu.addAction(MENU_DELETE, lambda: self.deleteSegmentRequested.emit(segment_id))
         return menu

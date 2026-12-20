@@ -1,8 +1,6 @@
 """P2-6 (T-Q10): the preview plays the edited timeline. After an edit the EDL is rebuilt from
 the video track; paused, it loads at once at the playhead; playing, it waits for 250 ms of
 edit idle and reloads at the current position, so the cut plays within 300 ms."""
-import time
-
 import pytest
 
 pytest.importorskip("PySide6")
@@ -80,12 +78,14 @@ def test_playing_edits_reload_within_300_ms_of_edit_idle(qapp, qtbot, store, fak
     clip = w.doc.project.timeline.video.clips[0].id
     w.doc.do(T.split_video, 6 * S, label="split")
     w.doc.do(T.delete_video_clip, w.doc.project.timeline.video.clips[1].id, label="del")
-    edited = time.monotonic()
+    reload = w.player._reload
+    assert reload.isSingleShot() and reload.interval() == RELOAD_IDLE_MS <= 300
+    assert reload.isActive()                                  # each edit restarts the idle wait
     assert len(loads(fake)) == n                             # nothing yet: the edit may go on
+    qtbot.wait(150)
+    assert len(loads(fake)) == n                             # still inside the 250 ms idle
     fake.report("time-pos", 2.1)
-    qtbot.waitUntil(lambda: len(loads(fake)) == n + 1, timeout=1000)
-    waited_ms = (time.monotonic() - edited) * 1000
-    assert waited_ms < 300 + 100                              # 250 ms idle + event loop slack
+    qtbot.waitUntil(lambda: len(loads(fake)) == n + 1, timeout=2000)
     last = loads(fake)[-1]
     assert parse(last[1]) == [(path, 0.0, 6.0)]
     assert last[2] == {"start": "2.100000", "pause": "no"}

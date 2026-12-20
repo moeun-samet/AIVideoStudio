@@ -204,6 +204,9 @@ def _notify_windows_shell_file(path: str) -> None:
 EXPORT_BLOCKED_TEXT = "រកមិនឃើញវីដេអូដើម។ សូមរកឯកសារវិញ (Relink) មុននឹងនាំចេញ។"
 RELINK_FAILED_TEXT = "រកឯកសារវិញមិនបាន (Relink failed)"
 CANCEL_VOICE_TEXT = "បោះបង់"
+INSERT_SEGMENT_LABEL = "បន្ថែមឃ្លាស្គ្រីប (Add Segment)"
+SPLIT_SEGMENT_LABEL = "បំបែកឃ្លា (Split Segment)"
+MERGE_SEGMENTS_LABEL = "ភ្ជាប់ឃ្លា (Merge Segments)"
 
 def _sizes(value, count: int, default):
     if isinstance(value, list) and len(value) == count and all(isinstance(v, int) and v >= 0 for v in value):
@@ -374,6 +377,9 @@ class EditorWindow(QMainWindow):
         self.script_panel.editRequested.connect(self._edit_segment)
         self.script_panel.addSegmentRequested.connect(self._add_segment)
         self.script_panel.deleteSegmentRequested.connect(self._delete_segment)
+        self.script_panel.insertRequested.connect(self._insert_segment_near)
+        self.script_panel.splitRequested.connect(self._split_segment_at_playhead)
+        self.script_panel.mergeRequested.connect(self._merge_with_next)
         si = self.segment_inspector
         si.textChanged.connect(self._edit_segment_text)
         si.voiceChosen.connect(lambda sid, v: self.doc.do(timeline.set_segments, [sid], voice=v,
@@ -392,6 +398,7 @@ class EditorWindow(QMainWindow):
         self.issues_popover = IssuesPopover(self)
         self.issues_popover.segmentChosen.connect(self._go_to_issue)
         si.leaveRequested.connect(self._leave_segment_edit)
+        si.splitRequested.connect(lambda sid, pos: self._split_segment(sid, text_pos=pos))
         self.ai_panel.goalChanged.connect(self._set_goal)
         self.ai_panel.toneChanged.connect(self._set_tone)
         self.ai_panel.previewPlanRequested.connect(self._preview_smart_prompt)
@@ -1853,21 +1860,7 @@ class EditorWindow(QMainWindow):
                 self._message("error", "សូមដាក់បន្ទាត់ក្រហម Playhead លើឃ្លាអក្សររត់ដែលចង់បំបែក។")
                 return
             t_us = (hit_sc.start_us + hit_sc.end_us) // 2
-        try:
-            seg = p.segment_by_id(hit_sc.segment)
-        except timeline.TimelineError:
-            return
-        words = seg.text.split()
-        if len(words) >= 2:
-            mid = len(words) // 2
-            left_txt, right_txt = " ".join(words[:mid]), " ".join(words[mid:])
-        else:
-            half = max(1, len(seg.text) // 2)
-            left_txt, right_txt = seg.text[:half], seg.text[half:] or seg.text
-        dur_right = max(1_000_000, hit_sc.end_us - t_us)
-        with self.doc.stack.macro("បំបែកអក្សររត់ (Split Subtitle)"):
-            self.doc.do(timeline.update_segment_text, seg.id, left_txt, label="បំបែកអក្សររត់")
-            self.doc.do(timeline.add_segment, text=right_txt, start_us=t_us, dur_us=dur_right, label="បំបែកអក្សររត់")
+        self._split_segment(hit_sc.segment, at_us=t_us)
 
     def _delete_subtitle_at_playhead(self) -> None:
         p = self.doc.project
@@ -2002,19 +1995,59 @@ class EditorWindow(QMainWindow):
 
     # script / subtitle / audio edits -----------------------------------------
     def _add_segment(self) -> None:
-        t_us = self.timeline.lanes.playhead_us
+        """A new segment at the playhead, in time order in the script (P3-6)."""
+        self._insert_segment(self.timeline.lanes.playhead_us)
+
+    def _insert_segment(self, at_us: int, dur_us: Optional[int] = None, index: Optional[int] = None) -> None:
         before = {s.id for s in self.doc.project.segments}
-        if self.doc.do(
-            timeline.add_segment,
-            text="",
-            start_us=t_us,
-            dur_us=3_000_000,
-            label="បន្ថែមឃ្លាស្គ្រីប (Add Segment)",
-        ):
+        if self.doc.do(timeline.insert_segment, at_us, "", dur_us, index, label=INSERT_SEGMENT_LABEL):
             new = [s.id for s in self.doc.project.segments if s.id not in before]
             if new:                                  # the new segment is selected, ready to type
                 self._select_segment_on_timeline(new[0])
                 self._edit_segment(new[0])
+
+    def _insert_segment_near(self, seg_id: str, below: bool) -> None:
+        """Script row "Insert above / below": in the gap before / after the row when there is
+        one, else touching it; the new row sits right above / below it in the script."""
+        p = self.doc.project
+        ids = [s.id for s in p.segments]
+        if seg_id not in ids:
+            return
+        i = ids.index(seg_id)
+        start, end = timeline.segment_span(p, seg_id)
+        if below:
+            nxt = timeline.segment_span(p, ids[i + 1])[0] if i + 1 < len(ids) else None
+            dur = (nxt - end) if nxt is not None and nxt - end >= timeline.MIN_SEGMENT_US else None
+            self._insert_segment(end, dur, i + 1)
+            return
+        prev_end = timeline.segment_span(p, ids[i - 1])[1] if i > 0 else 0
+        if start - prev_end >= timeline.MIN_SEGMENT_US:
+            at = max(prev_end, start - 3_000_000)
+            self._insert_segment(at, start - at, i)
+        else:
+            self._insert_segment(max(0, start - timeline.MIN_SEGMENT_US), timeline.MIN_SEGMENT_US, i)
+
+    def _split_segment(self, seg_id: str, text_pos: Optional[int] = None, at_us: Optional[int] = None) -> bool:
+        """One undo step; the second half is selected. Both halves re-use a take the project
+        already has for their text (split then merge gets the original voice back)."""
+        before = {s.id for s in self.doc.project.segments}
+        if not self.doc.do(timeline.split_segment, seg_id, text_pos, at_us=at_us, label=SPLIT_SEGMENT_LABEL):
+            return False
+        new = [s.id for s in self.doc.project.segments if s.id not in before]
+        if new:
+            self._select_segment_on_timeline(new[0])
+        return True
+
+    def _split_segment_at_playhead(self, seg_id: str) -> None:
+        """Script row "Split at playhead": at the playhead when it is inside the segment,
+        else in the middle of its text."""
+        t_us = self.timeline.lanes.playhead_us
+        start, end = timeline.segment_span(self.doc.project, seg_id)
+        self._split_segment(seg_id, at_us=t_us if start < t_us < end else None)
+
+    def _merge_with_next(self, seg_id: str) -> None:
+        if self.doc.do(timeline.merge_segments, seg_id, label=MERGE_SEGMENTS_LABEL):
+            self._select_segment_on_timeline(seg_id)
 
     def _edit_segment_text(self, seg_id: str, text: str) -> None:
         self.doc.do(

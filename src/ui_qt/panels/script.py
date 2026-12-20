@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QTextCharFormat, QTextLayout, QTextOption
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
-                               QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
+                               QMenu, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from src.core import segment_status as ss
 from src.core import timecode, timeline
@@ -40,6 +40,12 @@ LINE_H = TEXT_PX * tokens.LEADING_KM
 MAX_LINES = 2
 SEARCH_W = 240
 SEARCH_PLACEHOLDER = "ស្វែងរក (Search)"
+# row context menu (P3-6)
+MENU_INSERT_ABOVE = "បន្ថែមឃ្លាខាងលើ (Insert above)"
+MENU_INSERT_BELOW = "បន្ថែមឃ្លាខាងក្រោម (Insert below)"
+MENU_SPLIT = "បំបែកឃ្លាត្រង់ Playhead (Split at playhead)"
+MENU_MERGE = "ភ្ជាប់ជាមួយឃ្លាបន្ទាប់ (Merge with next)"
+MENU_DELETE = "លុបឃ្លា (Delete)"
 EMPTY_TEXT = "មិនទាន់មានស្គ្រីបទេ។ បង្កើតស្គ្រីបនៅផ្ទាំង AI ឬចុច «បន្ថែមឃ្លា»។"
 ADD_TEXT = "+ បន្ថែមឃ្លា (Add)"
 DELETE_TEXT = "លុប"
@@ -267,6 +273,9 @@ class ScriptPanel(Panel):
     editRequested = Signal(str)               # Enter on a row: edit its text
     addSegmentRequested = Signal()
     deleteSegmentRequested = Signal(str)      # segment_id
+    insertRequested = Signal(str, bool)       # segment_id, below (else above)
+    splitRequested = Signal(str)              # segment_id: split at the playhead
+    mergeRequested = Signal(str)              # segment_id: merge with the next one
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("ស្គ្រីប (Script)", "0 ឃ្លា", parent)
@@ -315,6 +324,8 @@ class ScriptPanel(Panel):
         self.list_widget.setItemDelegate(self.delegate)
         self.list_widget.currentItemChanged.connect(self._on_item_changed)
         self.list_widget.editRequested.connect(lambda: self._selected_id and self.editRequested.emit(self._selected_id))
+        self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list_widget.customContextMenuRequested.connect(self._on_context_menu)
         lay.addWidget(self.list_widget, 1)
 
         self.empty = W.label(EMPTY_TEXT, tokens.TYPE_SIZE["body"], 400, "text.secondary")
@@ -413,6 +424,30 @@ class ScriptPanel(Panel):
                 lw.setCurrentRow(idx)
             lw.scrollToItem(lw.item(idx), QAbstractItemView.ScrollHint.EnsureVisible)
         self.del_btn.setEnabled(idx >= 0)
+
+    # row context menu ---------------------------------------------------
+    def context_menu(self, segment_id: str) -> QMenu:
+        """Insert above / below, split at the playhead, merge with the next row, delete."""
+        menu = QMenu(self)
+        ids = [r.segment_id for r in self.rows]
+        menu.addAction(MENU_INSERT_ABOVE, lambda: self.insertRequested.emit(segment_id, False))
+        menu.addAction(MENU_INSERT_BELOW, lambda: self.insertRequested.emit(segment_id, True))
+        menu.addSeparator()
+        menu.addAction(MENU_SPLIT, lambda: self.splitRequested.emit(segment_id))
+        merge = menu.addAction(MENU_MERGE, lambda: self.mergeRequested.emit(segment_id))
+        merge.setEnabled(segment_id in ids and ids.index(segment_id) + 1 < len(ids))
+        menu.addSeparator()
+        menu.addAction(MENU_DELETE, lambda: self.deleteSegmentRequested.emit(segment_id))
+        return menu
+
+    def _on_context_menu(self, pos) -> None:
+        item = self.list_widget.itemAt(pos)
+        if item is None:
+            return
+        self.list_widget.setCurrentItem(item)
+        seg_id = item.data(Qt.ItemDataRole.UserRole)
+        if seg_id:
+            self.context_menu(seg_id).exec(self.list_widget.viewport().mapToGlobal(pos))
 
     def _on_item_changed(self, cur: Optional[QListWidgetItem], _prev) -> None:
         seg_id = cur.data(Qt.ItemDataRole.UserRole) if cur is not None else None

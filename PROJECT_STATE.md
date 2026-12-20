@@ -68,6 +68,23 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P3-6 segment split, merge, insert, delete (end of Phase 3)
+- **Completed (P3-6, branch `feat/p3-6-segment-ops`, stacked on P3-5):** script segments can be split, merged and inserted as one undo step each. Takes are re-used wherever a segment's spec hash matches one the project already has.
+  - `src/core/timeline.py`, new pure ops:
+    - `split_segment(p, sid, text_pos=None, at_us=None)`: the second half goes right after the original, with the same voice, speed, pitch, timing policy and subtitle style. The text cut defaults to the word break nearest the playhead's share of the span (`split_point`); the time cut defaults to the text proportion and is clamped 0.5 s inside the span (`MIN_SEGMENT_US`). The anchor comes from `timeline_to_source`.
+    - `merge_segments(p, first, second=None)`: neighbours only. The subtitle spans both; the first keeps its voice clip. The join is " " or "" (Khmer often has no space), whichever already has a take, so split then merge gets the original voice back.
+    - `insert_segment(p, at_us, text="", dur_us=None, index=None)`: in time order (or at `index`); the subtitle fills up to the next segment (0.5–4 s).
+    - `reuse_takes(q, ids)` and the public helper `segment_span(p, sid)`.
+  - `src/ui_qt/panels/script.py`: row context menu (Insert above / below, Split at playhead, Merge with next, Delete) via `context_menu(sid)`, with signals `insertRequested`, `splitRequested`, `mergeRequested`.
+  - `src/ui_qt/inspector/segment.py`: "បំបែកឃ្លាត្រង់នេះ (Split here)" first in the text's context menu (`text_menu()`, `splitRequested(sid, caret)`).
+  - `src/ui_qt/editor_window.py`:
+    - New handlers `_split_segment`, `_split_segment_at_playhead`, `_merge_with_next`, `_insert_segment`, `_insert_segment_near`.
+    - `_add_segment` now inserts at the playhead in time order.
+    - `_split_subtitle_at_playhead` uses `split_segment` (one undo step, takes re-used).
+- **Tests:** new `tests/test_segment_ops.py` (13, T-T7). Full suite green.
+- **Phase 3 status:** P3-1..P3-6 done (PRs #50–#55).
+- **Next:** Phase 4 (subtitle studio, P4-1 live ASS in mpv).
+
 ### 2026-12-20 — P3-5 narration preview mixing
 - **Completed (P3-5, branch `feat/p3-5-narration-preview`, stacked on P3-4):** until now the preview played only the video EDL (original audio). The narration is now heard, mixed like the export.
   - `src/services/export_jobs.py`:

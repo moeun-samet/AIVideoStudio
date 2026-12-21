@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
 from src.core import atomic, timecode
-from src.core.timeline import Project, TimelineError, timeline_length
+from src.core.timeline import Project, TimelineError, primary_media, timeline_length
 
 PROJECT_FILE = "project.json"
 BACKUP_FILE = "project.bak.json"
@@ -129,8 +129,17 @@ def index_record(p: Project, rel_path: str, now: datetime) -> Dict[str, Any]:
         "resolution": p.export.get("quality", "1080p"), "category": p.category, "is_favorite": False,
         "created_at": stamp, "updated_at": stamp, "goal": p.generation.get("goal", ""),
         "tone": p.generation.get("tone", ""), "voice": p.settings.get("default_voice", {}).get("label", ""),
-        "speed": p.settings.get("default_speed", 1.0), "segments": _summary_segments(p), "v2": rel_path,
+        "speed": p.settings.get("default_speed", 1.0), "segments": _summary_segments(p),
+        "segment_count": len(p.segments), "v2": rel_path,
     }
+
+
+def index_entry(index_file: Path, project_id: str) -> Optional[Dict[str, Any]]:
+    """The project's library record, or None (also when the index is unreadable)."""
+    try:
+        return next((r for r in read_index(index_file) if r.get("id") == project_id), None)
+    except ProjectStoreError:
+        return None
 
 
 # ------------------------------------------------------------------ store
@@ -206,6 +215,16 @@ class ProjectStore:
                     length = timeline_length(p)
                     if length:
                         rec["duration"] = round(timecode.us_to_s(length), 2)
+                    # What the Library shows and filters by (P6a-1). "segments" stays as it is:
+                    # Classic Studio reads its v1 rows, so the count has a key of its own.
+                    rec["category"] = p.category or rec.get("category", "General")
+                    rec["goal"] = p.generation.get("goal") or rec.get("goal", "")
+                    rec["segment_count"] = len(p.segments)
+                    media = primary_media(p)
+                    if media is not None:
+                        rec["video_path"] = media.path
+                    if p.export.get("last_output"):
+                        rec["final_video_path"] = p.export["last_output"]
                     return records
             return [index_record(p, rel, now)] + records
 

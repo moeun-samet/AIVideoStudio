@@ -55,6 +55,7 @@ class MpvView(QOpenGLWidget):
     """Shows the controller's mpv. `failed(reason)` when OpenGL or the render API fails."""
     frameReady = Signal()            # emitted on mpv's thread, delivered queued
     failed = Signal(str)
+    ready = Signal()                 # the render context exists: mpv may open its video output
 
     def __init__(self, player, parent=None):
         super().__init__(parent)
@@ -74,6 +75,7 @@ class MpvView(QOpenGLWidget):
         ctx = self.context()
         if ctx is not None:
             ctx.aboutToBeDestroyed.connect(self.release)
+        self.ready.emit()
 
     def set_hidden(self, hidden: bool) -> None:
         if bool(hidden) != self.hidden:

@@ -31,6 +31,9 @@
 | `src/services/studio_export.py` | Final MP4 rendering (`export_jobs.py`), subtitle burn-in (`subtitle_renderer.py`), cute mascot sync, ducked audio mix (`narration_mixer.py`) |
 | `src/services/storage_cleaner.py` | Cleanup cache/temp renders (`%LOCALAPPDATA%\AIVideoStudio\`) |
 | `src/ui_qt/editor_window.py` | Main Qt Editor shell, timeline playback, dockable panels, Full-Page Settings navigation, Smart Prompt preview, export naming (`<source_stem>_ai.mp4`) |
+| `src/ui_qt/shell.py` | The running app: Home window and one editor in turns (open, back to Projects, locks) |
+| `src/ui_qt/home/` | Home window: `window.py` (sidebar, pages), `library_page.py` (project cards), `thumbs.py` (card pictures) |
+| `src/core/library.py` | Library items, filters, favourite / category / delete over `projects.json` (no Qt) |
 | `src/ui_qt/panels/ai.py` | Goal & Video Purpose presets, Smart Prompt toggle + Preview Plan card, AI script controls |
 | `src/ui_qt/panels/voice.py` | Khmer Neural voice selector, speed slider, Clone tab & sample preview |
 | `src/ui_qt/panels/settings.py` | Full-Page Settings view: API keys (Groq/Gemini), custom UI theme colors, storage cleaner, VoxCPM installer |
@@ -67,6 +70,23 @@ python build_exe.py
 ---
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
+
+### 2026-12-21 — P6a-1 Home window and Library in Qt; preview fix for saved projects
+- **PR #65 (P5-5) merged.** Phase 6a started.
+- **Fixed (player):** a saved project whose proxies already existed opened with a black preview, and did not play at all when the video had no sound. mpv loaded the source while the window was still being built and dropped the video ("No render context set").
+  - `PlayerController.wait_for_output()` / `output_ready()` hold the first load until `MpvView.ready` (or `failed`).
+  - mpv now starts paused; before, a project could start playing by itself on open.
+- **Completed (P6a-1, branch `feat/p6a-1-home-library`):**
+  - Without arguments the app starts on the new **Home window** (it used to start on an empty editor, with no way to reach existing projects). `--editor [--project <id>]` still starts in the editor.
+  - `ui_qt/shell.py` (`AppShell`): Home and one editor in one process. "Projects" in the top bar saves, closes the editor, frees the lock and shows Home (it used to quit); it asks first while a script or export is running. Closed editors are deleted once no background job is left.
+  - **Library page:** cards with picture, length, exported/draft, favourite, category; filters, search, open, open exported video / folder, delete, delete all, import (also by dropping videos).
+  - Delete removes the project folder and record; source and exported videos stay. A project open in another editor cannot be deleted or change category.
+  - **Index fixes (`project_store._index_saved`):** saves now write category, goal, source path, the last export and `segment_count`. An export from the Qt editor never reached the Library before, so it stayed "Draft". v1 `segments` are kept for Classic Studio.
+  - Opening a project takes the Library's category (`EditorSession.open`).
+- **Files:** new `src/core/library.py`, `src/ui_qt/shell.py`, `src/ui_qt/home/{__init__,window,library_page,thumbs}.py`, `src/ui_qt/dialogs/confirm.py`; changed `src/core/{project_store,timeline}.py`, `src/ui_qt/{app,bridge,editor_window}.py`, `src/ui_qt/theme/icons.py`, `src/ui_qt/player/{__init__,controller,view}.py`, `src/smoke_test.py`.
+- **Tests:** new `tests/test_library.py` (9), `tests/test_qt_home.py` (22); `tests/test_qt_player.py` +3. Full suite 1048 passed (macOS, offscreen). Checked in real windows on macOS with libmpv: import, play, back to Home and reopen three times.
+- **Measured:** Library refresh with 300 projects 0.24 s.
+- **Next:** P6a-2 Settings on Home, then P6a-3 Voice Clone, P6a-4 Guide.
 
 ### 2026-12-20 — P5-5 parity checklist and cut-over
 - **Completed (P5-5, branch `feat/p5-5-cutover`, stacked on P5-4):**

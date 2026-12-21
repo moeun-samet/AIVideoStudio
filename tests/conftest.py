@@ -48,18 +48,32 @@ def delete_qt_windows():
 @pytest.fixture(autouse=True)
 def config_file(monkeypatch, tmp_path_factory):
     """config.json is the developer's own (API keys): tests save to a throwaway file instead,
-    and what they change in the shared config object is put back."""
+    and start from the default settings."""
     from src.core import config
     folder = tmp_path_factory.getbasetemp() / "config"
     path = folder / f"{next(_config_names)}.json"
     monkeypatch.setattr(config, "CONFIG_FILE_PATH", path)
     manager = config.config_manager
-    before, base = copy.deepcopy(manager.config), copy.deepcopy(manager._base)
+    own = copy.deepcopy(manager.config)
+    manager.config.clear()
+    manager.config.update(copy.deepcopy(config.DEFAULT_CONFIG))
+    monkeypatch.setattr(manager, "_base", copy.deepcopy(config.DEFAULT_CONFIG))
     yield path
-    if manager.config != before:
-        manager.config.clear()
-        manager.config.update(before)
-    manager._base = base
+    manager.config.clear()
+    manager.config.update(own)
+
+
+@pytest.fixture(autouse=True)
+def voice_files(monkeypatch, tmp_path_factory):
+    """The same for cloned voices: tests start without any and never touch the developer's."""
+    from src.core import voice_manager as vm
+    folder = tmp_path_factory.getbasetemp() / "voices" / str(next(_config_names))
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(vm, "VOICE_PROFILES_FILE", folder / "voice_profiles.json")
+    monkeypatch.setattr(vm, "VOICES_STORAGE_DIR", folder)
+    monkeypatch.setattr(vm.voice_manager, "profiles", [])
+    monkeypatch.setattr(vm.voice_manager, "_stamp", None)
+    return folder
 
 
 @pytest.fixture(autouse=True)

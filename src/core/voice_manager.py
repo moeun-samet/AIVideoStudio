@@ -1,11 +1,12 @@
 import json
-import os
 import uuid
 import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
+from src.core import atomic
+from src.core.logger import app_logger
 from src.core.paths import BUNDLED_VOICES_DIR, USER_VOICES_DIR, VOICE_PROFILES_FILE
 from src.utils.ffmpeg_utils import probe_video
 
@@ -30,21 +31,42 @@ def _resolve_voice_file(file_path: str) -> str:
 
 
 class VoiceManager:
-    """Manages persistent custom voice profiles for VoxCPM Voice Cloning."""
+    """Manages persistent custom voice profiles for VoxCPM Voice Cloning.
+
+    The CTk and Qt apps may both be running: the list is read again when the file changed."""
 
     def __init__(self):
         VOICES_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
         self.profiles: List[Dict[str, Any]] = []
         self.version: int = 0
+        self._stamp: Optional[tuple] = None
+        self._unreadable = False
         self.load()
 
+    @staticmethod
+    def _file_stamp() -> Optional[tuple]:
+        try:
+            st = VOICE_PROFILES_FILE.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
+    def _sync(self) -> None:
+        stamp = self._file_stamp()
+        if stamp is not None and stamp != self._stamp:
+            self.load()
+
     def load(self):
+        self._stamp, self._unreadable = self._file_stamp(), False
         if VOICE_PROFILES_FILE.exists():
             try:
                 with open(VOICE_PROFILES_FILE, "r", encoding="utf-8") as f:
                     self.profiles = json.load(f)
-            except Exception:
-                self.profiles = []
+                if not isinstance(self.profiles, list):
+                    raise ValueError("not a list")
+            except Exception as exc:
+                app_logger.error(f"Voice profiles {VOICE_PROFILES_FILE} are unreadable: {exc}")
+                self.profiles, self._unreadable = [], True
             for prof in self.profiles:
                 if isinstance(prof, dict) and prof.get("file_path"):
                     prof["file_path"] = _resolve_voice_file(prof["file_path"])
@@ -59,13 +81,16 @@ class VoiceManager:
     def save(self):
         self.version += 1
         try:
-            VOICE_PROFILES_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with open(VOICE_PROFILES_FILE, "w", encoding="utf-8") as f:
-                json.dump(self.profiles, f, indent=4, ensure_ascii=False)
+            if self._unreadable:             # keep the damaged list for repair
+                shutil.copy2(VOICE_PROFILES_FILE, VOICE_PROFILES_FILE.with_suffix(".damaged.json"))
+                self._unreadable = False
+            atomic.atomic_write_json(VOICE_PROFILES_FILE, self.profiles, indent=4)
+            self._stamp = self._file_stamp()
         except Exception as e:
-            print(f"Error saving voice profiles: {e}")
+            app_logger.error(f"Error saving voice profiles: {e}")
 
     def get_all(self, query: str = "", sort_by: str = "Recently Added") -> List[Dict[str, Any]]:
+        self._sync()
         res = list(self.profiles)
         if query and query.strip():
             q = query.lower().strip()
@@ -109,11 +134,14 @@ class VoiceManager:
             "date_added": datetime.now().strftime("%Y-%m-%d")
         }
 
+        self._sync()
+        new_profile["is_default"] = not self.profiles
         self.profiles.insert(0, new_profile)
         self.save()
         return new_profile
 
     def delete_voice(self, voice_id: str) -> bool:
+        self._sync()
         target = next((v for v in self.profiles if v.get("id") == voice_id), None)
         if not target:
             return False
@@ -136,6 +164,7 @@ class VoiceManager:
         return True
 
     def rename_voice(self, voice_id: str, new_name: str) -> bool:
+        self._sync()
         for v in self.profiles:
             if v.get("id") == voice_id:
                 v["name"] = new_name.strip()
@@ -144,6 +173,7 @@ class VoiceManager:
         return False
 
     def set_default(self, voice_id: str) -> bool:
+        self._sync()
         found = False
         for v in self.profiles:
             is_target = (v.get("id") == voice_id)
@@ -155,6 +185,7 @@ class VoiceManager:
         return found
 
     def get_default(self) -> Optional[Dict[str, Any]]:
+        self._sync()
         for v in self.profiles:
             if v.get("is_default"):
                 return v

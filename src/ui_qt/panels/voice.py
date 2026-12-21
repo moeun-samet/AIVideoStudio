@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from src.core.constants import NARRATION_STYLES
 from src.core.timeline import Project
 from src.core.voice_manager import voice_manager
+from src.services import clone_voices
 from src.ui_qt import widgets as W
 from src.ui_qt.khmer_text import KhmerTextEdit
 from src.ui_qt.panels.ai import GOAL_CHIPS, _CHIP_QSS
@@ -629,9 +630,7 @@ class VoicePanel(Panel):
             pid = str(self.clone_combo.currentData() or "")
             prof = next((p for p in self._clone_profiles if str(p.get("id")) == pid), None)
             if pid and prof:
-                g_raw = str(prof.get("gender") or "")
-                gender = "female" if ("ស្រី" in g_raw or "female" in g_raw.lower()) else "male"
-                return {"engine": "clone", "voice_id": pid, "label": str(prof.get("name") or pid), "gender": gender}
+                return clone_voices.voice_for(prof)
         vid = str(self.std_combo.currentData() or "piseth")
         label = "ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"
         gender = "male" if vid == "piseth" else "female"
@@ -647,7 +646,6 @@ class VoicePanel(Panel):
     # model -> UI ------------------------------------------------------
     def update_project(self, p: Project) -> None:
         v = p.settings.get("default_voice") or {}
-        engine = str(v.get("engine") or "edge")
         vid = str(v.get("voice_id") or "piseth")
         speed = float(p.settings.get("default_speed", 1.0) or 1.0)
         gen = p.generation or {}
@@ -656,7 +654,7 @@ class VoicePanel(Panel):
 
         self._syncing = True
         try:
-            mode = "clone" if engine == "clone" else "edge"
+            mode = "clone" if clone_voices.is_clone(v) else "edge"
             self._active_engine = mode
             if self.mode_seg.value() != "add_clone":
                 self.mode_seg.set_value(mode)
@@ -688,7 +686,7 @@ class VoicePanel(Panel):
 
     def _refresh_active_voice_banner(self) -> None:
         v = self.current_voice()
-        is_clone = v.get("engine") == "clone"
+        is_clone = clone_voices.is_clone(v)
         lbl = str(v.get("label") or ("ពិសិដ្ឋ" if v.get("voice_id") == "piseth" else "ស្រីមុំ"))
         if is_clone:
             self.active_voice_lbl.set_full_text(f"កំពុងប្រើ៖ {lbl} (VoxCPM Clone)")

@@ -29,10 +29,11 @@
 | `src/services/vocpm_service.py` | Edge Neural TTS (`edge-tts` WS + async pool) & VoxCPM daemon bridge (no Google Translate audio mixing) |
 | `src/services/media_indexer.py` | FFmpeg clip probing, thumbnails, waveform peaks (`_safe_replace` Windows retry) |
 | `src/services/studio_export.py` | Final MP4 rendering (`export_jobs.py`), subtitle burn-in (`subtitle_renderer.py`), cute mascot sync, ducked audio mix (`narration_mixer.py`) |
+| `src/services/clone_voices.py` | Cloned voices: the dict a project stores (`voice_for`), repair of old ones, adding a sample |
 | `src/services/storage_cleaner.py` | Cleanup cache/temp renders (`%LOCALAPPDATA%\AIVideoStudio\`) |
 | `src/ui_qt/editor_window.py` | Main Qt Editor shell, timeline playback, dockable panels, Full-Page Settings navigation, Smart Prompt preview, export naming (`<source_stem>_ai.mp4`) |
 | `src/ui_qt/shell.py` | The running app: Home window and one editor in turns (open, back to Projects, locks) |
-| `src/ui_qt/home/` | Home window: `window.py` (sidebar, pages), `library_page.py` (project cards), `thumbs.py` (card pictures) |
+| `src/ui_qt/home/` | Home window: `window.py` (sidebar, pages), `library_page.py` (project cards), `voices_page.py` (cloned voices), `settings_page.py`, `thumbs.py` (card pictures) |
 | `src/core/library.py` | Library items, filters, favourite / category / delete over `projects.json` (no Qt) |
 | `src/ui_qt/panels/ai.py` | Goal & Video Purpose presets, Smart Prompt toggle + Preview Plan card, AI script controls |
 | `src/ui_qt/panels/voice.py` | Khmer Neural voice selector, speed slider, Clone tab & sample preview |
@@ -71,6 +72,20 @@ python build_exe.py
 ---
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
+
+### 2026-12-21 — P6a-3 Voice Clone page on Home; clones are really used
+- **PRs #66 (P6a-1) and #67 (P6a-2) merged.**
+- **Fixed (serious):** a cloned voice chosen in the Qt editor was never used. The panel stored engine `"clone"`; the take engine only knows `"voxcpm"`, so exports were narrated by Piseth and a single segment could not be made. Projects migrated with a clone showed a standard voice in the panel.
+  - New `src/services/clone_voices.py` is the one place that builds, repairs and adds clone voices. Projects and last used values saved the old way are repaired on open. A deleted clone gives an error, never another voice.
+  - **Rule:** build a clone voice only with `clone_voices.voice_for(profile)`, test for one with `clone_voices.is_clone(voice)`.
+  - A Classic Studio clone default now carries over to new projects when the engine is installed. Before, it was stored as the standard voice "cloned" (heard as Piseth); last used values holding that become Piseth, so nothing changes by itself.
+- **Completed (P6a-3, branch `feat/p6a-3-clone`):** Home > **Voices** (Ctrl+2; Settings is now Ctrl+3): list, search, play, add (audio or video), use in new projects, rename, delete, test a sentence. Without the engine a banner leads to Settings.
+- **Voice list (`voice_manager`):** written atomically, read again when the other app changed it; a damaged list is kept as `voice_profiles.damaged.json` instead of being overwritten.
+- `src/ui_qt/player/sample.py` `SamplePlayer`: sample playback shared by the editor and Home (moved from `EditorWindow`).
+- **Tests are isolated further:** they start from the default config and no cloned voices, never the developer's.
+- **Files:** new `src/services/clone_voices.py`, `src/ui_qt/player/sample.py`, `src/ui_qt/home/voices_page.py`, `src/ui_qt/dialogs/add_voice.py`, `tests/test_clone_voices.py` (9), `tests/test_qt_voices.py` (13); changed `src/core/voice_manager.py`, `src/ui_qt/{editor_window,document}.py`, `src/ui_qt/panels/voice.py`, `src/ui_qt/home/window.py`, `tests/conftest.py`, `PARITY_CHECKLIST.md`.
+- **Tests:** full suite 1095 passed (macOS, offscreen). One segment made with the real VoxCPM engine from a project voice, and a sample played through libmpv, on macOS. Not tried by hand on Windows.
+- **Next:** P6a-4 Guide page.
 
 ### 2026-12-21 — P6a-2 Settings on Home, one controller for both windows
 - **Completed (P6a-2, branch `feat/p6a-2-settings`, stacked on P6a-1):**

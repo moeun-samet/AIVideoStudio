@@ -18,6 +18,7 @@ from src.core.commands import UndoStack
 from src.core.logger import app_logger
 from src.core.media_info import media_from_probe
 from src.core.project_store import ProjectStoreError
+from src.core.takes import STANDARD_VOICES
 from src.core.timeline import Project, TimelineError
 from src.ui_qt.bridge import call_async
 
@@ -28,12 +29,23 @@ SAVE_DELAY_MS = 400
 SAVED, SAVING, UNSAVED, SAVE_FAILED = "saved", "saving", "unsaved", "failed"
 
 
+def _default_voice(config: Mapping[str, Any]) -> dict:
+    voice = str(config.get("default_voice") or "piseth")
+    if voice == "cloned":
+        from src.core.voice_manager import voice_manager
+        from src.services import clone_voices
+        from src.services.voxcpm_engine_installer import resolve_engine
+        profile = clone_voices.default_clone(config, voice_manager.get_all())
+        if profile is not None and resolve_engine() is not None:
+            return clone_voices.voice_for(profile)
+    return {"engine": "edge", "voice_id": voice if voice in STANDARD_VOICES else "piseth", "label": ""}
+
+
 def new_editor_project(config: Mapping[str, Any]) -> Project:
     """A new project with the user's defaults (voice, speed, original-audio level)."""
     p = timeline.new_project(NEW_TITLE)
     p.app_version = __version__
-    voice = str(config.get("default_voice") or "piseth")
-    p.settings["default_voice"] = {"engine": "edge", "voice_id": voice, "label": ""}
+    p.settings["default_voice"] = _default_voice(config)
     p.settings["default_speed"] = round(float(config.get("speech_speed", 1.06) or 1.0), 2)
     p.timeline.track("orig_audio").gain = round(float(config.get("bg_audio_volume", 0.15) or 0.0), 2)
     return p

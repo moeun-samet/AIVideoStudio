@@ -97,3 +97,20 @@ Undo/redo, the timeline (cuts, ripple, markers, In/Out, snap), WYSIWYG subtitle 
 | Clean cache (deleted the whole output folder, exports included) | Storage: caches and temporary files only; exports are never deleted | Changed |
 | Theme | Theme: presets and five colours | Yes |
 | Editor switch (Classic Studio) | Not needed: the app starts in Qt; `--studio` still opens Classic Studio | Dropped |
+
+## Voice Clone page (P6a-3)
+
+`src/ui/components/clone_tab.py` against Home > សំឡេង Clone (Voices).
+
+| CTk Clone | Qt | Status |
+|---|---|---|
+| Add voice (file, name, gender, transcript) | "+ Add" dialog; also takes a video and uses its sound (first 20 s) | Yes |
+| Gender "Neutral" | Male or Female, as in the editor's Voice panel | Dropped |
+| Voice list, count, search | Same | Yes |
+| Sort (recent, name, default first) | Newest first, with search | Dropped |
+| Play a sample | Play and stop | Yes |
+| Seek inside a sample | Samples are 5 to 20 s; play again instead | Dropped |
+| Set as default | "Use in new projects" (config.json and the editor's last used voice) | Yes |
+| Rename, delete | Same; delete asks first | Yes |
+| Test a sentence | Test bar at the bottom | Yes |
+| Prepare GPU | The first test loads the model | Dropped |

@@ -114,3 +114,15 @@ Undo/redo, the timeline (cuts, ripple, markers, In/Out, snap), WYSIWYG subtitle 
 | Rename, delete | Same; delete asks first | Yes |
 | Test a sentence | Test bar at the bottom | Yes |
 | Prepare GPU | The first test loads the model | Dropped |
+
+## Guide page (P6a-4)
+
+`src/ui/components/guide_tab.py` against Home > មគ្គុទ្ទេសក៍ (Guide).
+
+| CTk Guide | Qt | Status |
+|---|---|---|
+| Set up API keys, with a button to Settings | Same; the button opens the API Keys tab | Yes |
+| Make a video in Studio | Rewritten for the Qt editor's panels; the button starts a new project | Yes |
+| Voice cloning | Rewritten for the Voices page | Yes |
+| Subtitles and library | Subtitles, export and where projects are kept | Yes |
+| Shortcuts (fixed text) | Every Home and editor shortcut, from the list that binds them | Yes |

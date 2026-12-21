@@ -73,6 +73,14 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-21 — P6a-4 Guide page on Home (Phase 6a complete)
+- **Completed (P6a-4, branch `feat/p6a-4-guide`, stacked on P6a-3, PR #68):** Home > **Guide** (Ctrl+4): four topics in numbered steps (API keys, making a video, subtitles and export, clone voices), each with a button to its page, and every shortcut of Home and the editor.
+- **Rules:** text inside «» in `guide_page.TOPICS` is the exact name of a button or tab; a test fails when one is renamed. Shortcuts come from `shortcuts.REGISTRY` and `HomeWindow.home_shortcuts()`; do not type them into the guide.
+- README describes the Home window instead of the Classic sidebar.
+- **Files:** new `src/ui_qt/home/guide_page.py`, `tests/test_qt_guide.py` (7); changed `src/ui_qt/home/window.py`, `src/ui_qt/theme/icons.py` (guide, keyboard), `README.md`, `PARITY_CHECKLIST.md`.
+- **Tests:** full suite 1102 passed (macOS, offscreen); screenshots checked at 1440x900 and 1100x700. Not tried by hand on Windows.
+- **Next:** Phase 6b (remove CustomTkinter, OpenCV and `khmer_ime.py`), when the user asks. Still open: B1 on a Windows laptop.
+
 ### 2026-12-21 — P6a-3 Voice Clone page on Home; clones are really used
 - **PRs #66 (P6a-1) and #67 (P6a-2) merged.**
 - **Fixed (serious):** a cloned voice chosen in the Qt editor was never used. The panel stored engine `"clone"`; the take engine only knows `"voxcpm"`, so exports were narrated by Piseth and a single segment could not be made. Projects migrated with a clone showed a standard voice in the panel.

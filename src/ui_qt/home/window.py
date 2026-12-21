@@ -14,9 +14,11 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QHBoxLayout, Q
 from src.__version__ import APP_NAME, __version__
 from src.core.constants import ASSETS_DIR
 from src.core.library import Library
-from src.ui_qt import toasts
+from src.ui_qt import shortcuts, toasts
 from src.ui_qt import widgets as W
 from src.ui_qt.document import VIDEO_EXTENSIONS, is_video_path
+from src.ui_qt.home import guide_page
+from src.ui_qt.home.guide_page import GuidePage
 from src.ui_qt.home.library_page import LibraryPage
 from src.ui_qt.home.settings_page import SettingsPage
 from src.ui_qt.home.voices_page import VoicesPage
@@ -25,7 +27,7 @@ from src.ui_qt.theme import icons, tokens
 C = tokens.color
 SIDEBAR_W = 208
 NEW_TEXT = "គម្រោងថ្មី (New)"
-LIBRARY, VOICES, SETTINGS = "library", "voices", "settings"
+LIBRARY, VOICES, SETTINGS, GUIDE = "library", "voices", "settings", "guide"
 VIDEO_FILTER = "វីដេអូ (" + " ".join(f"*{e}" for e in VIDEO_EXTENSIONS) + ")"
 
 
@@ -114,6 +116,7 @@ class HomeWindow(QMainWindow):
         self.add_page(VOICES, "voice", "សំឡេង Clone (Voices)", self._voices_page)
         self._make_settings = make_settings or (lambda: SettingsPage(library.store))
         self.add_page(SETTINGS, "settings", "ការកំណត់ (Settings)", self._settings_page)
+        self.add_page(GUIDE, "guide", guide_page.TITLE, self._guide_page)
 
         self._shortcut(QKeySequence(QKeySequence.StandardKey.New), self.newProjectRequested.emit)
         self._shortcut(QKeySequence(QKeySequence.StandardKey.Find), self._focus_search)
@@ -151,7 +154,7 @@ class HomeWindow(QMainWindow):
     def _voices_page(self) -> VoicesPage:
         page = self._make_voices()
         page.message.connect(self.show_message)
-        page.engineRequested.connect(lambda: self.show_page(SETTINGS).panel.show_page("api"))
+        page.engineRequested.connect(self._show_api_settings)
         return page
 
     def _settings_page(self) -> SettingsPage:
@@ -159,6 +162,30 @@ class HomeWindow(QMainWindow):
         page.message.connect(self.show_message)
         page.themeApplied.connect(self.apply_theme)
         return page
+
+    def _show_api_settings(self) -> None:
+        self.show_page(SETTINGS).panel.show_page("api")
+
+    def _guide_page(self) -> GuidePage:
+        page = GuidePage(self.home_shortcuts())
+        page.targetRequested.connect(self._guide_target)
+        return page
+
+    def _guide_target(self, target: str) -> None:
+        if target == guide_page.NEW:
+            self.newProjectRequested.emit()
+        elif target == guide_page.API:
+            self._show_api_settings()
+        else:
+            self.show_page(target)
+
+    def home_shortcuts(self) -> List[shortcuts.Shortcut]:
+        """This window's shortcuts, for the guide."""
+        def item(key: str, text: str, char: str) -> shortcuts.Shortcut:
+            return shortcuts.Shortcut(key, "home", text, ("Ctrl/⌘", char), (f"Ctrl+{char}",))
+        pages = [item(key, b.text(), str(i)) for i, (key, b) in enumerate(self.nav.items(), start=1)]
+        return [item("new", NEW_TEXT, "N"), item("search", "ស្វែងរកគម្រោង (Search)", "F"), *pages,
+                item("preferences", self.nav[SETTINGS].text(), ",")]
 
     def _focus_search(self) -> None:
         self.show_page(LIBRARY)

@@ -11,7 +11,7 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 from src.utils.platform_utils import open_path
-from src.utils.editor_launch import editor_beta_enabled, launch_editor
+from src.utils.editor_launch import editor_beta_enabled
 from src.core.logger import app_logger
 from src.ui.theme import (
     BG_ROOT, BG_CARD, BG_CARD_ELEVATED, BG_INPUT, BORDER_DEFAULT, BORDER_SUBTLE, BORDER_ACTIVE,
@@ -48,9 +48,11 @@ class LibraryTab(ctk.CTkFrame):
     - Airy 3-column desktop card layout with thumbnail, output play/open, edit, star, delete
     """
 
-    def __init__(self, master, on_edit_project: Callable[[Dict[str, Any]], None], **kwargs):
+    def __init__(self, master, on_edit_project: Callable[[Dict[str, Any]], None],
+                 on_edit_classic: Optional[Callable[[Dict[str, Any]], None]] = None, **kwargs):
         super().__init__(master, fg_color=BG_ROOT, **kwargs)
-        self.on_edit_project = on_edit_project
+        self.on_edit_project = on_edit_project      # Studio: the Qt editor when it is on (P5-5)
+        self.on_edit_classic = on_edit_classic      # Classic Studio, kept for one release
         self.active_category = "វីដេអូទាំងអស់"
         self.search_query = ""
         self.thumbnail_cache = {}
@@ -556,10 +558,10 @@ class LibraryTab(ctk.CTkFrame):
             command=lambda p=proj: self._on_edit_click(p)
         ).pack(side="right", fill="x", expand=True, padx=(8, 0))
 
-        if editor_beta_enabled(config_manager.config):
+        if editor_beta_enabled(config_manager.config) and self.on_edit_classic:
             ctk.CTkButton(
                 card,
-                text="បើកក្នុង Editor ថ្មី (Beta)",
+                text="បើកក្នុង Studio ចាស់ (Classic)",
                 font=ctk.CTkFont(family=FONT_FAMILY_KM, size=11, weight="bold"),
                 fg_color=BTN_DARK,
                 hover_color=BTN_DARK_HOVER,
@@ -568,7 +570,7 @@ class LibraryTab(ctk.CTkFrame):
                 text_color=TEXT_TITLE,
                 height=28,
                 corner_radius=8,
-                command=lambda p_id=pid: self._on_open_in_editor(p_id)
+                command=lambda p=proj: self.on_edit_classic(p)
             ).pack(fill="x", padx=12, pady=(0, 10))
 
     def _on_card_category_changed(self, proj_id: str, new_cat: str):
@@ -583,13 +585,6 @@ class LibraryTab(ctk.CTkFrame):
     def _on_edit_click(self, proj_dict: Dict[str, Any]):
         if self.on_edit_project:
             self.on_edit_project(proj_dict)
-
-    def _on_open_in_editor(self, proj_id: str):
-        try:
-            launch_editor(proj_id)
-        except Exception as exc:
-            app_logger.error(f"Could not start the editor (beta): {exc}")
-            messagebox.showerror("កំហុស", f"មិនអាចបើក Editor ថ្មីបានទេ៖\n{exc}")
 
     def _on_toggle_fav(self, proj_id: str):
         project_manager.toggle_favorite(proj_id)

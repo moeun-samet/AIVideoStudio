@@ -784,8 +784,8 @@ class SettingsTab(ctk.CTkFrame):
         row_cleanup.pack(fill="x", padx=18, pady=(0, 16))
 
         # Qt editor beta (needs PySide6; takes effect after a restart)
-        self.var_editor_beta = ctk.BooleanVar(value=bool(cfg.get("editor_qt_beta", False)))
-        beta_text = "បង្ហាញប៊ូតុង \"បើកក្នុង Editor ថ្មី (Beta)\" (ចាប់ផ្តើមកម្មវិធីឡើងវិញ ដើម្បីប្រើ)"
+        self.var_editor_beta = ctk.BooleanVar(value=bool(cfg.get("editor_qt_beta", True)))
+        beta_text = "Studio បើកក្នុង Editor ថ្មី (បិទ = ប្រើ Studio ចាស់ Classic · ចាប់ផ្តើមកម្មវិធីឡើងវិញ ដើម្បីប្រើ)"
         if not qt_available():
             beta_text += " · មិនទាន់មាន PySide6"
         self._row_editor_beta = ctk.CTkSwitch(

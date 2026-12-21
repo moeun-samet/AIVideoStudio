@@ -68,6 +68,30 @@ python build_exe.py
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-20 — P5-5 parity checklist and cut-over
+- **Completed (P5-5, branch `feat/p5-5-cutover`, stacked on P5-4):**
+  - **Parity checklist:** new `docs/editor-redesign/PARITY_CHECKLIST.md` maps every CTk Studio control to the Qt editor.
+    - Changed: 1-Click is now three steps; Log is now "open logs folder"; copy text is done in the inspector.
+    - Dropped, with reasons: sort, auto-fit timings, script font size.
+  - **Gaps closed in the editor:**
+    - Project inspector: Category combo (`timeline.set_category`, `CATEGORIES`; an unknown older category is kept and shown) and narration level combo (`timeline.set_voice_boost`, `VOICE_BOOSTS` 100/125/150%; the preview and export already read `export.voice_boost`).
+    - Settings > Storage: "បើកថត Log" (`SettingsPanel.logsRequested` → `EditorWindow._open_logs`).
+  - **Cut-over (plan 7.1):**
+    - `DEFAULT_CONFIG.editor_qt_beta = True`.
+    - `config.apply_editor_cutover` turns the flag on once for configs saved during the beta (the `editor_cutover` marker); turning it off afterwards keeps Classic Studio.
+    - `MainWindow._navigate`: sidebar Studio, Ctrl+1 and Guide links open the Qt editor, and the CTk window stays on its tab. It starts on the Library.
+    - Library Edit opens the project in the editor. Ctrl+N / New project open a new editor (`editor_launch.open_studio` reuses a running new-project editor).
+    - If the launch fails, Classic Studio opens.
+    - Classic Studio stays for one release: the Library card's "បើកក្នុង Studio ចាស់ (Classic)" and the Settings switch ("Studio បើកក្នុង Editor ថ្មី"). The Classic Studio button reads "Editor ថ្មី".
+  - README section on Studio and Classic Studio.
+- **Files:** `src/core/config.py`, `src/core/timeline.py`, `src/utils/editor_launch.py`, `src/ui/main_window.py`, `src/ui/components/{library_tab,studio_tab,settings_tab}.py`, `src/ui_qt/{editor_window,app,__init__}.py`, `src/ui_qt/inspector/project.py`, `src/ui_qt/panels/settings.py`, `docs/editor-redesign/PARITY_CHECKLIST.md`, `README.md`; tests `tests/test_qt_app.py` (default on, one-time cut-over, `open_studio` reuse, CTk routing with the editor on/off/failing), new `tests/test_qt_parity.py`.
+- **Tests:** test_qt_app 27, test_qt_parity 4 passed. Full suite 1014 passed (macOS, offscreen).
+- **Phase 5 status:** P5-1..P5-5 done (PRs #61–#65). Open items:
+  - B2 (Edge regenerate) is network-bound.
+  - B1 on a Windows laptop is still to measure.
+  - The packaging spec comment still says "beta". It was left alone because packaging work is in progress.
+- **Next:** Phase 6a (Library, Settings, Clone and Guide move to Qt; the app boots into Qt).
+
 ### 2026-12-20 — P5-4 hardening and performance budgets
 - **Completed (P5-4, branch `feat/p5-4-perf`, stacked on P5-3):**
   - **B5 open time:**

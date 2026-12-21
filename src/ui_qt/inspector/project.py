@@ -3,7 +3,8 @@ original audio, the 2x2 segment-status tiles and a hint."""
 from typing import Dict, Optional
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from src.core import segment_status, timecode, timeline
 from src.core.timeline import Project
@@ -57,8 +58,16 @@ class InfoRow(QWidget):
         lay.addWidget(self.value)
 
 
+CATEGORY_LABEL = "ប្រភេទ (Category)"
+VOICE_BOOST_LABEL = "កម្រិតសំឡេងអត្ថាធិប្បាយ"
+VOICE_BOOST_TEXT = {1.0: "ធម្មតា (100%)", 1.25: "ខ្លាំង (125%)", 1.5: "ខ្លាំងបំផុត (150%)"}
+FIELD_H = 32
+
+
 class ProjectInspector(Panel):
     goalChanged = Signal(str)
+    categoryChanged = Signal(str)
+    voiceBoostChanged = Signal(float)
     issuesRequested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -84,6 +93,28 @@ class ProjectInspector(Panel):
         self.orig = InfoRow("សំឡេងដើម")
         for row in (self.length, self.size, self.voice, self.orig):
             lay.addWidget(row)
+        # Category and narration level: the CTk Studio's category box and voice boost (P5-5)
+        grid_opts = QGridLayout()
+        grid_opts.setContentsMargins(0, 4, 0, 0)
+        grid_opts.setHorizontalSpacing(8)
+        grid_opts.setVerticalSpacing(4)
+        grid_opts.addWidget(W.label(CATEGORY_LABEL, tokens.TYPE_SIZE["meta"], 400, "text.secondary"), 0, 0)
+        grid_opts.addWidget(W.label(VOICE_BOOST_LABEL, tokens.TYPE_SIZE["meta"], 400, "text.secondary"), 0, 1)
+        self.category = QComboBox()
+        self.category.setFixedHeight(FIELD_H)
+        for name in timeline.CATEGORIES:
+            self.category.addItem(name, name)
+        self.category.activated.connect(lambda _i: self._emit_category())
+        grid_opts.addWidget(self.category, 1, 0)
+        self.voice_boost = QComboBox()
+        self.voice_boost.setFixedHeight(FIELD_H)
+        for boost in timeline.VOICE_BOOSTS:
+            self.voice_boost.addItem(VOICE_BOOST_TEXT[boost], boost)
+        self.voice_boost.activated.connect(lambda _i: self._emit_voice_boost())
+        grid_opts.addWidget(self.voice_boost, 1, 1)
+        grid_opts.setColumnStretch(0, 1)
+        grid_opts.setColumnStretch(1, 1)
+        lay.addLayout(grid_opts)
         lay.addSpacing(2)
         lay.addWidget(W.divider(False))
         lay.addSpacing(2)
@@ -122,6 +153,14 @@ class ProjectInspector(Panel):
             return True
         return super().eventFilter(obj, event)
 
+    def _emit_category(self) -> None:
+        if not self._syncing:
+            self.categoryChanged.emit(str(self.category.currentData()))
+
+    def _emit_voice_boost(self) -> None:
+        if not self._syncing:
+            self.voiceBoostChanged.emit(float(self.voice_boost.currentData()))
+
     def _on_goal_edited(self, text: str) -> None:
         if not self._syncing:
             self.goalChanged.emit(text)
@@ -136,6 +175,13 @@ class ProjectInspector(Panel):
         goal = str((p.generation or {}).get("goal") or "")
         self._syncing = True
         try:
+            cat = p.category or "General"
+            if self.category.findData(cat) < 0:             # a category from an older Library
+                self.category.addItem(cat, cat)
+            self.category.setCurrentIndex(self.category.findData(cat))
+            boost = round(float((p.export or {}).get("voice_boost", 1.0)), 2)
+            i = self.voice_boost.findData(boost)
+            self.voice_boost.setCurrentIndex(i if i >= 0 else 0)
             if self.goal_edit.text() != goal:
                 self.goal_edit.set_text(goal)
         finally:

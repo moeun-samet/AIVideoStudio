@@ -1,5 +1,5 @@
 """
-Media indexing and relink matching (plan 3.6; P1-6; T-I1..I5). No Tk or Qt here.
+Media indexing and relink matching (plan 3.6; P1-6; T-I1..I5). No Qt here.
 
 Indexing makes three derived files per source video, in the project's `cache/` folder:
 

@@ -1,6 +1,6 @@
 """Media records from probe results, and the fingerprint used to relink moved files (plan 3.6).
 
-No Tk or Qt here. Probing itself runs FFmpeg and lives in `utils.ffmpeg_utils.probe_media`;
+No Qt here. Probing itself runs FFmpeg and lives in `utils.ffmpeg_utils.probe_media`;
 this module only turns its result into a `timeline.Media`.
 """
 from __future__ import annotations

@@ -16,7 +16,7 @@
   in order on one dispatcher thread, never under the queue lock, so a handler may call back
   into the queue. The Qt bridge turns them into queued signals.
 
-No Tk or Qt here.
+No Qt here.
 """
 from __future__ import annotations
 

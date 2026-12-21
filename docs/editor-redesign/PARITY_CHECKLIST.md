@@ -1,9 +1,11 @@
 # CTk Studio to Qt editor: parity checklist (P5-5)
 
+> **Classic Studio was removed in Phase 6b** (`src/ui/` is gone; the last commit with it is 7cf7948). This list is kept as the record of what moved.
+
 Every control of the CustomTkinter Studio (`src/ui/components/studio_tab.py`) and where it now lives in the Qt editor (`src/ui_qt/`). The cut-over (plan 7.1) depends on this list:
 - the `editor_qt_beta` flag defaults to on;
 - the CTk sidebar's Studio, Ctrl+1, Ctrl+N and the Library's Edit open the Qt editor;
-- Classic Studio stays for one release.
+- Classic Studio stays for one release (removed in Phase 6b).
 
 Status values:
 - **Yes**: the same feature is reachable.
@@ -19,7 +21,7 @@ Status values:
 | Layout ratio buttons (Video 60%, 50:50, Script 60%) | Draggable splitters between the left panel, the preview and the inspector; sizes are kept in `editor_prefs.json` | Changed |
 | 1-Click Auto (script, voices, export in one go) | Three steps: AI panel Generate, toolbar "ផលិតទាំងអស់" (produce all), Export. Each step shows its own progress and can be cancelled. | Changed |
 | Log console | Settings > Storage: "បើកថត Log" opens the logs folder (`app.log`). Added in P5-5. Errors also show as toasts and in the Issues popover. | Changed |
-| Editor Beta button | Not needed: Studio is the editor. Classic Studio shows "Editor ថ្មី" for one release. | Changed |
+| Editor Beta button | Not needed: Studio is the editor. | Changed |
 
 ## 01 Source video
 
@@ -96,7 +98,7 @@ Undo/redo, the timeline (cuts, ripple, markers, In/Out, snap), WYSIWYG subtitle 
 | Output folder | General; Export and "Save SRT" start there | Yes |
 | Clean cache (deleted the whole output folder, exports included) | Storage: caches and temporary files only; exports are never deleted | Changed |
 | Theme | Theme: presets and five colours | Yes |
-| Editor switch (Classic Studio) | Not needed: the app starts in Qt; `--studio` still opens Classic Studio | Dropped |
+| Editor switch (Classic Studio) | Not needed: the app starts in Qt; `--studio` and `--legacy` are accepted and open Home | Dropped |
 
 ## Voice Clone page (P6a-3)
 

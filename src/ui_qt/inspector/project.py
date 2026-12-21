@@ -93,7 +93,7 @@ class ProjectInspector(Panel):
         self.orig = InfoRow("សំឡេងដើម")
         for row in (self.length, self.size, self.voice, self.orig):
             lay.addWidget(row)
-        # Category and narration level: the CTk Studio's category box and voice boost (P5-5)
+        # Category and narration level (P5-5)
         grid_opts = QGridLayout()
         grid_opts.setContentsMargins(0, 4, 0, 0)
         grid_opts.setHorizontalSpacing(8)

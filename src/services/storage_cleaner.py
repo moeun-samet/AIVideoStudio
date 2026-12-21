@@ -11,7 +11,7 @@ Never touches user API keys (`config.json`), custom theme (`editor_prefs.json`),
 Voice Clone profiles/samples (`voice_profiles.json`, `voices/`), source videos,
 or exported MP4 files in `Videos/AI Video Studio`.
 
-No Qt or Tk imports here.
+No Qt imports here.
 """
 from __future__ import annotations
 

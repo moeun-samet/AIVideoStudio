@@ -1,18 +1,18 @@
 """Golden tests for the Khmer-safe subtitle chunker (Phase 0a-1).
 
 The golden ASS files were generated from `main` at 8d157a3, before the chunker was moved out of
-`generate_ass_file`. They pin today's output byte for byte, so the move must not change it.
+`legacy_ass`. They pin today's output byte for byte, so the move must not change it.
 """
 import pytest
 
 from conftest import check_golden
-from src.services.video_processor import generate_ass_file
+from src.services.subtitle_renderer import legacy_ass
 from src.services.subtitle_cues import (
     KHMER_CLUSTER_RE, build_cues, group_pieces, split_khmer_safe_pieces,
 )
 
 ASS_CASES = {
-    # name: generate_ass_file keyword arguments
+    # name: legacy_ass keyword arguments
     "karaoke_yellow_bottom_16x9": dict(font_size=38, color_choice="yellow", res_x=1920, res_y=1080,
                                        sub_position="bottom", sub_box=False, karaoke_highlight=True),
     "plain_white_center_box": dict(font_size=44, color_choice="white", res_x=1920, res_y=1080,
@@ -25,7 +25,7 @@ ASS_CASES = {
 @pytest.mark.parametrize("case", sorted(ASS_CASES))
 def test_ass_output_matches_golden(case, khmer_segments, tmp_path):
     out = tmp_path / f"{case}.ass"
-    generate_ass_file(khmer_segments, str(out), **ASS_CASES[case])
+    legacy_ass(khmer_segments, str(out), **ASS_CASES[case])
     check_golden(f"ass_{case}.ass", out.read_text(encoding="utf-8"))
 
 

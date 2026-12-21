@@ -1,7 +1,5 @@
 """Phase 0a-4: narration past the video end is fitted, then any remainder is reported
 (bug F6: it was cut off without a word)."""
-import threading
-
 import pytest
 
 from src.services.narration_layout import MAX_TEMPO, cut_lines, cut_log_text, cut_warning_text, plan_layout
@@ -54,38 +52,3 @@ def test_warning_and_log_list_every_cut_line_in_order(khmer_segments):
     assert "សរុប 2.29s" in text and "(Narration past video end)" in text
     assert cut_log_text(placements) == "Narration past video end will be cut: 08 0.29s, 09 2.00s (whole line)"
     assert [(c.line_no, c.whole) for c in cut_lines(placements)] == [(8, False), (9, True)]
-
-
-def _fake_tab(answer=None, error=None):
-    from types import SimpleNamespace
-
-    def show(message):
-        if error:
-            raise error
-        return answer
-
-    return SimpleNamespace(after=lambda ms, fn: threading.Thread(target=fn).start(),
-                           _show_cut_warning_dialog=show)
-
-
-@pytest.mark.parametrize("answer", [True, False])
-def test_confirm_from_the_worker_thread_waits_for_the_dialog(answer):
-    from src.ui.components.studio_tab import StudioTab
-
-    result = {}
-    worker = threading.Thread(target=lambda: result.setdefault(
-        "export", StudioTab._confirm_export_despite_cut(_fake_tab(answer=answer), "msg")))
-    worker.start()
-    worker.join(5)
-    assert result["export"] is answer
-
-
-def test_a_failing_dialog_counts_as_cancel():
-    from src.ui.components.studio_tab import StudioTab
-
-    result = {}
-    worker = threading.Thread(target=lambda: result.setdefault(
-        "export", StudioTab._confirm_export_despite_cut(_fake_tab(error=RuntimeError("no display")), "msg")))
-    worker.start()
-    worker.join(5)
-    assert result["export"] is False

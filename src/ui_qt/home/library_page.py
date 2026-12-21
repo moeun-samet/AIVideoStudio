@@ -1,5 +1,5 @@
 """
-Library page (plan 7.9, P6a-1; the CTk "Video Library & History" tab): every project as a card
+Library page (plan 7.9, P6a-1): every project as a card
 with its picture, length, state and category; search, category filters, favourites, open,
 open the exported video, delete.
 """

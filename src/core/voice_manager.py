@@ -33,7 +33,7 @@ def _resolve_voice_file(file_path: str) -> str:
 class VoiceManager:
     """Manages persistent custom voice profiles for VoxCPM Voice Cloning.
 
-    The CTk and Qt apps may both be running: the list is read again when the file changed."""
+    Two copies of the app may be running: the list is read again when the file changed."""
 
     def __init__(self):
         VOICES_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
@@ -183,13 +183,6 @@ class VoiceManager:
         if found:
             self.save()
         return found
-
-    def get_default(self) -> Optional[Dict[str, Any]]:
-        self._sync()
-        for v in self.profiles:
-            if v.get("is_default"):
-                return v
-        return self.profiles[0] if self.profiles else None
 
 
 voice_manager = VoiceManager()

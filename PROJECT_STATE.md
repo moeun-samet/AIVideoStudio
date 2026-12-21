@@ -8,7 +8,7 @@
 ## 1. Snapshot (Current Progress)
 
 - **Project Name:** AI Video Studio (Khmer AI Screen-Recording Voiceover & Studio Editor)
-- **Active Architecture:** PySide6 Qt Timeline Editor (`src/ui_qt/`) — legacy CustomTkinter (`src/ui/`) is deprecated
+- **Active Architecture:** PySide6 Home window + Qt Timeline Editor (`src/ui_qt/`) — the CustomTkinter UI (`src/ui/`) was removed in Phase 6b
 - **Primary Branches:** `develop` (active work) & `main` (merged production baseline) — **NEVER delete remote branches**
 - **Figma UI/UX Source of Truth:** https://www.figma.com/design/qEisCm82McaTdayC5Ed1fk (3 pages: Design Tokens, Editor Workspace, Panels & Flows)
 - **Default TTS Engine:** Microsoft Edge Neural TTS (`km-KH-SreymomNeural`, `km-KH-PisethNeural`) via `src/services/vocpm_service.py`
@@ -33,7 +33,7 @@
 | `src/services/storage_cleaner.py` | Cleanup cache/temp renders (`%LOCALAPPDATA%\AIVideoStudio\`) |
 | `src/ui_qt/editor_window.py` | Main Qt Editor shell, timeline playback, dockable panels, Full-Page Settings navigation, Smart Prompt preview, export naming (`<source_stem>_ai.mp4`) |
 | `src/ui_qt/shell.py` | The running app: Home window and one editor in turns (open, back to Projects, locks) |
-| `src/ui_qt/home/` | Home window: `window.py` (sidebar, pages), `library_page.py` (project cards), `voices_page.py` (cloned voices), `settings_page.py`, `thumbs.py` (card pictures) |
+| `src/ui_qt/home/` | Home window: `window.py` (sidebar, pages), `library_page.py` (project cards), `voices_page.py` (cloned voices), `settings_page.py`, `guide_page.py`, `thumbs.py` (card pictures) |
 | `src/core/library.py` | Library items, filters, favourite / category / delete over `projects.json` (no Qt) |
 | `src/ui_qt/panels/ai.py` | Goal & Video Purpose presets, Smart Prompt toggle + Preview Plan card, AI script controls |
 | `src/ui_qt/panels/voice.py` | Khmer Neural voice selector, speed slider, Clone tab & sample preview |
@@ -46,7 +46,7 @@
 
 ## 3. Non-Negotiable Code & UI Invariants
 
-1. **Zero Emojis in UI Code:** `src/ui_qt/` and `src/ui/` must contain **zero Unicode emojis**. Use vector icons / Qt styles (`tests/` checks this).
+1. **Zero Emojis in UI Code:** `src/ui_qt/` must contain **zero Unicode emojis**. Use vector icons / Qt styles (`tests/` checks this).
 2. **Qt Mnemonic Escaping:** Always write `&&` in `QPushButton`, `QCheckBox`, or segmented control labels when displaying literal `&`.
 3. **Zero Foreign Script Leakage (Zero-Thai Guard):** Generated Khmer scripts/subtitles MUST pass `sanitize_khmer_only` with zero Thai (`\u0e00-\u0e7f`), Lao, or stray non-Khmer CJK characters.
 4. **Universal Prompt & Timestamp Compliance:** Any prompt type (Tutorial, Sharing, Storytelling, Review, News, Comedy, etc.) + explicit time windows (`00:00 - 00:15`, Khmer numerals `០-៩`, `នាទី X ដល់ Y`, `វិនាទីទី X`) must be extracted by `extract_explicit_timestamp_cues()` (`pinned=True`) and strictly followed by Stage 2 script generation.
@@ -72,6 +72,14 @@ python build_exe.py
 ---
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
+
+### 2026-12-21 — P6b-1 CustomTkinter UI removed
+- **PRs #68 (P6a-3) and #69 (P6a-4):** Phase 6a done; both green in CI before merging.
+- **Completed (P6b-1, branch `refactor/p6b-1-remove-classic`, stacked on P6a-4):** `src/ui/` is gone (Classic Studio, `khmer_ime.py`), with what only it used: `project_manager`, `video_processor`, `file_utils`, `editor_launch`, the Tk helpers in `platform_utils`, `StudioExport.run` (v1 rows), `merge_index`, `editor_qt_beta` and unused config defaults, 38 generated icon PNGs.
+  - `--studio` / `--legacy` (old shortcuts) are accepted and open Home. Without PySide6 the app says what to install and exits 1.
+  - **Kept on purpose:** `migrate_v1`, the `studio_*` config defaults and the legacy subtitle writer: they open and export projects made by the old app.
+- **Tests:** the ones that ran through the old UI now use the Qt export path (a migrated v1 project through `run_project`). Full suite 1056 passed (macOS, offscreen). By hand on macOS: a v1 project opened, exported with a real Edge voice and SRT, and its v1 record stayed; `main.py --studio` opens Home.
+- **Next:** P6b-2: drop customtkinter, OpenCV, Pillow and Tcl/Tk from requirements and builds, and put PySide6 in `requirements.txt` (`setup_windows11.bat` never installed it).
 
 ### 2026-12-21 — P6a-4 Guide page on Home (Phase 6a complete)
 - **Completed (P6a-4, branch `feat/p6a-4-guide`, stacked on P6a-3, PR #68):** Home > **Guide** (Ctrl+4): four topics in numbered steps (API keys, making a video, subtitles and export, clone voices), each with a button to its page, and every shortcut of Home and the editor.

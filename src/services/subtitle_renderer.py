@@ -7,13 +7,12 @@ Two ASS writers share the Khmer-safe cues:
   `\\an2\\pos(x,y)` from the style's canvas fraction (or the clip's `pos_override`), so the
   position is the same at every resolution (F20). Without karaoke the text is drawn in the
   base colour, not the highlight colour (F23).
-- **legacy** (`legacy_ass`): today's CTk output, byte for byte. `video_processor.generate_ass_file`
-  calls it, and migrated projects (style preset "v1") render through it so their export
-  matches the v1 app.
+- **legacy** (`legacy_ass`): the output of the app before the editor, byte for byte. Migrated projects
+  (style preset "v1") render through it, so their export looks as it did.
 
 `render_srt` writes the same cues as SubRip; `parse_srt` reads SubRip back (round trip).
 
-No Tk or Qt here.
+No Qt here.
 """
 from __future__ import annotations
 
@@ -66,7 +65,7 @@ def _write(path, lines: Sequence[str]) -> str:
     return str(out_p.resolve())
 
 
-# ------------------------------------------------------------------ legacy (CTk) writer
+# ------------------------------------------------------------------ legacy writer
 V1_COLORS = {"white": "&H00FFFFFF&", "yellow": "&H0000FFFF&", "cyan": "&H00FFFF00&", "green": "&H0000FF00&"}
 
 

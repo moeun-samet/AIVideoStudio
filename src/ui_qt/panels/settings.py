@@ -292,7 +292,7 @@ class SettingsPanel(Panel):
     optionChanged = Signal(str, object)  # config key, value
     outputDirChosen = Signal(str)        # "" = the default folder
     generalShown = Signal()
-    logsRequested = Signal()             # open the logs folder (P5-5: the CTk Studio Log button)
+    logsRequested = Signal()             # open the logs folder
 
     def __init__(self, config: Optional[Dict[str, Any]] = None, parent: Optional[QWidget] = None):
         super().__init__("ការកំណត់ (Settings)", "Theme · API · Data", parent)

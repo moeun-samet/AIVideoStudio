@@ -19,24 +19,21 @@ from typing import Any, Dict, List
 # one fails loudly even if package walking is incomplete).
 REQUIRED_MODULES = [
     "src.core.paths", "src.core.constants", "src.core.config", "src.core.logger",
-    "src.core.voice_manager", "src.core.project_manager", "src.core.licences",
+    "src.core.voice_manager", "src.core.licences",
     "src.core.timecode", "src.core.timeline", "src.core.commands", "src.core.atomic",
     "src.core.project_store", "src.core.library",
     "src.core.takes",
     "src.core.media_info",
     "src.core.migrate_v1", "src.core.segment_status",
     "src.services.gemini_service", "src.services.groq_service",
-    "src.services.vocpm_service", "src.services.voxcpm_engine_installer", "src.services.video_processor",
+    "src.services.vocpm_service", "src.services.voxcpm_engine_installer",
     "src.services.narration_layout", "src.services.subtitle_cues", "src.services.tts_engine",
     "src.services.tts_jobs", "src.services.narration_mixer", "src.services.subtitle_renderer",
     "src.services.ffmpeg_runner", "src.services.export_jobs", "src.services.studio_export",
-    "src.utils.ffmpeg_utils", "src.utils.platform_utils", "src.utils.file_utils", "src.utils.script_utils",
-    "src.utils.editor_launch",
-    "src.ui.theme", "src.ui.icons", "src.ui.ui_utils", "src.ui.khmer_ime", "src.ui.liquid_glass",
-    "src.ui.main_window",
-    "src.ui.components.sidebar", "src.ui.components.studio_tab", "src.ui.components.clone_tab",
-    "src.ui.components.library_tab", "src.ui.components.settings_tab", "src.ui.components.guide_tab",
-    "src.ui.components.log_viewer",
+    "src.utils.ffmpeg_utils", "src.utils.platform_utils", "src.utils.script_utils",
+    "src.ui_qt.app", "src.ui_qt.shell", "src.ui_qt.editor_window",
+    "src.ui_qt.home.window", "src.ui_qt.home.library_page", "src.ui_qt.home.voices_page",
+    "src.ui_qt.home.settings_page", "src.ui_qt.home.guide_page",
 ]
 
 
@@ -104,15 +101,9 @@ def run_smoke_test(out_path: str = "") -> int:
         # Import every module
         failed: Dict[str, str] = {}
         modules = _all_src_modules()
-        # The Qt editor (beta) needs PySide6, which release builds do not bundle until P1-1a.
-        from src.utils.editor_launch import qt_available
-        qt = qt_available()
-        report["qt_editor"] = "available" if qt else "skipped (PySide6 not installed)"
-        if not qt:
-            modules = [m for m in modules if not m.startswith("src.ui_qt")]
         # The QtMultimedia fallback player needs PySide6-Addons; release builds ship Essentials
         # and play through libmpv, so it is optional.
-        if qt and importlib.util.find_spec("PySide6.QtMultimedia") is None:
+        if importlib.util.find_spec("PySide6.QtMultimedia") is None:
             modules = [m for m in modules if m not in OPTIONAL_QT_MULTIMEDIA]
             report["qt_multimedia"] = "skipped (PySide6-Addons not installed)"
         for name in modules:
@@ -124,32 +115,28 @@ def run_smoke_test(out_path: str = "") -> int:
         if failed:
             errors.append(f"{len(failed)} module(s) failed to import")
 
-        # Qt editor fonts register with Qt (offscreen; no window)
-        if qt:
-            import os
-            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-            from PySide6.QtGui import QGuiApplication
-            from src.ui_qt.theme.fonts import register_fonts
-            _qt_app = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])
-            font_report = register_fonts()
-            report["qt_fonts"] = {k: v[:1] for k, v in font_report.families.items()}
-            report["qt_platform"] = _qt_app.platformName()
-            errors.extend(f"qt font: {e}" for e in font_report.errors)
+        # The UI's fonts register with Qt (offscreen; no window)
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtGui import QGuiApplication
+        from src.ui_qt.theme.fonts import register_fonts
+        _qt_app = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])
+        font_report = register_fonts()
+        report["qt_fonts"] = {k: v[:1] for k, v in font_report.families.items()}
+        report["qt_platform"] = _qt_app.platformName()
+        errors.extend(f"qt font: {e}" for e in font_report.errors)
 
         # Video player backend: libmpv if bundled, else PySide6.QtMultimedia (qt_player)
         from src.utils import libmpv
         if libmpv.find_libmpv() is None:
-            if qt:
-                try:
-                    import PySide6.QtMultimedia  # noqa: F401
-                    import PySide6.QtMultimediaWidgets  # noqa: F401
-                    report["libmpv"] = "qt_multimedia_backend"
-                except Exception as exc:
-                    report["libmpv"] = f"missing ({exc})"
-                    if paths.IS_FROZEN:
-                        errors.append("no video player backend (neither libmpv nor QtMultimedia)")
-            else:
-                report["libmpv"] = "skipped (libmpv not found)"
+            try:
+                import PySide6.QtMultimedia  # noqa: F401
+                import PySide6.QtMultimediaWidgets  # noqa: F401
+                report["libmpv"] = "qt_multimedia_backend"
+            except Exception as exc:
+                report["libmpv"] = f"missing ({exc})"
+                if paths.IS_FROZEN:
+                    errors.append("no video player backend (neither libmpv nor QtMultimedia)")
         else:
             try:
                 info = libmpv.self_check()
@@ -157,11 +144,6 @@ def run_smoke_test(out_path: str = "") -> int:
                 info = {"problems": [f"{type(exc).__name__}: {exc}"]}
             report["libmpv"] = info
             errors.extend(f"libmpv: {p}" for p in info["problems"])
-
-        # Fonts actually chosen for the UI
-        from src.ui import theme
-        report["ui_font"] = theme.FONT_FAMILY_UI
-        report["mono_font"] = theme.FONT_FAMILY_MONO
 
         # FFmpeg
         from src.utils.ffmpeg_utils import get_ffmpeg_binary, detect_hardware_encoder

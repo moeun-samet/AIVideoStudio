@@ -33,7 +33,6 @@ from src.utils.platform_utils import IS_MAC, IS_WINDOWS, ensure_executable, no_w
 
 ENGINE_DIR = DATA_DIR / "engines" / "voxcpm"
 ENGINE_PYTHON_VERSION = "3.12"
-MODEL_SIZE_GB = 2.5
 MIN_FREE_GB = 8.0
 REQUIREMENTS_NAME = "engine-requirements.txt"
 
@@ -125,7 +124,7 @@ class VoxCPMEngineInstaller:
     """Blocking install/uninstall; run install() in a worker thread.
 
     on_progress(fraction 0..1, message) and on_log(message, level) are called from that
-    thread: UI code must marshal them onto the Tk thread (e.g. widget.after)."""
+    thread: UI code must marshal them onto the GUI thread."""
 
     def __init__(
         self,

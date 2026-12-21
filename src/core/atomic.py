@@ -1,6 +1,6 @@
 """
 Crash-safe file writes and a small cross-process lock, shared by the project store and the
-library index (the CTk app and the Qt editor run as separate processes on the same files).
+library index (two copies of the app may run on the same files).
 """
 from __future__ import annotations
 

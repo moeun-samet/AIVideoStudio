@@ -38,25 +38,15 @@ def main():
             out = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
         sys.exit(run_smoke_test(out))
 
-    if "--legacy" not in sys.argv and "--studio" not in sys.argv:
-        # Default UI: modern Qt Editor (falls back to legacy CTk only if PySide6 is unavailable)
-        try:
-            from src.ui_qt.app import run_editor
-            sys.exit(run_editor(sys.argv[1:]))
-        except ImportError as exc:
-            if "--editor" in sys.argv:
-                app_logger.critical(f"Editor unavailable: {exc}")
-                print(f"Editor unavailable: {exc}", file=sys.stderr)
-                sys.exit(1)
-            app_logger.warning(f"PySide6 unavailable ({exc}); falling back to legacy UI")
-
-    from src.ui.main_window import launch_app
-    app_logger.info("Starting AI Video Studio (Khmer TTS & Gemini Pipeline)...")
     try:
-        launch_app()
-    except Exception as e:
-        app_logger.critical(f"Unhandled Application Exception: {e}", exc_info=True)
+        from src.ui_qt.app import run_editor
+    except ImportError as exc:
+        app_logger.critical(f"The app cannot start: {exc}")
+        print(f"The app cannot start: {exc}\nInstall its packages: python -m pip install -r requirements.txt",
+              file=sys.stderr)
         sys.exit(1)
+    sys.exit(run_editor(sys.argv[1:]))
+
 
 if __name__ == "__main__":
     main()

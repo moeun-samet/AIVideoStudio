@@ -3,7 +3,7 @@
 import re
 
 from src.services.subtitle_cues import build_cues
-from src.services.video_processor import generate_ass_file, generate_srt_file
+from src.services.subtitle_renderer import legacy_ass, legacy_srt
 
 
 def _ass_seconds(t):
@@ -35,8 +35,8 @@ def _srt_cues(path):
 
 def test_srt_cues_match_the_ass_cues_one_to_one(khmer_segments, tmp_path):
     ass, srt = tmp_path / "s.ass", tmp_path / "s.srt"
-    generate_ass_file(khmer_segments, str(ass), karaoke_highlight=False)
-    generate_srt_file(khmer_segments, str(srt))
+    legacy_ass(khmer_segments, str(ass), karaoke_highlight=False)
+    legacy_srt(khmer_segments, str(srt))
     a, s = _ass_cues(ass), _srt_cues(srt)
     assert [c[2] for c in s] == [c[2] for c in a]
     assert len(s) == len(a)
@@ -48,18 +48,18 @@ def test_srt_output_matches_golden(khmer_segments, tmp_path):
     from conftest import check_golden
 
     out = tmp_path / "s.srt"
-    generate_srt_file(khmer_segments, str(out))
+    legacy_srt(khmer_segments, str(out))
     check_golden("srt_khmer.srt", out.read_text(encoding="utf-8"))
 
 
 def test_srt_numbers_cues_from_one_and_skips_blank_lines(tmp_path):
     out = tmp_path / "s.srt"
-    generate_srt_file([{"start": "00:00", "end": "00:02", "text": "  "},
+    legacy_srt([{"start": "00:00", "end": "00:02", "text": "  "},
                        {"start": "00:02", "end": "00:04.5", "text": "សួស្តី"}], str(out))
     assert out.read_text(encoding="utf-8").splitlines()[:3] == ["1", "00:00:02,000 --> 00:00:04,500", "សួស្តី"]
 
 
 def test_build_cues_is_what_both_files_use(khmer_segments, tmp_path):
     out = tmp_path / "s.srt"
-    generate_srt_file(khmer_segments, str(out))
+    legacy_srt(khmer_segments, str(out))
     assert [c[2] for c in _srt_cues(out)] == [c.text for c in build_cues(khmer_segments)]

@@ -18,7 +18,7 @@ Every policy cuts audio past the timeline end and reports it (`cut_us`). A segme
 levelling after tempo, clip gain and fades, then summing with a peak limiter so overlaps never
 clip. Takes that do not overlap pass the limiter unchanged.
 
-No Tk or Qt here.
+No Qt here.
 """
 from __future__ import annotations
 

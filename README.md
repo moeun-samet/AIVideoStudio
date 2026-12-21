@@ -30,7 +30,7 @@
 ### ទំព័រដើម និង Editor (Phase 6a)
 - កម្មវិធីបើកលើ **ទំព័រដើម (Home)**៖ គម្រោង (Ctrl+1), សំឡេង Clone (Ctrl+2), ការកំណត់ (Ctrl+3), មគ្គុទ្ទេសក៍ (Ctrl+4)។ **គម្រោងថ្មី** (Ctrl+N) ឬចុចលើគម្រោង ដើម្បីបើក Editor។ លើ macOS ប្រើ ⌘ ជំនួស Ctrl។
 - របៀបប្រើជាជំហានៗ និងផ្លូវកាត់ក្តារចុចទាំងអស់ នៅក្នុងទំព័រ **មគ្គុទ្ទេសក៍ (Guide)**។
-- Studio ចាស់ (Classic) នៅបើកបានដោយ `AIVideoStudio --studio` រហូតដល់ Phase 6b។
+- Studio ចាស់ (Classic, CustomTkinter) ត្រូវបានដកចេញក្នុង Phase 6b។ គម្រោងចាស់ៗបើកបានធម្មតាក្នុង Editor។
 - បញ្ជីប្រៀបធៀបមុខងារ៖ [`docs/editor-redesign/PARITY_CHECKLIST.md`](docs/editor-redesign/PARITY_CHECKLIST.md)។
 
 ---

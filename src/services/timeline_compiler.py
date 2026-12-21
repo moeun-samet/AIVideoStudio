@@ -17,7 +17,7 @@ single-source export, so it keeps stream copy when nothing else needs a re-encod
 `range_us` limits the output to a timeline range (In/Out, P5-3): the pieces are clipped to it
 and the narration master, which covers the whole timeline, is read from the range start.
 
-No Tk or Qt here.
+No Qt here.
 """
 from __future__ import annotations
 

@@ -22,11 +22,6 @@ on:
       - "packaging/**"
       - ".github/workflows/release.yml"
   workflow_dispatch:
-    inputs:
-      build_intel:
-        description: "Also build the macOS Intel (x86_64) DMG"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -219,8 +214,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple Silicon always; Intel only when requested on a manual run.
-        runner: ${{ fromJSON(github.event.inputs.build_intel == 'true' && '["macos-15","macos-15-intel"]' || '["macos-15"]') }}
+        # Apple Silicon only: there is no Intel libmpv build yet.
+        runner: [macos-15]
     runs-on: ${{ matrix.runner }}
     env:
       MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
@@ -236,7 +231,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Apple Silicon builds bundle the Qt editor with our LGPL libmpv; build_macos.sh builds it
+      # The app ships our LGPL libmpv; build_macos.sh builds it
       # when this cache (shared with ci.yml) has none for the current pins and scripts.
       - name: Restore native builds
         if: runner.arch == 'ARM64'

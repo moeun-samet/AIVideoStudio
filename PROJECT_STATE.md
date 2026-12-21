@@ -65,13 +65,23 @@
 # Run fast core test suite
 $env:QT_QPA_PLATFORM="offscreen"; python -m pytest tests/test_qt_ai_voice_panels.py tests/test_qt_shell.py tests/test_qt_app.py tests/test_qt_theme.py tests/test_core_timecode.py tests/test_studio_export.py tests/test_tts_engine.py -q
 
-# Build EXE / Installer (only when user requests deployment)
-python build_exe.py
+# Build the installer (only when user requests deployment)
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1   # Windows
+packaging/build_macos.sh                                               # macOS (Apple Silicon); deletes dist/ first
 ```
 
 ---
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
+
+### 2026-12-21 — P6b-2 Dependencies and packaging without the old UI (Phase 6b complete)
+- **Completed (P6b-2, branch `refactor/p6b-2-dependencies`, stacked on P6b-1, PR #70):** customtkinter, OpenCV, Pillow (runtime) and Tcl/Tk are out of requirements, the spec, the notices and the installers. `requirements-qt.txt` is gone: `requirements.txt` has PySide6-Essentials and python-mpv, `requirements-build.txt` has pytest-qt and Pillow (icons, tests).
+  - **Fix:** `setup_windows11.bat` never installed PySide6, so a new source setup on Windows could not start the Qt app. It also installs PySide6-Addons, for the Qt player used when libmpv was not built.
+  - libmpv is now required in builds. `NO_QT` is gone, and so is the Intel Mac build (`build_intel`): there is no Intel libmpv.
+  - The frozen smoke test fails if tkinter, PIL, cv2 or customtkinter is in the bundle.
+- **Tests:** full suite 1056 passed, in the dev venv and in a new venv made from the two requirements files. Local PyInstaller build on macOS: frozen smoke test ok, app 214 MB (295 MB before). The `.bat` files were not run on a Windows PC.
+- **Open:** the CI job `smoke (macos-15)` hung once (PR #69, first try) in `test_wysiwyg_golden._preview_frame`: main thread connecting a QTimer signal, mpv event thread waiting in `mpv_wait_event`. Not reproduced locally (108 runs of the file, and about 590 players with 158,000 timer connects). If it comes back, start from that stack.
+- **Next:** Phase 6 is complete. The later features in plan 7.9 start only when the user asks. `legacy/` and `scripts/legacy/` (old build scripts) are still in the repo.
 
 ### 2026-12-21 — P6b-1 CustomTkinter UI removed
 - **PRs #68 (P6a-3) and #69 (P6a-4):** Phase 6a done; both green in CI before merging.

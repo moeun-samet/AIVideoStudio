@@ -8,6 +8,7 @@ T-L4  LGPL Python packages (edge-tts) must be collected as .py source; the gate 
 """
 import email.message
 import importlib.util
+import re
 import json
 import sys
 from pathlib import Path
@@ -31,7 +32,6 @@ mn = _load_make_notices()
 FAKE_PROBES = {
     "python": lambda: {"version": "3.12.99"},
     "openssl": lambda: {"version": "3.5.99"},
-    "tcl": lambda: {"version": "9.0.99"},
     "pyinstaller": lambda: {"version": "6.99.0"},
     "ffmpeg": lambda: mn.parse_ffmpeg_version(
         "ffmpeg version 9.0 Copyright (c) 2000-2026 the FFmpeg developers\n"
@@ -188,10 +188,11 @@ def test_current_dependencies_pass_the_gate(report):
 
 def test_manifest_components_present(report):
     names = {c.name for c in report.components}
-    for expected in ("Python", "OpenSSL", "Tcl/Tk", "FFmpeg (program)", "PyInstaller bootloader", "uv",
+    for expected in ("Python", "OpenSSL", "FFmpeg (program)", "PyInstaller bootloader", "uv",
                      "Kantumruy Pro (font)", "Battambang (font, file KhmerOSBattambang.ttf)",
-                     "VoxCPM (Voice Clone engine source)", "edge-tts", "customtkinter", "certifi"):
+                     "VoxCPM (Voice Clone engine source)", "edge-tts", "PySide6_Essentials", "python-mpv", "certifi"):
         assert expected in names, expected
+    assert not {"Tcl/Tk", "customtkinter", "opencv-python", "pillow", "Pillow"} & names
 
 
 # ---------------------------------------------------------------- T-L1 deterministic output
@@ -330,10 +331,8 @@ class _FakeDist:
 
 
 def _collect_with(tmp_path, installed, manifest):
-    base = tmp_path / "requirements.txt"
-    base.write_text("basepkg\n", encoding="utf-8")
-    qt = tmp_path / "requirements-qt.txt"
-    qt.write_text("qtpkg\n", encoding="utf-8")
+    reqs = tmp_path / "requirements.txt"
+    reqs.write_text("basepkg\n", encoding="utf-8")
     man = tmp_path / "manifest.toml"
     man.write_text(manifest, encoding="utf-8")
 
@@ -341,21 +340,14 @@ def _collect_with(tmp_path, installed, manifest):
         if name not in installed:
             raise mn.md.PackageNotFoundError(name)
         return _FakeDist(name, installed[name])
-    return mn.collect(manifest_path=man, requirements=[base, qt], probes=FAKE_PROBES, get_dist=get_dist)
+    return mn.collect(manifest_path=man, requirements=reqs, probes=FAKE_PROBES, get_dist=get_dist)
 
 
-QT_OVERRIDE = '[[override]]\npackage = "qtdep"\nlicense = "MIT"\nreason = "test"\n'
-
-
-def test_overrides_of_a_requirements_file_that_is_not_installed_are_not_stale(tmp_path):
-    report = _collect_with(tmp_path, {"basepkg": ()}, QT_OVERRIDE)
-    assert not [p for p in report.problems if "override" in p]
-
-
-def test_a_stale_override_is_reported_when_everything_is_installed(tmp_path):
-    report = _collect_with(tmp_path, {"basepkg": (), "qtpkg": ()}, QT_OVERRIDE)
-    assert "override for 'qtdep' matches no bundled package" in report.problems
-    report = _collect_with(tmp_path, {"basepkg": (), "qtpkg": ("qtdep",), "qtdep": ()}, QT_OVERRIDE)
+def test_a_stale_override_is_reported(tmp_path):
+    override = '[[override]]\npackage = "dep"\nlicense = "MIT"\nreason = "test"\n'
+    report = _collect_with(tmp_path, {"basepkg": ()}, override)
+    assert "override for 'dep' matches no bundled package" in report.problems
+    report = _collect_with(tmp_path, {"basepkg": ("dep",), "dep": ()}, override)
     assert not [p for p in report.problems if "override" in p]
 
 
@@ -419,3 +411,13 @@ def test_winpthreads_version_comes_from_the_build_info(tmp_path):
         mn.probe_winpthreads([lib, cli])
     with pytest.raises(ValueError):
         mn.probe_winpthreads([])
+
+
+def test_the_app_needs_and_ships_no_tk_opencv_or_pillow():
+    needed = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
+    spec = SPEC_FILE.read_text(encoding="utf-8")
+    for package, module in (("customtkinter", "customtkinter"), ("opencv", "cv2"), ("pillow", "PIL")):
+        assert not re.search(rf"^{package}", needed, re.M) and f'"{module}"' in spec
+        pattern = re.compile(rf"^\s*(import|from) {module}\b", re.M)
+        assert not [p.name for p in (ROOT / "src").rglob("*.py") if pattern.search(p.read_text(encoding="utf-8"))]
+    assert '"tkinter"' in spec

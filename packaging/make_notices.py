@@ -7,7 +7,7 @@ Build the third-party notices shipped with the app, and enforce the licence poli
 
 Run it with the interpreter that builds the app (the build venv): it reads the licence
 metadata of the Python packages installed there, and probes the Python runtime, OpenSSL,
-Tcl/Tk, FFmpeg and PyInstaller that PyInstaller will bundle. Everything that is not a Python
+FFmpeg and PyInstaller that PyInstaller will bundle. Everything that is not a Python
 package is described in packaging/licenses/manifest.toml.
 
 Output (git-ignored, regenerated on every build, identical for identical inputs):
@@ -44,9 +44,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "packaging" / "licenses" / "manifest.toml"
 SPEC = ROOT / "packaging" / "AIVideoStudio.spec"
-# The Qt editor's packages are bundled when the build env has them (requirements-qt.txt);
-# packages that are not installed are skipped, so a build without Qt lists none of them.
-REQUIREMENTS = [ROOT / "requirements.txt", ROOT / "requirements-qt.txt"]
+REQUIREMENTS = ROOT / "requirements.txt"
 PINS = ROOT / "packaging" / "thirdparty" / "pins.toml"
 DEFAULT_OUT = ROOT / "build" / "licenses"
 SCHEMA = 1
@@ -362,11 +360,6 @@ def probe_openssl() -> Dict[str, str]:
     return {"version": m.group(1)} if m else {}
 
 
-def probe_tcl() -> Dict[str, str]:
-    import tkinter
-    return {"version": str(tkinter.Tcl().eval("info patchlevel"))}
-
-
 def probe_pyinstaller() -> Dict[str, str]:
     return {"version": md.version("pyinstaller")}
 
@@ -488,7 +481,6 @@ CONDITIONS: Dict[str, Callable[[], bool]] = {
 PROBES: Dict[str, Callable[[], Dict[str, str]]] = {
     "python": probe_python,
     "openssl": probe_openssl,
-    "tcl": probe_tcl,
     "pyinstaller": probe_pyinstaller,
     "ffmpeg": probe_ffmpeg,
     "ffmpeg_own": lambda: {**probe_ffmpeg(), "source_url": probe_pin("ffmpeg")["source_url"]},
@@ -598,7 +590,7 @@ def check_policy(components: List[Component], py_modules: set) -> List[str]:
     return problems
 
 
-def collect(root: Path = ROOT, manifest_path: Path = MANIFEST, requirements=REQUIREMENTS,
+def collect(root: Path = ROOT, manifest_path: Path = MANIFEST, requirements: Path = REQUIREMENTS,
             spec: Path = SPEC, probes: Optional[Dict[str, Callable]] = None,
             get_dist: Callable[[str], object] = md.distribution,
             conditions: Optional[Dict[str, Callable]] = None, platform: str = sys.platform) -> Report:
@@ -608,18 +600,9 @@ def collect(root: Path = ROOT, manifest_path: Path = MANIFEST, requirements=REQU
     overrides = {canonicalize_name(o["package"]): o for o in manifest.get("override", [])}
     comps = manifest_components(manifest, root, PROBES if probes is None else probes, problems, conditions,
                                 platform)
-    files = [requirements] if isinstance(requirements, Path) else list(requirements)
-    files = [f for f in files if f.is_file()]
-    per_file = [walk_requirements(_req_roots(f), get_dist) for f in files]
-    dists: Dict[str, object] = {}
-    for found in per_file:
-        dists.update(found)
-    # A requirements file with nothing installed is not part of this build (the Qt editor
-    # on a platform that does not ship it yet). Its overrides cannot match then, so a stale
-    # override is only reported when every file is installed.
-    if all(per_file):
-        unused = sorted(set(overrides) - set(dists))
-        problems += [f"override for '{u}' matches no bundled package" for u in unused]
+    dists = walk_requirements(_req_roots(requirements), get_dist)
+    unused = sorted(set(overrides) - set(dists))
+    problems += [f"override for '{u}' matches no bundled package" for u in unused]
     comps += package_components(dists, overrides)
     comps.sort(key=lambda c: (KIND_ORDER.get(c.kind, 9), c.name.lower()))
     problems += check_policy(comps, spec_py_modules(spec))

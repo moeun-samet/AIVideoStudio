@@ -106,6 +106,11 @@ def run_smoke_test(out_path: str = "") -> int:
         if importlib.util.find_spec("PySide6.QtMultimedia") is None:
             modules = [m for m in modules if m not in OPTIONAL_QT_MULTIMEDIA]
             report["qt_multimedia"] = "skipped (PySide6-Addons not installed)"
+        if paths.IS_FROZEN:
+            # Not used, and not in the licence notices
+            extra = [m for m in ("tkinter", "PIL", "cv2", "customtkinter") if importlib.util.find_spec(m)]
+            if extra:
+                errors.append(f"bundled but not used: {', '.join(extra)}")
         for name in modules:
             try:
                 importlib.import_module(name)

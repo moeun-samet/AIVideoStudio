@@ -84,7 +84,7 @@ What differs from macOS:
 
 `check_native.py` runs the same LGPL and playback checks on Windows. It also reads each DLL's import table (`pe_imports`) and fails if a DLL needs something that is neither in the build nor in `System32`. `--cli` checks that `ffmpeg.exe` imports system DLLs only.
 
-CI builds both in the Windows job. Each has its own cache, saved as soon as its build passes. The gates run there, and the tests and the smoke test then use the builds. `packaging/build_windows.ps1` does not build them, because it runs outside MSYS2. It gates them and bundles them: the DLLs go to `_internal`, and the program goes to `_internal/tools/ffmpeg.exe`. If libmpv is missing it stops, unless `NO_QT=1` is set. If the program is missing, it falls back to the imageio-ffmpeg binary. The release workflow builds both before running the script, and it checks the installed app for them.
+CI builds both in the Windows job. Each has its own cache, saved as soon as its build passes. The gates run there, and the tests and the smoke test then use the builds. `packaging/build_windows.ps1` does not build them, because it runs outside MSYS2. It gates them and bundles them: the DLLs go to `_internal`, and the program goes to `_internal/tools/ffmpeg.exe`. If libmpv is missing it stops. If the program is missing, it falls back to the imageio-ffmpeg binary. The release workflow builds both before running the script, and it checks the installed app for them.
 
 ## The FFmpeg program (P1-1c)
 

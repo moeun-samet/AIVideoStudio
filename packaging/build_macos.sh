@@ -9,15 +9,12 @@
 #   BUILD_VENV=.venv-build       where the clean build venv is created
 #   SKIP_VENV=1                  reuse BUILD_VENV as-is (faster local rebuilds)
 #   SKIP_DMG=1                   stop after the signed .app
-#   NO_QT=1                      leave the Qt editor (PySide6 + libmpv) out
 #   AIVS_LIBMPV_DIR=...          use this libmpv build instead of build/thirdparty-macos
 #   AIVS_FFMPEG_CLI=...          use this FFmpeg program instead of build/thirdparty-macos
 #
-# On Apple Silicon the app bundles the Qt editor (beta) with our own LGPL libmpv, built from
-# packaging/thirdparty when build/thirdparty-macos/out has none yet (about 10 minutes, once).
-# Intel builds leave the editor out: the beta's libmpv is arm64 only (plan 5.5).
-# Apple Silicon builds also ship our own FFmpeg program (tools/ffmpeg, GPL, P1-1c), built the
-# same way; Intel builds keep the imageio-ffmpeg binary.
+# Apple Silicon only: the app's libmpv is arm64 (plan 5.5). It ships our own LGPL libmpv and our
+# own FFmpeg program (tools/ffmpeg, GPL), both built from packaging/thirdparty when
+# build/thirdparty-macos/out has none yet (about 10 minutes, once).
 #   MAC_CODESIGN_IDENTITY, APPLE_* see packaging/macos/sign_and_notarize.sh
 set -euo pipefail
 
@@ -27,6 +24,11 @@ BUILD_VENV="${BUILD_VENV:-.venv-build}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "This script builds the macOS app; run it on macOS." >&2
+  exit 1
+fi
+
+if [[ "$(uname -m)" != "arm64" ]]; then
+  echo "Only Apple Silicon builds are supported: there is no Intel libmpv build yet." >&2
   exit 1
 fi
 
@@ -54,18 +56,11 @@ case "$PY_REAL" in
   /Library/Frameworks/Python.framework/*) ;;
   */uv/python/*|*/opt/homebrew/*|*/usr/local/Cellar/*)
     echo "WARNING: this is not a python.org build (uv/Homebrew). The app will work on this"
-    echo "         Mac's architecture only, and bundles that Python's own Tcl/Tk."
+    echo "         Mac's architecture only."
     echo "         Release builds should use python.org 3.12 universal2 (CI does)." ;;
 esac
 
-QT=1
-if [[ "${NO_QT:-0}" == "1" || "$(uname -m)" != "arm64" ]]; then
-  QT=0
-  echo "==> Qt editor: left out ($([[ "${NO_QT:-0}" == "1" ]] && echo NO_QT=1 || echo "not arm64"))"
-fi
 REQS=(-r requirements.txt -r requirements-build.txt)
-# pytest-qt for the Qt tests; it only loads when a Qt binding is installed
-[[ "$QT" == "1" ]] && REQS+=(-r requirements-qt.txt pytest-qt==4.5.0)
 
 # ------------------------------------------------------------------ clean venv
 if [[ "${SKIP_VENV:-0}" != "1" ]]; then
@@ -91,26 +86,22 @@ native_build() {          # native_build <script>: build into build/thirdparty-m
   fi
   PYTHON="$NATIVE_VENV/bin/python" bash "packaging/thirdparty/macos/$1" "$ROOT/build/thirdparty-macos"
 }
-if [[ "$QT" == "1" ]]; then
-  export AIVS_LIBMPV_DIR="${AIVS_LIBMPV_DIR:-$ROOT/build/thirdparty-macos/out/lib}"
-  if [[ ! -f "$AIVS_LIBMPV_DIR/libmpv.2.dylib" ]]; then
-    echo "==> Building libmpv (packaging/thirdparty)"
-    native_build build_libmpv.sh
-    AIVS_LIBMPV_DIR="$ROOT/build/thirdparty-macos/out/lib"
-  fi
-  echo "==> libmpv licence gate: $AIVS_LIBMPV_DIR"
-  "$VPY" packaging/thirdparty/check_native.py "$AIVS_LIBMPV_DIR"
+export AIVS_LIBMPV_DIR="${AIVS_LIBMPV_DIR:-$ROOT/build/thirdparty-macos/out/lib}"
+if [[ ! -f "$AIVS_LIBMPV_DIR/libmpv.2.dylib" ]]; then
+  echo "==> Building libmpv (packaging/thirdparty)"
+  native_build build_libmpv.sh
+  AIVS_LIBMPV_DIR="$ROOT/build/thirdparty-macos/out/lib"
 fi
-if [[ "$(uname -m)" == "arm64" ]]; then
-  export AIVS_FFMPEG_CLI="${AIVS_FFMPEG_CLI:-$ROOT/build/thirdparty-macos/out/tools/ffmpeg}"
-  if [[ ! -x "$AIVS_FFMPEG_CLI" ]]; then
-    echo "==> Building the FFmpeg program (packaging/thirdparty)"
-    native_build build_ffmpeg_cli.sh
-    AIVS_FFMPEG_CLI="$ROOT/build/thirdparty-macos/out/tools/ffmpeg"
-  fi
-  echo "==> FFmpeg program gate: $AIVS_FFMPEG_CLI"
-  "$VPY" packaging/thirdparty/check_native.py --cli "$AIVS_FFMPEG_CLI"
+echo "==> libmpv licence gate: $AIVS_LIBMPV_DIR"
+"$VPY" packaging/thirdparty/check_native.py "$AIVS_LIBMPV_DIR"
+export AIVS_FFMPEG_CLI="${AIVS_FFMPEG_CLI:-$ROOT/build/thirdparty-macos/out/tools/ffmpeg}"
+if [[ ! -x "$AIVS_FFMPEG_CLI" ]]; then
+  echo "==> Building the FFmpeg program (packaging/thirdparty)"
+  native_build build_ffmpeg_cli.sh
+  AIVS_FFMPEG_CLI="$ROOT/build/thirdparty-macos/out/tools/ffmpeg"
 fi
+echo "==> FFmpeg program gate: $AIVS_FFMPEG_CLI"
+"$VPY" packaging/thirdparty/check_native.py --cli "$AIVS_FFMPEG_CLI"
 
 echo "==> Unit tests"
 "$VPY" -m pytest -q tests

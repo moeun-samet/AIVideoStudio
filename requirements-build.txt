@@ -1,5 +1,8 @@
-# Build-time tools (installed on top of requirements.txt by packaging/build_*.{sh,ps1} and CI)
+# Build and test tools (installed on top of requirements.txt by packaging/build_*.{sh,ps1} and CI);
+# none of them ships in the app. Pillow makes the icons and reads frames in tests.
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11
 platformdirs==4.14.10
 pytest==9.2.0
+pytest-qt==4.5.0
+Pillow>=10.0.0

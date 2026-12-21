@@ -5,7 +5,7 @@
 # Fields:
 #   name, license (SPDX expression), kind, homepage   required
 #   version          fixed string, or set by `probe` at build time
-#   probe            python | openssl | tcl | ffmpeg | pyinstaller (reads the build environment)
+#   probe            python | openssl | ffmpeg | pyinstaller (reads the build environment)
 #   source_url       exact source for this version ({version} is filled in)
 #   license_files    licence texts, relative to the repo root
 #   copyright        copyright lines printed above the licence text
@@ -37,16 +37,6 @@ source_url = "https://github.com/openssl/openssl/releases/download/openssl-{vers
 license_files = ["packaging/licenses/texts/Apache-2.0.txt"]
 copyright = "Copyright (c) 1998-2026 The OpenSSL Project Authors. Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson."
 notes = "Shipped with Python for HTTPS."
-
-[[component]]
-name = "Tcl/Tk"
-probe = "tcl"
-license = "TCL"
-kind = "runtime"
-homepage = "https://www.tcl-lang.org/"
-source_url = "https://sourceforge.net/projects/tcl/files/Tcl/{version}/"
-license_files = ["packaging/licenses/texts/TCL.txt"]
-notes = "Shipped with Python; used by the user interface (tkinter / CustomTkinter)."
 
 [[component]]
 name = "FFmpeg (program)"
@@ -190,7 +180,7 @@ bundled_if = "libmpv"
 replaceable = "shared library"
 license_files = ["packaging/licenses/texts/mpv-Copyright.txt", "packaging/licenses/texts/LGPL-2.1-only.txt"]
 copyright = "Copyright (c) the mpv developers"
-notes = "Video playback in the editor. Built by us with -Dgpl=false (LGPL), with small build patches published with the sources (packaging/thirdparty/patches/mpv). A shared library loaded at run time; you can replace it with your own build. Windows: the file in the app's _internal folder. macOS: the file in AI Video Studio.app/Contents/Frameworks, then re-sign the app ad hoc with codesign --force --deep -s - \"AI Video Studio.app\" (replacing a file breaks the signature)."
+notes = "Video playback. Built by us with -Dgpl=false (LGPL), with small build patches published with the sources (packaging/thirdparty/patches/mpv). A shared library loaded at run time; you can replace it with your own build. Windows: the file in the app's _internal folder. macOS: the file in AI Video Studio.app/Contents/Frameworks, then re-sign the app ad hoc with codesign --force --deep -s - \"AI Video Studio.app\" (replacing a file breaks the signature)."
 
 [[component]]
 name = "FFmpeg libraries (used by libmpv)"
@@ -321,18 +311,9 @@ notes = "POSIX threads for Windows, from the MSYS2 UCRT64 toolchain (version abo
 # package's licence file before adding one, and say why.
 
 [[override]]
-package = "customtkinter"
-license = "MIT"
-reason = "the License field says CC0 but the classifier and the LICENSE file say MIT"
-
-[[override]]
 package = "pyasn1-modules"
 license = "BSD-2-Clause"
 reason = "the License field says only 'BSD'; the LICENSE.txt text is the 2-clause BSD licence"
-
-[[override]]
-package = "opencv-python"
-notes = "The wheel also contains third-party libraries under their own licences (some LGPL), listed in its LICENSE-3RD-PARTY.txt below."
 
 [[override]]
 package = "edge-tts"
@@ -344,7 +325,7 @@ license = "LGPL-3.0-only"
 reason = "offered under LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only; we use the LGPL-3.0 option (plan 6.1)"
 license_files = ["packaging/licenses/texts/LGPL-3.0-only.txt", "packaging/licenses/texts/GPL-3.0-only.txt"]
 replaceable = "shared libraries"
-notes = "Qt 6 and its Python bindings, for the new editor. Shipped unmodified as shared libraries and extension modules (never static, never one-file), so you can replace them: Windows: _internal/PySide6; macOS: AI Video Studio.app/Contents/Frameworks/PySide6, then re-sign the app ad hoc with codesign --force --deep -s - \"AI Video Studio.app\". Qt source: https://download.qt.io/official_releases/qt/"
+notes = "Qt 6 and its Python bindings, for the user interface. Shipped unmodified as shared libraries and extension modules (never static, never one-file), so you can replace them: Windows: _internal/PySide6; macOS: AI Video Studio.app/Contents/Frameworks/PySide6, then re-sign the app ad hoc with codesign --force --deep -s - \"AI Video Studio.app\". Qt source: https://download.qt.io/official_releases/qt/"
 
 [[override]]
 package = "shiboken6"

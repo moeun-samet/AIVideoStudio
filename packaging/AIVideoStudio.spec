@@ -69,11 +69,11 @@ if not UV_BIN.is_file():
     raise SystemExit(f"{UV_BIN} missing: run `python packaging/fetch_uv.py` first")
 binaries.append((str(UV_BIN), "tools"))
 
-hiddenimports = ["PIL._tkinter_finder", "tkinter.colorchooser"]
+hiddenimports = []
 if IS_WIN:
     hiddenimports.append("winsound")
 
-for pkg in ("customtkinter", "edge_tts", "certifi"):
+for pkg in ("edge_tts", "certifi"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -98,28 +98,17 @@ elif ffmpeg_files:
 else:
     raise SystemExit("no FFmpeg program: build packaging/thirdparty or pip install imageio-ffmpeg")
 
-# ---------------------------------------------------------------- the Qt editor (beta)
-# Bundled when the build env has PySide6 (requirements-qt.txt): then our own LGPL libmpv must
-# be bundled too (packaging/thirdparty; AIVS_LIBMPV_DIR or the default build output). The
-# libraries stay separate files (onedir), so users can replace them (LGPL).
-try:
-    import PySide6  # noqa: F401
-    HAS_QT = True
-except ImportError:
-    HAS_QT = False
-if HAS_QT:
-    default = ROOT / "build" / ("thirdparty-windows/out/bin" if IS_WIN else "thirdparty-macos/out/lib")
-    LIBMPV_DIR = Path(os.environ.get("AIVS_LIBMPV_DIR") or default)
-    lib_glob = "*.dll" if IS_WIN else "*.dylib"
-    libmpv_name = "libmpv-2.dll" if IS_WIN else "libmpv.2.dylib"
-    if (LIBMPV_DIR / libmpv_name).is_file():
-        for lib in sorted(LIBMPV_DIR.glob(lib_glob)):
-            binaries.append((str(lib), "."))
-        hiddenimports += ["mpv"]
-    hiddenimports += [
-        "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets",
-        "PySide6.QtSvg", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets",
-    ]
+# ---------------------------------------------------------------- Qt and the video player
+# PySide6 comes from requirements.txt. Our own LGPL libmpv (packaging/thirdparty;
+# AIVS_LIBMPV_DIR or the default build output) must be built first. The libraries stay
+# separate files (onedir), so users can replace them (LGPL).
+default = ROOT / "build" / ("thirdparty-windows/out/bin" if IS_WIN else "thirdparty-macos/out/lib")
+LIBMPV_DIR = Path(os.environ.get("AIVS_LIBMPV_DIR") or default)
+if not (LIBMPV_DIR / ("libmpv-2.dll" if IS_WIN else "libmpv.2.dylib")).is_file():
+    raise SystemExit(f"libmpv not found in {LIBMPV_DIR}: build it first (packaging/thirdparty/README.md)")
+for lib in sorted(LIBMPV_DIR.glob("*.dll" if IS_WIN else "*.dylib")):
+    binaries.append((str(lib), "."))
+hiddenimports += ["mpv", "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets", "PySide6.QtSvg"]
 
 datas += collect_data_files("google.genai")
 datas += copy_metadata("google.genai")
@@ -132,6 +121,9 @@ EXCLUDES = [
     "scipy", "sklearn", "matplotlib", "onnxruntime", "tensorflow", "numba",
     "pandas", "IPython", "jupyter", "notebook", "funasr", "modelscope",
     "pytest", "PyInstaller",
+    # Not used by the app. google-genai imports Pillow when it is there (the build venv has it for
+    # the icons), and it must not ship without a notice.
+    "PIL", "tkinter", "_tkinter", "cv2", "customtkinter",
 ]
 
 a = Analysis(

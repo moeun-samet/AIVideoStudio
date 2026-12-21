@@ -42,7 +42,7 @@
 suport/
 ├── main.py                              # Entrypoint ចម្បង (PySide6 Qt Studio)
 ├── run.bat                              # Script សម្រាប់ Run កម្មវិធីលើ Windows
-├── build_exe.py / setup_installer.iss   # បង្កើត .exe និង Windows Installer
+├── packaging/                           # បង្កើត Windows Installer និង macOS DMG
 ├── PROJECT_STATE.md                     # ឯកសារតាមដានស្ថានភាពគម្រោង (Token-Saver Ledger)
 ├── AGENTS.md / GEMINI.md                # ច្បាប់សម្រាប់ AI Agent & Handoff Protocol
 ├── .agents/skills/aivs-project-context/ # Skill សម្រាប់រក្សាទុក Context និង Update State
@@ -51,7 +51,7 @@ suport/
 │   ├── utils/
 │   │   ├── prompt_planner.py            # Stage 1 Smart Prompt + Explicit Timestamp Pinning
 │   │   ├── script_utils.py              # Stage 2 Prompt Builder + 3-Layer Zero-Thai Guard
-│   │   └── ffmpeg_utils.py / file_utils.py # FFmpeg duration/probe & file utilities
+│   │   └── ffmpeg_utils.py              # FFmpeg duration/probe utilities
 │   ├── services/
 │   │   ├── groq_service.py              # Groq Vision OCR + Timed Khmer Script Generator
 │   │   ├── gemini_service.py            # Gemini Vision + Script Fallback
@@ -85,11 +85,14 @@ python main.py
 $env:QT_QPA_PLATFORM="offscreen"; python -m pytest tests/test_qt_ai_voice_panels.py tests/test_qt_shell.py tests/test_qt_app.py tests/test_qt_theme.py tests/test_core_timecode.py tests/test_studio_export.py tests/test_tts_engine.py -q
 ```
 
-### 3. Build Windows Executable & Installer
+### 3. Build Installer (Windows & macOS)
 ```powershell
-python build_exe.py
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1   # Windows
 ```
-ឯកសារ Setup (`AIVideoStudio_Setup.exe`) ត្រូវបានបង្កើតតាម `setup_installer.iss` (ត្រូវ Build ពេលត្រូវការ Deploy)។
+```bash
+packaging/build_macos.sh                                               # macOS (Apple Silicon)
+```
+លទ្ធផលស្ថិតក្នុង `dist/`។ ព័ត៌មានលម្អិត៖ `docs/BUILDING.md` (ត្រូវ Build ពេលត្រូវការ Deploy)។
 
 ---
 

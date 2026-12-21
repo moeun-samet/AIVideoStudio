@@ -12,7 +12,6 @@ import time
 import pytest
 
 from src.core import atomic
-from src.core import project_manager as pm_module
 from src.core import project_store as ps
 from src.core import timeline as T
 from tests.test_timeline import S, make_project
@@ -280,37 +279,6 @@ def test_saving_a_migrated_project_only_adds_fields(store):
     assert rec["segments"] == v1["segments"] and rec["speed"] == 1.1 and rec["is_favorite"] is True
 
 
-@pytest.fixture
-def manager(tmp_path, monkeypatch):
-    monkeypatch.setattr(pm_module, "PROJECTS_DATA_FILE", tmp_path / "projects.json")
-    return pm_module.ProjectManager()
-
-
-def test_ctk_save_keeps_what_the_editor_wrote(manager, tmp_path):
-    """The CTk app loaded the index before the editor (another process) added a v2 key and a
-    new project. Its next save must keep both."""
-    rec = manager.save_project("ctk", "/a.mp4", [], duration=5.0)
-    store = ps.ProjectStore(tmp_path / "projects", manager.data_file)
-    p = make_project()
-    p.id = rec["id"]
-    store.save(p)                                  # adds "v2" to the CTk record
-    q = make_project()
-    q.id = "proj_editoronly"
-    store.save(q)                                  # a record CTk has never seen
-    manager.toggle_favorite(rec["id"])             # CTk writes its stale in-memory copy
-    on_disk = {r["id"]: r for r in json.loads(manager.data_file.read_text("utf-8"))}
-    assert on_disk[rec["id"]]["v2"].endswith(f"{rec['id']}/project.json")
-    assert on_disk[rec["id"]]["is_favorite"] is True
-    assert "proj_editoronly" in on_disk
-
-
-def test_ctk_delete_still_deletes(manager, tmp_path):
-    a = manager.save_project("a", "/a.mp4", [], duration=5.0)
-    manager.save_project("b", "/b.mp4", [], duration=9.0)
-    manager.delete_project(a["id"])
-    assert [r["title"] for r in json.loads(manager.data_file.read_text("utf-8"))] == ["b"]
-
-
 def test_store_delete_removes_folder_and_record(store):
     p = make_project()
     store.save(p)
@@ -329,15 +297,3 @@ def test_index_writes_are_serialised(tmp_path):
         lock.release()
     ps.update_index(index, lambda r: r + [{"id": "x"}])
     assert ps.read_index(index) == [{"id": "x"}]
-
-
-def test_merge_index():
-    mine = [{"id": "a", "title": "A2"}, {"id": "b"}]
-    disk = [{"id": "new"}, {"id": "a", "title": "A1", "v2": "p/a"}, {"id": "gone"}]
-    out = ps.merge_index(mine, disk, deleted={"gone"})
-    assert out == [{"id": "new"}, {"id": "a", "title": "A2", "v2": "p/a"}, {"id": "b"}]
-
-
-def test_ctk_ids_stay_unique_within_one_second(manager):
-    ids = {manager.save_project(f"t{i}", f"/{i}.mp4", [], duration=float(i + 1))["id"] for i in range(3)}
-    assert len(ids) == 3

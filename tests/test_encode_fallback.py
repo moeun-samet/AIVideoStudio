@@ -2,40 +2,36 @@
 (bug F11: the CPU retry was always built without it, so ducking was silently lost)."""
 import pytest
 
-from src.services import video_processor as vp
+from src.core.exceptions import VideoProcessingError
+from src.services import export_jobs as ej
 
 HW = {"codec": "h264_videotoolbox", "label": "GPU", "extra_args": ["-b:v", "8M"], "is_hw": True}
 CPU = {"codec": "libx264", "label": "CPU", "extra_args": ["-preset", "veryfast"], "is_hw": False}
 
 
 @pytest.fixture
-def run(tmp_path, monkeypatch):
-    """Call merge_narration with a fake ffmpeg. `fails(argv)` decides which runs fail."""
-    video = tmp_path / "in.mp4"
-    narration = tmp_path / "narr.wav"
+def run(tmp_path):
+    """Run an export job with a fake ffmpeg. `fails(argv)` decides which runs fail."""
+    video, narration = tmp_path / "in.mp4", tmp_path / "narr.wav"
     video.write_bytes(b"x")
     narration.write_bytes(b"x")
-    monkeypatch.setattr(vp, "probe_video", lambda p: {"has_audio": True, "duration": 10.0})
-    real_get = vp.config_manager.get
-    monkeypatch.setattr(vp.config_manager, "get", lambda k, d=None: "auto" if k == "hw_accel" else real_get(k, d))
 
     def _run(fails, encoder=HW, keep_original_audio=True, quality="1080p"):
-        monkeypatch.setattr(vp, "detect_hardware_encoder", lambda: encoder)
         calls = []
 
-        def fake_ffmpeg(self, cmd, duration, percent_cb=None, cancel_check=None):
-            calls.append(cmd)
-            return (1, "boom") if fails(cmd) else (0, "")
+        def fake_ffmpeg(argv, duration, percent_cb=None, cancel_check=None):
+            calls.append(argv)
+            return (1, "boom") if fails(argv) else (0, "")
 
-        monkeypatch.setattr(vp.VideoAudioProcessor, "_run_ffmpeg_with_progress", fake_ffmpeg)
-        proc = vp.VideoAudioProcessor()
+        job = ej.NarrationExportJob(
+            ej.NarrationExportSettings(str(video), str(narration), str(tmp_path / "out.mp4"), ffmpeg="ffmpeg",
+                                       keep_original_audio=keep_original_audio, quality=quality, hw_accel="auto"),
+            probe=lambda p: {"has_audio": True, "duration": 10.0}, detect_encoder=lambda: encoder, runner=fake_ffmpeg)
         try:
-            proc.merge_narration(str(video), str(narration), str(tmp_path / "out.mp4"),
-                                 keep_original_audio=keep_original_audio, video_quality=quality)
-            ok = True
-        except vp.VideoProcessingError:
-            ok = False
-        return ok, calls
+            job.run()
+            return True, calls
+        except VideoProcessingError:
+            return False, calls
 
     return _run
 
@@ -101,4 +97,4 @@ def test_first_success_stops(run):
     (False, False, [(False, True)]),
 ])
 def test_encode_attempts(has_bg, is_hw, expected):
-    assert vp.encode_attempts(has_bg, is_hw) == expected
+    assert ej.encode_attempts(has_bg, is_hw) == expected

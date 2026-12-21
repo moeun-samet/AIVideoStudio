@@ -11,7 +11,7 @@ The v2 project model (plan 3.2) and its pure edit operations (plan 3.3).
   clip follows the source moment its segment is anchored to; when that moment was cut out the
   clip stays at the cut point and is flagged `orphaned`, never deleted.
 
-No Tk or Qt here: both UIs and the services use this module, and pytest tests it headless.
+No Qt here: the UI and the services use this module, and pytest tests it headless.
 """
 from __future__ import annotations
 
@@ -1050,7 +1050,7 @@ VOICE_BOOSTS = (1.0, 1.25, 1.5)
 
 
 def set_category(p: Project, category: str) -> Project:
-    """The Library category (the CTk Studio's category box). Any non-empty name is kept, so a
+    """The Library category (the Project inspector's category box). Any non-empty name is kept, so a
     category from an older Library survives."""
     category = str(category or "").strip()
     if not category:
@@ -1061,7 +1061,7 @@ def set_category(p: Project, category: str) -> Project:
 
 
 def set_voice_boost(p: Project, boost: float) -> Project:
-    """Narration level in the mix: 100%, 125% or 150% (the CTk Studio's voice boost)."""
+    """Narration level in the mix: 100%, 125% or 150%."""
     boost = round(float(boost), 2)
     if boost not in VOICE_BOOSTS:
         raise TimelineError(f"unknown voice boost {boost!r}")

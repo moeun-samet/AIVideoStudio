@@ -8,7 +8,6 @@ import wave
 import pytest
 
 from src.core import migrate_v1 as mig
-from src.core import project_manager as pm_module
 from src.core import project_store as ps
 from src.core import takes
 from src.core import timeline as T
@@ -338,19 +337,13 @@ def test_lazy_migration_on_open(env):
     assert mig.ensure_v2("proj_unknown", env["store"], env["ctx"]).status == "failed"
 
 
-# ---------------------------------------------------------------- T-M5 CTk still reads the index
-def test_ctk_still_reads_and_writes_the_index(env, monkeypatch):
+# ---------------------------------------------------------------- T-M5 the v1 record stays whole
+def test_migration_keeps_every_v1_field(env):
     records = [std_old(env), clone_rec(env)]
     write_index(env, records)
     mig.migrate_all(env["store"], env["ctx"])
-    monkeypatch.setattr(pm_module, "PROJECTS_DATA_FILE", env["store"].index_file)
-    manager = pm_module.ProjectManager()
-    got = {r["id"]: r for r in manager.get_all()}
+    got = {r["id"]: r for r in ps.read_index(env["store"].index_file)}
     for before in records:
         after = got[before["id"]]
-        assert {k: v for k, v in after.items() if k != "v2"} == before   # every v1 field unchanged
+        assert {k: v for k, v in after.items() if k != "v2"} == before
         assert after["v2"] == env["store"].rel_path(before["id"])
-    # a CTk edit keeps the v2 key
-    manager.toggle_favorite(records[1]["id"])
-    again = {r["id"]: r for r in ps.read_index(env["store"].index_file)}
-    assert again[records[1]["id"]]["v2"] and again[records[1]["id"]]["is_favorite"] is True

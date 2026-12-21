@@ -469,8 +469,6 @@ _EDGE_PACE_LOCK = threading.Lock()
 _EDGE_LAST_CONNECT_TS = 0.0
 _EDGE_SSL_CTX: Optional[ssl.SSLContext] = None
 _HTTP_LOCAL = threading.local()
-_PREWARM_LOCK = threading.Lock()
-_PREWARM_RUNNING = False
 
 
 def shutdown_clone_daemon() -> None:
@@ -646,40 +644,6 @@ class VoCPMTTSService:
     def has_local_voxcpm(self) -> bool:
         """Check if a local VoxCPM engine (add-on or developer checkout) is available."""
         return self.local_worker.exists() and self.local_python.exists()
-
-    def is_clone_daemon_ready(self) -> bool:
-        """Return True when VoxCPM Persistent Daemon is already loaded in memory."""
-        return _VOXCPM_DAEMON._proc is not None and _VOXCPM_DAEMON._proc.poll() is None
-
-    def prewarm_clone_daemon(self, progress_cb: Optional[Callable[[str], None]] = None) -> bool:
-        """Pre-load VoxCPM2 into GPU VRAM in background ONLY when user chooses Voice Clone."""
-        global _PREWARM_RUNNING
-        if not self.has_local_voxcpm():
-            return False
-        if self.is_clone_daemon_ready():
-            if progress_cb:
-                progress_cb("GPU VoxCPM រួចរាល់ក្នុង Memory ហើយ!")
-            return True
-        with _PREWARM_LOCK:
-            if _PREWARM_RUNNING:
-                return False
-            _PREWARM_RUNNING = True
-        try:
-            def _notify(m: str):
-                app_logger.info(m)
-                if progress_cb:
-                    progress_cb(m)
-            with _VOXCPM_DAEMON._lock:
-                _VOXCPM_DAEMON._ensure_started(self.local_python, self.local_worker, self.voxcpm_dir, _notify)
-            if progress_cb:
-                progress_cb("GPU VoxCPM រួចរាល់ក្នុង Memory!")
-            return True
-        except Exception as exc:
-            app_logger.debug(f"Background VoxCPM prewarm note: {exc}")
-            return False
-        finally:
-            with _PREWARM_LOCK:
-                _PREWARM_RUNNING = False
 
     def _compute_cache_key(
         self,

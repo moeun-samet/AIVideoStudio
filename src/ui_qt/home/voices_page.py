@@ -1,4 +1,4 @@
-"""The Home window's voice page (P6a-3; the CTk Clone tab): the cloned voices, with play, use in
+"""The Home window's voice page (P6a-3): the cloned voices, with play, use in
 new projects, rename and delete, and a box to hear one say a sentence."""
 import os
 import tempfile
@@ -306,7 +306,7 @@ class VoicesPage(QWidget):
         self._run(lambda: cv.add_clone(name, path, gender, prompt, manager=self.manager), done, failed)
 
     def use(self, voice_id: str) -> None:
-        """New projects start with this voice, in the Qt editor and in Classic Studio."""
+        """New projects start with this voice."""
         p = self.profile(voice_id)
         if p is None:
             return self.refresh()

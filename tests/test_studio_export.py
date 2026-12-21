@@ -1,5 +1,5 @@
-"""The CTk Studio pipeline over the Phase 0 services (P0-12): same subtitles and layout as
-0a, takes kept in the project folder, the v2 project linked to the library record."""
+"""The export of a project (P0-12, P5-1): one made by the v1 app keeps its subtitles and layout,
+takes are kept in the project folder, and an edited timeline exports as it stands."""
 import os
 import wave
 from pathlib import Path
@@ -8,13 +8,12 @@ import numpy as np
 import pytest
 
 from src.core import migrate_v1, timecode
-from src.core import project_manager as pm_module
 from src.core import project_store as ps
 from src.services import narration_layout as nl
 from src.services import studio_export as se
 from src.services import subtitle_renderer as sr
 from src.services.tts_engine import TtsEngine
-from src.services.video_processor import generate_srt_file
+from src.utils.ffmpeg_utils import probe_media
 from tests.media import ffmpeg_binary, probe
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,14 +62,19 @@ def env(tmp_path, media):
     return {"tmp": tmp_path, "store": store, "fake": fake, "runner": runner, "video": media.path("clip_16x9")}
 
 
-def request(env, rows=ROWS, pid="proj_20261212_120000", **kw):
-    out = env["tmp"] / "out" / "clip_narrated.mp4"
-    base = dict(project_id=pid, title="សាកល្បង", video_path=env["video"], segments=[dict(r) for r in rows],
-                script_text="ស្គ្រីបទាំងមូល", output_video=str(out), narration_path=str(env["tmp"] / "narr.wav"),
-                voice_label="ពិសិដ្ឋ (Piseth - ប្រុស)", voice_id="piseth", speed=1.0, pitch="+0Hz",
-                config=dict(CONFIG), fonts_dir=str(ROOT / "assets/fonts"), ffmpeg=ffmpeg_binary())
-    base.update(kw)
-    return se.StudioExportRequest(**base)
+def request(env, **kw):
+    base = dict(video_path=env["video"], output_video=str(env["tmp"] / "out" / "clip_narrated.mp4"),
+                narration_path=str(env["tmp"] / "narr.wav"), fonts_dir=str(ROOT / "assets/fonts"),
+                ffmpeg=ffmpeg_binary())
+    return se.StudioExportRequest(**{**base, **kw})
+
+
+def v1_project(env, rows=ROWS, pid="proj_20261212_120000", **rec):
+    """A project of the v1 app, as opening it in the editor migrates it."""
+    record = {"id": pid, "title": "សាកល្បង", "video_path": str(env["video"]), "duration": 3.0,
+              "voice": "ពិសិដ្ឋ (Piseth - ប្រុស)", "voice_id": "piseth", "speed": 1.0, "pitch": "+0Hz",
+              "segments": [dict(r) for r in rows], **rec}
+    return migrate_v1.build_project(record, migrate_v1.MigrationContext(config=CONFIG, probe=probe_media))[0]
 
 
 def v1_synced(rows, video_s):
@@ -84,10 +88,11 @@ def v1_synced(rows, video_s):
 
 
 @pytest.mark.media
-def test_export_matches_0a_and_keeps_takes(env):
+def test_a_v1_project_exports_as_the_v1_app_did_and_keeps_takes(env):
     notes, progress = [], []
     cb = se.StudioCallbacks(notify=notes.append, progress=lambda p, m: progress.append(p))
-    res = env["runner"].run(request(env), cb)
+    project = v1_project(env)
+    res = env["runner"].run_project(project, request(env), cb)
     # the video
     info = probe(res.output)
     assert info.has_audio and abs(info.duration_s - 3.0) < 0.2 and (info.width, info.height) == (640, 360)
@@ -95,21 +100,20 @@ def test_export_matches_0a_and_keeps_takes(env):
     # subtitles: the same as the 0a pipeline at the same rate
     synced = v1_synced(ROWS, 3.0)
     v1_srt = env["tmp"] / "v1.srt"
-    generate_srt_file(synced, str(v1_srt))
+    sr.legacy_srt(synced, str(v1_srt))
     assert Path(res.srt_path).read_bytes() == v1_srt.read_bytes()
     assert sr.ass_lines(res.project) == sr.legacy_ass_lines(synced, font_size=36, color_choice="yellow",
                                                             res_x=640, res_y=360, sub_position="bottom")
-    # takes in the project folder, project.json next to the record
-    pdir = env["store"].project_dir(res.project.id)
-    saved = env["store"].load(res.project.id).project
-    assert saved.settings["timing_policy"] == "push" and saved.export["last_output"] == res.output
-    files = sorted(p.name for p in (pdir / "audio").iterdir())
-    assert len(files) == 3 and all(c.take and f"{c.take}.wav" in files for c in saved.timeline.voice.clips)
+    # takes in the project folder
+    files = sorted(p.name for p in (env["store"].project_dir(project.id) / "audio").iterdir())
+    clips = [c for c in res.project.timeline.voice.clips if c.take]
+    assert len(files) == len(clips) == 3 and all(f"{c.take}.wav" in files for c in clips)
+    assert res.project.settings["timing_policy"] == "push" and res.project.export["last_output"] == res.output
     assert "សំឡេងត្រូវបានផ្គុំស៊ីចង្វាក់គ្នាតាមម៉ោងវីដេអូ ១០០%!" in notes and notes[-1].startswith("ផ្គុំសំឡេង")
     assert progress[-1] == 0.98 and max(progress) <= 0.98
     # a second export reuses every take
     env["fake"].calls.clear()
-    env["runner"].run(request(env), se.StudioCallbacks())
+    env["runner"].run_project(project, request(env), se.StudioCallbacks())
     assert env["fake"].calls == []
 
 
@@ -123,10 +127,10 @@ def test_cut_warning_cancel_and_accept(env):
         return False
 
     with pytest.raises(InterruptedError, match=se.CUT_CANCELLED):
-        env["runner"].run(request(env, rows), se.StudioCallbacks(confirm_cut=refuse))
-    assert "ឃ្លា 04" in asked[0] and not os.path.exists(env["tmp"] / "narr.wav")
+        env["runner"].run_project(v1_project(env, rows), request(env), se.StudioCallbacks(confirm_cut=refuse))
+    assert len(asked) == 1 and "ឃ្លា 0" in asked[0] and not os.path.exists(env["tmp"] / "narr.wav")
     assert not os.path.exists(request(env).output_video)
-    res = env["runner"].run(request(env, rows), se.StudioCallbacks(confirm_cut=lambda m: True))
+    res = env["runner"].run_project(v1_project(env, rows), request(env), se.StudioCallbacks(confirm_cut=lambda m: True))
     assert os.path.exists(res.output) and res.placements[-1].cut > 0
 
 
@@ -136,17 +140,9 @@ def fast_runner(env, **kw):
 
 
 @pytest.mark.media
-def test_whole_script_without_rows(env):
-    res = fast_runner(env).run(request(env, rows=[]), se.StudioCallbacks())
-    (seg,) = res.project.segments
-    assert seg.text == "ស្គ្រីបទាំងមូល" and seg.timing_policy == "overlap" and res.srt_path is None
-    assert res.placements[0].tempo == 1.0 and res.placements[0].start == 0
-
-
-@pytest.mark.media
 def test_cancel_failure_and_missing_clone_sample(env):
     with pytest.raises(InterruptedError, match=se.CANCELLED):
-        fast_runner(env).run(request(env), se.StudioCallbacks(cancelled=lambda: True))
+        fast_runner(env).run_project(v1_project(env), request(env), se.StudioCallbacks(cancelled=lambda: True))
     calls = {"n": 0}
 
     def cancel_after_first():
@@ -154,32 +150,15 @@ def test_cancel_failure_and_missing_clone_sample(env):
         return calls["n"] > 3
 
     with pytest.raises(InterruptedError):
-        fast_runner(env).run(request(env, pid="proj_b"), se.StudioCallbacks(cancelled=cancel_after_first))
+        fast_runner(env).run_project(v1_project(env, pid="proj_b"), request(env), se.StudioCallbacks(cancelled=cancel_after_first))
     failing = FakeTTS(fail_text="ចុចប៊ូតុងនេះ")
     with pytest.raises(RuntimeError, match="Edge មិនឆ្លើយតប"):
-        fast_runner(env, fake=failing).run(request(env, pid="proj_c"), se.StudioCallbacks())
+        fast_runner(env, fake=failing).run_project(v1_project(env, pid="proj_c"), request(env), se.StudioCallbacks())
     assert failing.calls.count("ចុចប៊ូតុងនេះ") == 2                          # retried once, as v1 did
-    with pytest.raises(RuntimeError, match=r"\[\+ Clone\]"):
-        fast_runner(env).run(request(env, pid="proj_d", voice_label="សំឡេង Clone: Nobody", voice_id="custom",
-                                     config=dict(CONFIG, cloned_voice_path="/no/such.wav")), se.StudioCallbacks())
-
-
-# ---------------------------------------------------------------- the library record
-def test_record_and_v2_project_share_an_id(tmp_path, monkeypatch):
-    monkeypatch.setattr(pm_module, "PROJECTS_DATA_FILE", tmp_path / "projects.json")
-    pm = pm_module.ProjectManager()
-    pid = pm.id_for("/v.mp4", 10.0)
-    assert pid.startswith("proj_") and pm.get_project(pid) is None
-    store = ps.ProjectStore(tmp_path / "projects", tmp_path / "projects.json")
-    (store.project_dir(pid) / "audio").mkdir(parents=True)
-    rec = pm.save_project("t", "/v.mp4", [], duration=10.0, proj_id=pid)
-    assert rec["id"] == pid
-    migrate_v1.mark_v2(store, pid)
-    assert pm.id_for("/v.mp4", 11.0) == pid                                # same video: same project
-    assert pm.id_for("/v.mp4", 20.0) != pid
-    pm.toggle_favorite(pid)                                                # a CTk save keeps the link
-    (r,) = ps.read_index(tmp_path / "projects.json")
-    assert r["v2"] == store.rel_path(pid) and r["is_favorite"] is True
+    lost = v1_project(env, pid="proj_d")
+    lost.settings["default_voice"] = {"engine": "voxcpm", "voice_id": "v", "ref_path": "/no/such.wav"}
+    with pytest.raises(RuntimeError, match=se.NO_CLONE_SAMPLE):
+        fast_runner(env).run_project(lost, request(env), se.StudioCallbacks())
 
 
 def test_synced_subtitles_round_to_centiseconds_as_v1():

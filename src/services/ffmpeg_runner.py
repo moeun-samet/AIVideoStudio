@@ -8,7 +8,7 @@ Takes over the Popen + stderr drain + `-progress pipe:1` + kill pattern from
 - Cancel kills the whole process tree: FFmpeg starts in its own process group (POSIX) or
   process group with `taskkill /T` (Windows), so helper processes do not survive it.
 
-Progress callbacks run on the calling thread. No Tk or Qt here.
+Progress callbacks run on the calling thread. No Qt here.
 """
 from __future__ import annotations
 

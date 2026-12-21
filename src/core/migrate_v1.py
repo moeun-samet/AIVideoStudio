@@ -4,7 +4,7 @@ A v1 project is one record in the library index (`projects.json`): a video path,
 `{start, end, text}` segments and the voice label, tone and speed used. Migration builds the
 v2 `project.json` in `projects/<id>/`, copies any narration audio the v1 TTS cache still holds
 into `audio/<take hash>.wav`, writes atomically, and only then adds the `v2` key to the index
-record. It copies data and never deletes v1 data, so the CTk app keeps reading the record.
+record. It copies data and never deletes v1 data, so the record stays readable as it was.
 
 It is idempotent (records with a `v2` key are skipped) and isolated (a record that fails is
 logged and stays v1). Migrated projects use the `push` timing policy, which reproduces the v1
@@ -309,7 +309,7 @@ def mark_v2(store: ProjectStore, project_id: str) -> None:
     def change(records):
         for rec in records:
             if rec.get("id") == project_id:
-                rec["v2"] = rel        # every v1 field stays for the CTk app
+                rec["v2"] = rel        # every v1 field stays
         return records
 
     update_index(store.index_file, change)

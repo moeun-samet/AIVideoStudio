@@ -93,7 +93,6 @@ def editor(qapp, qtbot, store, tmp_prefs, tmp_path, monkeypatch):  # noqa: F811
     assert len(p.timeline.video.clips) == 3
     w = make_window(qapp, qtbot, store, p)
     monkeypatch.setattr(ew, "call_async", lambda work, done, err: _sync(work, done, err))
-    monkeypatch.setattr(se.StudioExport, "run", lambda *a, **k: pytest.fail("v1 rows path used"))
     monkeypatch.setattr(ew.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: pytest.fail("file dialog")))
     return w
 

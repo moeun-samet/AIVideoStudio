@@ -8,11 +8,11 @@ v2 projects on disk (plan 3.5; P0-5).
       .lock                   pid + host + time of the editor that has it open
       audio/                  takes (immutable)
       cache/                  derived files (deletable)
-    DATA_DIR/projects.json    the library index shared with the CTk app; v2 records carry
+    DATA_DIR/projects.json    the library index; v2 records carry
                               "v2": "projects/<id>/project.json"
 
-The index is shared by two processes, so every write is a read-modify-write under a file lock
-(index_lock) that keeps keys and records written by the other process (merge_index).
+Two copies of the app may share the index, so every write is a read-modify-write under a file
+lock (update_index) that keeps what the other one wrote.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from src.core import atomic, timecode
 from src.core.timeline import Project, TimelineError, primary_media, timeline_length
@@ -33,7 +33,7 @@ BACKUP_FILE = "project.bak.json"
 AUTOSAVE_FILE = "project.autosave.json"
 LOCK_FILE = ".lock"
 AUTOSAVE_INTERVAL_S = 5.0
-INDEX_TIME_FORMAT = "%Y-%m-%d %H:%M"   # what the CTk Library shows and sorts by
+INDEX_TIME_FORMAT = "%Y-%m-%d %H:%M"   # what the Library shows and sorts by
 
 
 class ProjectStoreError(RuntimeError):
@@ -84,24 +84,6 @@ def read_index(index_file: Path) -> List[Dict[str, Any]]:
     return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
 
 
-def merge_index(mine: List[Dict[str, Any]], disk: List[Dict[str, Any]],
-                deleted: Iterable[str] = ()) -> List[Dict[str, Any]]:
-    """Records to write when `mine` is an in-memory copy loaded earlier and `disk` is the file
-    now. Keys only the disk copy has (added by the other process) are kept; records only on
-    disk are kept at the front unless this process deleted them."""
-    deleted = set(deleted)
-    disk_by_id = {r.get("id"): r for r in disk}
-    mine_ids = {r.get("id") for r in mine}
-    out = [r for r in disk if r.get("id") not in mine_ids and r.get("id") not in deleted]
-    for rec in mine:
-        theirs = disk_by_id.get(rec.get("id"))
-        if theirs:
-            for k, v in theirs.items():
-                rec.setdefault(k, v)
-        out.append(rec)
-    return out
-
-
 def update_index(index_file: Path, change: Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """Locked read-modify-write of the library index."""
     with index_lock(index_file):
@@ -112,7 +94,7 @@ def update_index(index_file: Path, change: Callable[[List[Dict[str, Any]]], List
 
 
 def _summary_segments(p: Project) -> List[Dict[str, str]]:
-    """v1-style segments (MM:SS.cc start/end, text) so the CTk Library can show the project."""
+    """v1-style segments (MM:SS.cc start/end, text) as records made before the editor hold them."""
     texts = {s.id: s.text for s in p.segments}
     return [{"start": timecode.format_cc(c.start_us), "end": timecode.format_cc(c.end_us),
              "text": c.text_override or texts.get(c.segment, "")} for c in p.timeline.sub.clips]
@@ -216,7 +198,7 @@ class ProjectStore:
                     if length:
                         rec["duration"] = round(timecode.us_to_s(length), 2)
                     # What the Library shows and filters by (P6a-1). "segments" stays as it is:
-                    # Classic Studio reads its v1 rows, so the count has a key of its own.
+                    # v1 rows are kept, so the count has a key of its own.
                     rec["category"] = p.category or rec.get("category", "General")
                     rec["goal"] = p.generation.get("goal") or rec.get("goal", "")
                     rec["segment_count"] = len(p.segments)

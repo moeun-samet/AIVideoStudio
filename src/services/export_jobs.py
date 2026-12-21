@@ -6,7 +6,7 @@ of the original audio), and runs it with the HW -> CPU fallback that keeps ducki
 `encode_attempts`. The argv is identical to `VideoAudioProcessor.merge_narration`'s before the
 move (snapshot test). The caller resolves config values into `NarrationExportSettings`.
 
-No Tk or Qt here.
+No Qt here.
 """
 from __future__ import annotations
 

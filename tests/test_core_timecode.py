@@ -137,13 +137,11 @@ def test_ntsc_frame_times():
 # ---------------------------------------------------------------- one converter (F24)
 def test_old_helpers_delegate_to_timecode():
     from src.services.narration_layout import parse_timecode_s
-    from src.utils.script_utils import (format_sec_timecode, format_timecode_precise,
-                                        parse_timecode_input, parse_timecode_sec)
+    from src.utils.script_utils import format_sec_timecode, format_timecode_precise, parse_timecode_sec
     for text in ("00:03.4", "0:00:27", "75:10", "33.25", "bad", "", "-1"):
         expect = tc.us_to_s(tc.parse_or(text, 0))
         assert parse_timecode_sec(text) == expect
         assert parse_timecode_s(text) == expect
-    assert parse_timecode_input("00:75") is None and parse_timecode_input("00:03,4") == 3.4
     assert format_timecode_precise(3.4) == "00:03.40" and format_timecode_precise(3.0) == "00:03"
     assert format_sec_timecode(62.5) == "01:03"
 

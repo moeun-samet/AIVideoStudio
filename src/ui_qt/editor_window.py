@@ -849,7 +849,7 @@ class EditorWindow(QMainWindow):
         self.help_menu.addAction(keys)
 
     def _open_logs(self, opener=None) -> Path:
-        """The logs folder (app.log), as the CTk Studio's Log console showed it (P5-5)."""
+        """The logs folder (app.log)."""
         from src.core.paths import LOGS_DIR
         from src.utils.platform_utils import open_path
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -2613,22 +2613,11 @@ class EditorWindow(QMainWindow):
         v_info = p.settings.get("default_voice") or {}
         vid = str(v_info.get("voice_id") or "piseth")
         vlabel = str(v_info.get("label") or ("ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"))
-        speed = float(p.settings.get("default_speed", 1.0) or 1.0)
-        pitch = str(p.settings.get("default_pitch") or "+0Hz")
-        gen = p.generation or {}
-        goal = str(gen.get("goal") or "")
-        tone = str(gen.get("tone") or "")
-        cfg = dict(self.config) if isinstance(self.config, dict) else {}
 
-        # Sync subtitle, audio, aspect & quality settings from the Editor panels
         # subtitles: the project's own style and burn-in, as the preview shows them (Phase 4)
         sub_styles = {**(p.subtitle_styles or {}), "default": subtitle_style.default_style(p.subtitle_styles)}
         burn_subs = bool(p.export.get("burn_subs", True))
-        orig_track = p.timeline.track("orig_audio")
-        cfg["studio_keep_original_audio"] = not orig_track.muted
-        cfg["bg_audio_volume"] = float(orig_track.gain)
-        cfg["studio_aspect_ratio"] = str((p.settings.get("canvas") or {}).get("aspect", "original"))
-        cfg["studio_video_quality"] = str(quality or self.export_panel.current_quality() or "original")
+        quality = str(quality or self.export_panel.current_quality() or "original")
 
         avatar_cfg = dict(p.ui.get("avatar") or {})
         video_edits_cfg = dict(p.ui.get("video_edits") or {})
@@ -2653,7 +2642,7 @@ class EditorWindow(QMainWindow):
 
         # Render custom text/badge overlays to a crisp full-res RGBA PNG on the GUI thread (QPainter/QFont safe)
         aspect_val = str((p.settings.get("canvas") or {}).get("aspect", "original")).lower()
-        qual_val = str(cfg.get("studio_video_quality") or "original").lower()
+        qual_val = quality.lower()
         if "9:16" in aspect_val:
             out_w, out_h = 1080, 1920
         elif "16:9" in aspect_val or qual_val == "1080p":
@@ -2684,7 +2673,6 @@ class EditorWindow(QMainWindow):
         def work():
             import shutil
             import subprocess
-            from src.core.voice_manager import voice_manager
             from src.services.studio_export import StudioCallbacks, StudioExport, StudioExportRequest
             from src.services.tts_engine import TtsEngine
             from src.ui_qt.avatar_renderer import build_video_edits_vf
@@ -2702,12 +2690,6 @@ class EditorWindow(QMainWindow):
                 if has_avatar
                 else staged_final
             )
-            is_clone = clone_voices.is_clone(v_info)
-            eff_vid = vid
-            eff_vlabel = vlabel
-            if not is_clone:
-                eff_vid = "sreymom" if ("sreymom" in vid.lower() or "ស្រីមុំ" in vlabel) else "piseth"
-                eff_vlabel = "ស្រីមុំ" if eff_vid == "sreymom" else "ពិសិដ្ឋ"
             vdur_est = max(1.0, total_us / 1_000_000.0)      # the exported timeline's length
             extra_vf = build_video_edits_vf(video_edits_cfg, duration_s=vdur_est) or None
             export_fonts_dir = _prepare_export_fonts_dir()
@@ -2727,21 +2709,9 @@ class EditorWindow(QMainWindow):
                 self._processProgress.emit(pct_int, str(msg) if msg else f"កំពុងដំណើរការ {pct_int}%...")
 
             req = StudioExportRequest(
-                project_id=p.id,
-                title=p.title or os.path.splitext(os.path.basename(out_path))[0],
                 video_path=primary.path,
-                segments=[],
-                script_text="",
                 output_video=render_target,
                 narration_path=narration_tmp,
-                goal=goal,
-                tone=tone,
-                voice_label=f"សំឡេង Clone: {eff_vlabel}" if is_clone else eff_vlabel,
-                voice_id=eff_vid,
-                speed=speed,
-                pitch=pitch,
-                config=cfg,
-                profiles=voice_manager.get_all(),
                 fonts_dir=export_fonts_dir,
                 ffmpeg=ffmpeg_bin,
                 extra_vf=extra_vf,
@@ -2749,7 +2719,7 @@ class EditorWindow(QMainWindow):
                 keep_narration=has_avatar,
                 subtitle_styles=sub_styles,
                 burn_subs=burn_subs,
-                quality=str(cfg.get("studio_video_quality") or "original"),
+                quality=quality,
                 range_us=range_us,
             )
             cbs = StudioCallbacks(

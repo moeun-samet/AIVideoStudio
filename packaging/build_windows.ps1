@@ -138,9 +138,9 @@ if ($proc.ExitCode -ne 0) {
     throw "Smoke test FAILED (exit $($proc.ExitCode))"
 }
 $r = Get-Content $Report -Raw | ConvertFrom-Json
-Write-Host "    ok=$($r.ok) version=$($r.version) frozen=$($r.frozen) modules=$($r.modules.checked) ui_font='$($r.ui_font)' encoder=$($r.encoder.codec)"
+Write-Host "    ok=$($r.ok) version=$($r.version) frozen=$($r.frozen) modules=$($r.modules.checked) encoder=$($r.encoder.codec)"
 Write-Host "    ffmpeg=$($r.ffmpeg.path) own_build=$($r.ffmpeg.own_build) khmer_pixels=$($r.ffmpeg.khmer_pixels)"
-Write-Host "    qt_editor=$($r.qt_editor) libmpv=$($r.libmpv | ConvertTo-Json -Compress -Depth 4)"
+Write-Host "    libmpv=$($r.libmpv | ConvertTo-Json -Compress -Depth 4)"
 
 $sizeMB = [math]::Round(((Get-ChildItem $AppDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
 Write-Host "==> App folder: $AppDir ($sizeMB MB)"

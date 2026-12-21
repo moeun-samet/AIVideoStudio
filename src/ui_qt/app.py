@@ -19,6 +19,8 @@ from src.core.logger import app_logger
 from src.core.project_store import ProjectCorrupt, ProjectLocked, ProjectStore, index_entry
 from src.core.timeline import Project
 
+# Classic Studio was removed in Phase 6b; old shortcuts that still pass its flags open the app.
+RETIRED_FLAGS = ("--studio", "--legacy")
 EXIT_OK, EXIT_USAGE, EXIT_LOCKED, EXIT_MISSING = 0, 2, 3, 4
 
 USAGE = "usage: AIVideoStudio --editor [--project <id>]   (no arguments: the Home window)"
@@ -39,6 +41,7 @@ class EditorArgs:
 
 def parse_editor_args(argv: List[str]) -> EditorArgs:
     """Arguments after the program name. None at all: the Home window."""
+    argv = [a for a in argv if a not in RETIRED_FLAGS]
     args = [a for a in argv if a != "--editor"]
     project_id = None
     i = 0

@@ -11,8 +11,8 @@ Instead of re-scanning `src/` from scratch on every new conversation:
 2. Jump straight to the mapped module in the **Fast Module Map** (`src/ui_qt/`, `src/utils/prompt_planner.py`, `src/utils/script_utils.py`, `src/services/*`).
 
 ## 2. Key Technical Rules for This Repo
-- **UI Framework:** PySide6 in `src/ui_qt/` (`src/ui/` is legacy — do not add new features there).
-- **Zero Emojis in UI:** Never place emojis in `src/ui_qt/` or `src/ui/` labels, tooltips, or presets; tests enforce this.
+- **UI Framework:** PySide6 in `src/ui_qt/` (the CustomTkinter `src/ui/` was removed in Phase 6b).
+- **Zero Emojis in UI:** Never place emojis in `src/ui_qt/` labels, tooltips, or presets; tests enforce this.
 - **Qt Ampersands:** Escape `&` as `&&` in `QPushButton` / `QCheckBox` / `W.Segmented` text.
 - **Prompt & Script Pipeline (`Stage 1 -> Stage 2`):**
   - Stage 1 (`src/utils/prompt_planner.py`): Extracts explicit timestamp cues (`extract_explicit_timestamp_cues`), fixes typos, removes accidental duplicate pastes, and orders narrative steps for ANY genre.

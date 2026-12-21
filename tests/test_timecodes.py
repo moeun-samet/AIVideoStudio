@@ -5,9 +5,9 @@ import pytest
 
 from src.services.narration_layout import plan_layout, subtitle_timecodes
 from src.services.subtitle_cues import build_cues
-from src.services.video_processor import generate_ass_file
+from src.services.subtitle_renderer import legacy_ass
 from src.utils.script_utils import (
-    format_sec_timecode, format_timecode_precise, parse_timecode_input, parse_timecode_sec, polish_script_data,
+    format_sec_timecode, format_timecode_precise, parse_timecode_sec, polish_script_data,
 )
 
 RATE = 24000
@@ -52,12 +52,12 @@ def test_subtitle_cue_starts_with_its_audio_within_10ms():
 def test_ass_events_start_with_their_audio(tmp_path):
     _, synced = _synced_segments()
     out = tmp_path / "subs.ass"
-    generate_ass_file(synced, str(out), karaoke_highlight=False)
+    legacy_ass(synced, str(out), karaoke_highlight=False)
     starts = re.findall(r"^Dialogue: 0,(\d+:\d\d:\d\d\.\d\d),", out.read_text(encoding="utf-8"), re.M)
     assert "0:00:03.40" in starts and "0:00:07.75" in starts, starts
 
 
-# --- formatter, input parser and script polishing ---------------------------------------------
+# --- formatter and script polishing ---------------------------------------------
 
 @pytest.mark.parametrize("sec, text", [
     (0, "00:00"), (3.4, "00:03.40"), (7.75, "00:07.75"), (59.996, "01:00"), (61.006, "01:01.01"),
@@ -72,24 +72,10 @@ def test_precise_round_trips_through_every_parser():
         sec = cs / 100
         text = format_timecode_precise(sec)
         assert abs(parse_timecode_sec(text) - sec) < 1e-6
-        assert abs(parse_timecode_input(text) - sec) < 1e-6
 
 
 def test_prompt_formatter_still_whole_seconds():
     assert format_sec_timecode(3.4) == "00:03"
-
-
-@pytest.mark.parametrize("text, sec", [
-    ("3", 3.0), ("3.4", 3.4), ("3,4", 3.4), ("00:03.40", 3.4), ("1:05", 65.0), ("1:05.5", 65.5),
-    ("1:00:00.25", 3600.25), (" 02:07.75 ", 127.75), ("90", 90.0),
-])
-def test_parse_timecode_input_accepts(text, sec):
-    assert parse_timecode_input(text) == pytest.approx(sec)
-
-
-@pytest.mark.parametrize("text", ["", "abc", "1:60", "1:75:00", "-3", "1::2", "00:03.4.5", "3s"])
-def test_parse_timecode_input_rejects(text):
-    assert parse_timecode_input(text) is None
 
 
 def test_polish_keeps_hundredths():
@@ -101,42 +87,3 @@ def test_polish_keeps_hundredths():
     segs = polish_script_data(data, 37.23)["segments"]
     assert [(s["start"], s["end"]) for s in segs] == [
         ("00:00", "00:03.50"), ("00:03.50", "00:07.25"), ("00:07.25", "00:37.23")]
-
-
-
-class _FakeEntry:
-    def __init__(self, text):
-        self.text = text
-
-    def get(self):
-        return self.text
-
-    def delete(self, *_):
-        self.text = ""
-
-    def insert(self, _, value):
-        self.text = value
-
-
-def _edit_timecodes(start_text, end_text, seg=None):
-    """Run StudioTab._on_segment_timecode_changed on a stand-in object (no Tk window needed)."""
-    from types import SimpleNamespace
-    from src.ui.components.studio_tab import StudioTab
-
-    seg = seg or {"start": "00:01", "end": "00:04", "text": "x"}
-    fake = SimpleNamespace(active_segment_index=0, segments_data=[seg], segment_row_tc_labels=[],
-                           entry_seg_start=_FakeEntry(start_text), entry_seg_end=_FakeEntry(end_text))
-    StudioTab._on_segment_timecode_changed(fake)
-    return seg, fake
-
-
-def test_timecode_fields_accept_hundredths_and_normalise():
-    seg, fake = _edit_timecodes("3.4", "0:07,75")
-    assert (seg["start"], seg["end"]) == ("00:03.40", "00:07.75")
-    assert (fake.entry_seg_start.text, fake.entry_seg_end.text) == ("00:03.40", "00:07.75")
-
-
-def test_timecode_fields_put_back_the_old_value_on_bad_input():
-    seg, fake = _edit_timecodes("abc", "1:75")
-    assert (seg["start"], seg["end"]) == ("00:01", "00:04")
-    assert (fake.entry_seg_start.text, fake.entry_seg_end.text) == ("00:01", "00:04")

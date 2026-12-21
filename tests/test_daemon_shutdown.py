@@ -89,15 +89,3 @@ def test_interpreter_exit_stops_the_daemon(tmp_path):
     while not marker.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert marker.exists(), "the daemon did not get the exit command at interpreter exit"
-
-
-def test_main_window_close_stops_the_daemon(monkeypatch):
-    from types import SimpleNamespace
-    from src.ui import main_window
-
-    calls = []
-    monkeypatch.setattr(main_window, "shutdown_clone_daemon", lambda: calls.append("shutdown"))
-    fake = SimpleNamespace(tab_studio=None, _tab_clone=None,
-                           withdraw=lambda: calls.append("withdraw"), destroy=lambda: calls.append("destroy"))
-    main_window.MainWindow._on_close(fake)
-    assert calls == ["withdraw", "shutdown", "destroy"]

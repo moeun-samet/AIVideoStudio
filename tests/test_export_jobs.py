@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 
 from src.core.atomic import pid_alive
+from src.core.exceptions import VideoProcessingError
 from src.services import export_jobs as ej
 from src.services import ffmpeg_runner as fr
-from src.services import video_processor as vp
 from tests.media import ffmpeg_binary, probe
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,37 +71,14 @@ def test_job_argv_matches_the_v1_export(case, inputs):
     calls = []
     job = ej.NarrationExportJob(s, probe=lambda p: {"has_audio": has_audio, "duration": 3.0},
                                 detect_encoder=lambda: dict(HW), runner=failing_runner(calls))
-    with pytest.raises(vp.VideoProcessingError):
+    with pytest.raises(VideoProcessingError):
         job.run()
     assert normalise(calls, inputs) == GOLDEN[case]
 
 
-def test_ctk_wrapper_uses_the_job(inputs, monkeypatch):
-    monkeypatch.setattr(vp, "probe_video", lambda p: {"has_audio": True, "duration": 3.0})
-    monkeypatch.setattr(vp, "detect_hardware_encoder", lambda: dict(HW))
-    monkeypatch.setattr(vp.config_manager, "get", lambda k, d=None: "auto" if k == "hw_accel" else d)
-    calls, notes, pcts = [], [], []
-    proc = vp.VideoAudioProcessor()
-    proc.ffmpeg_bin = "<FFMPEG>"
-
-    def ok_second(cmd, duration, percent_cb=None, cancel_check=None):
-        calls.append(cmd)
-        percent_cb(0.5, "half")
-        return (0, "") if len(calls) == 2 else (1, "boom")
-
-    proc._run_ffmpeg_with_progress = ok_second
-    out = proc.merge_narration(str(inputs / "video.mp4"), str(inputs / "narr.wav"), str(inputs / "out" / "final.mp4"),
-                               subtitles_ass_path=str(inputs / "subs.ass"), aspect_ratio="9:16",
-                               progress_cb=notes.append, percent_cb=lambda f, m: pcts.append(f))
-    assert normalise(calls, inputs) == GOLDEN["vertical_9x16_ass"][:2]      # HW failed, CPU kept ducking
-    assert out == str((inputs / "out" / "final.mp4").resolve()) and pcts == [0.5, 0.5]
-    assert notes[0].startswith("វីដេអូដើម: រយៈពេល 3.0s") and notes[-1].startswith("ផ្គុំសំឡេង")
-    assert "កំពុងប្តូរទៅ CPU libx264 Encoder..." in notes
-
-
 def test_missing_inputs_and_no_ui_imports(tmp_path):
     s = ej.NarrationExportSettings(str(tmp_path / "nope.mp4"), str(tmp_path / "n.wav"), str(tmp_path / "o.mp4"))
-    with pytest.raises(vp.VideoProcessingError):
+    with pytest.raises(VideoProcessingError):
         ej.NarrationExportJob(s, probe=lambda p: {}).run()
     code = ("import sys; import src.services.export_jobs, src.services.ffmpeg_runner; "
             "bad = [m for m in sys.modules if m.split('.')[0] in ('tkinter', 'customtkinter', 'PySide6')]; "

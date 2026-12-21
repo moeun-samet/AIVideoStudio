@@ -9,7 +9,7 @@ from src.core import timecode
 from src.core.migrate_v1 import subtitle_style
 from src.services import subtitle_renderer as sr
 from src.services.subtitle_cues import KHMER_CLUSTER_RE
-from src.services.video_processor import generate_ass_file, generate_srt_file
+from src.services.subtitle_renderer import legacy_ass, legacy_srt
 
 S = 1_000_000
 LONG = "សូមចុចលើប៊ូតុងនេះដើម្បីចូលទៅកាន់គេហទំព័រផ្លូវការរបស់យើង ហើយបន្ទាប់មកជ្រើសរើសកម្មវិធី"
@@ -130,8 +130,8 @@ def test_parse_srt_is_forgiving():
     assert sr.parse_srt(text) == [(1_000_000, 2_500_000, "បន្ទាត់ ១\nបន្ទាត់ ២"), (60_500_000, 61_750_000, "ចប់")]
 
 
-# ---------------------------------------------------------------- compat: migrated projects and CTk
-def test_migrated_project_renders_exactly_as_the_ctk_app(khmer_segments, tmp_path):
+# ---------------------------------------------------------------- compat: migrated projects
+def test_migrated_project_renders_exactly_as_the_v1_app(khmer_segments, tmp_path):
     config = {"studio_sub_color": "ពណ៌ខៀវខ្ចី (Cyan Highlight)", "studio_sub_size": "ធំ (44px)",
               "studio_sub_pos": "ខាងលើ (Top)", "studio_sub_box": True, "studio_karaoke_sub": True}
     spoken = [s for s in khmer_segments if s.get("text", "").strip()]
@@ -139,9 +139,9 @@ def test_migrated_project_renders_exactly_as_the_ctk_app(khmer_segments, tmp_pat
              s["text"]) for s in spoken]
     p = project(rows, subtitle_style(config), canvas=(1080, 1920))
     sr.render_ass(p, tmp_path / "v2.ass")
-    generate_ass_file(spoken, str(tmp_path / "ctk.ass"), font_size=44, color_choice="cyan", res_x=1080,
+    legacy_ass(spoken, str(tmp_path / "v1.ass"), font_size=44, color_choice="cyan", res_x=1080,
                       res_y=1920, sub_position="ខាងលើ (Top)", sub_box=True, karaoke_highlight=True)
-    assert (tmp_path / "v2.ass").read_bytes() == (tmp_path / "ctk.ass").read_bytes()
+    assert (tmp_path / "v2.ass").read_bytes() == (tmp_path / "v1.ass").read_bytes()
     sr.render_srt(p, tmp_path / "v2.srt")
-    generate_srt_file(spoken, str(tmp_path / "ctk.srt"))
-    assert (tmp_path / "v2.srt").read_bytes() == (tmp_path / "ctk.srt").read_bytes()
+    legacy_srt(spoken, str(tmp_path / "v1.srt"))
+    assert (tmp_path / "v2.srt").read_bytes() == (tmp_path / "v1.srt").read_bytes()

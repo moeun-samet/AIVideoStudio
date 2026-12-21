@@ -5,7 +5,7 @@ peak scaled to 28000 when it is above 200, as the v1 mixer does) and writes the 
 48 kHz mono s16 with an atomic replace. Takes are immutable: a file that already exists for a
 hash is returned as is, without synthesis.
 
-No Tk or Qt here. Threading, queues and cancellation of running work belong to `tts_jobs`.
+No Qt here. Threading, queues and cancellation of running work belong to `tts_jobs`.
 """
 from __future__ import annotations
 

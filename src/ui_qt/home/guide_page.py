@@ -1,4 +1,4 @@
-"""The Home window's guide (P6a-4; the CTk Guide tab): how to make a video, in steps, with a button
+"""The Home window's guide (P6a-4): how to make a video, in steps, with a button
 to the page each part is about, and every keyboard shortcut.
 
 Text inside «» names a button or tab exactly as the app shows it (tests/test_qt_guide.py checks

@@ -7,7 +7,7 @@ depends only on the spec, so undoing a text edit finds the old take again withou
 `v1_cache_name` reproduces the v1 TTS cache file name (`vocpm_service._compute_cache_key`
 delegates to it), so migration can find audio the old app already produced.
 
-No Tk or Qt here; this module is shared by core (migration) and services (the TTS engine).
+No Qt here; this module is shared by core (migration) and services (the TTS engine).
 """
 from __future__ import annotations
 

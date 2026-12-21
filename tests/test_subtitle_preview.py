@@ -93,18 +93,6 @@ def test_nothing_to_show_when_burn_in_is_off_or_the_track_hidden():
     assert sr.preview_lines(blank) == []
 
 
-def test_export_draws_the_editors_style(tmp_path):
-    from src.services.studio_export import StudioExport, StudioExportRequest
-    styles = {"default": sst.preset("tiktok_center")}
-    req = StudioExportRequest(project_id="p1", title="t", video_path="/v.mp4", segments=[], script_text="",
-                              output_video=str(tmp_path / "o.mp4"), narration_path=str(tmp_path / "n.wav"),
-                              config={"studio_sub_color": "white"}, subtitle_styles=styles, burn_subs=False)
-    exp = StudioExport.__new__(StudioExport)
-    exp.probe_media = lambda path: {}
-    project = exp.build(req, [{"start": "00:00", "end": "00:03", "text": "សួស្តី"}], 3.0)
-    assert project.subtitle_styles == styles and project.export["burn_subs"] is False
-
-
 # ------------------------------------------------------------------ SubtitlePreview
 def test_subtitle_preview_writes_once_per_change(qapp, tmp_path):
     prev = spv.SubtitlePreview(delay_ms=0)

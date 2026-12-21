@@ -3,7 +3,7 @@ The project library behind the Home window (plan 7.9, P6a-1): the records of pro
 plain items, and the few changes the Library page makes. No Qt.
 
 Every read goes to the file and every change is a locked read-modify-write (`update_index`),
-because other editors and the CTk app write the same index.
+because other editors write the same index.
 """
 import os
 from dataclasses import dataclass

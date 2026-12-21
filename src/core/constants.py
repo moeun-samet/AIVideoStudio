@@ -17,31 +17,10 @@ from src.core.paths import (  # noqa: F401  (re-exported for existing imports)
 # ROOT_DIR is the old "next to the executable / project root" folder; it is only used to
 # locate a developer VoxCPM checkout and legacy files, never for writing user data.
 ROOT_DIR = LEGACY_ROOT_DIR
-SRC_DIR = ROOT_DIR / "src"
-ICONS_DIR = ASSETS_DIR / "icons"
 OUTPUT_DIR = DEFAULT_OUTPUT_DIR
 APP_CACHE_DIR = CACHE_DIR
 CONFIG_FILE_PATH = CONFIG_FILE
 APP_LOG_PATH = APP_LOG_FILE
-
-# Default Model & API Settings
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
-SUPPORTED_GEMINI_MODELS = [
-    "gemini-3.5-flash",
-    "gemini-3.6-flash",
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite"
-]
-
-DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
-SUPPORTED_GROQ_MODELS = [
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant",
-    "openai/gpt-oss-20b",
-    "qwen/qwen3.8-27b",
-    "allam-2-7b"
-]
 
 # VoCPM / Khmer TTS Endpoints & Voices
 DEFAULT_VOCPM_API_URL = "https://api.vocpm.net/api/v1/tts"
@@ -157,5 +136,3 @@ NARRATION_TONE_PRESETS = {
     },
 }
 
-# Supported Video Extensions
-SUPPORTED_VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".webm")

@@ -26,16 +26,6 @@ def format_timecode_precise(sec: float) -> str:
     return timecode.format_cc(timecode.s_to_us(float(sec)))
 
 
-def parse_timecode_input(text: str) -> Optional[float]:
-    """Parse a timecode typed by the user. Returns None when it is not a valid timecode.
-
-    Accepts SS, SS.cc, MM:SS, MM:SS.cc and HH:MM:SS(.cc). A comma works as the decimal mark.
-    Seconds (and minutes, when hours are given) must be below 60.
-    """
-    us = timecode.parse_input(text)
-    return None if us is None else timecode.us_to_s(us)
-
-
 def effective_voice_params(tone: str, speech_speed: float) -> Tuple[float, str]:
     """TTS speed and pitch used for a narration: the speech speed setting times the tone's rate,
     and the tone's pitch. An unknown tone means rate 1.0 and pitch +0Hz."""

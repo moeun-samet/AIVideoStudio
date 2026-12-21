@@ -147,11 +147,11 @@ echo "==> Smoke test (frozen)"
 import json
 r = json.load(open("build/smoke_test.json"))
 print(f"    ok={r['ok']} version={r['version']} frozen={r['frozen']} modules={r['modules']['checked']} "
-      f"ui_font={r['ui_font']!r} encoder={r['encoder']['codec']}")
+      f"encoder={r['encoder']['codec']}")
 print(f"    ffmpeg={r['ffmpeg']['path']} own_build={r['ffmpeg'].get('own_build')} "
       f"khmer_pixels={r['ffmpeg'].get('khmer_pixels')}")
 lm = r.get("libmpv")
-print(f"    qt_editor={r.get('qt_editor')} libmpv=" + (lm if isinstance(lm, str) else
+print(f"    libmpv=" + (lm if isinstance(lm, str) else
       f"{lm.get('mpv_version')} ffmpeg {lm.get('ffmpeg_version')} {lm.get('ffmpeg_licence')}"))
 PY
 

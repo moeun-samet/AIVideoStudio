@@ -46,6 +46,7 @@ from src.ui_qt.panels.media import MediaPanel
 from src.ui_qt.panels.rail import TABS, RailBar
 from src.ui_qt.panels.script import ScriptPanel
 from src.ui_qt.panels.settings import SettingsPanel
+from src.ui_qt.settings_controller import SettingsController
 from src.ui_qt.panels.subtitle import SubtitlePanel
 from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
@@ -193,6 +194,20 @@ def default_export_stem(project: timeline.Project, out_dir: Optional[str] = None
     return stem
 
 
+def output_dir() -> str:
+    """The export folder from Settings, or the default one when it cannot be used now (a
+    drive that is not connected)."""
+    from src.core.config import config_manager
+    from src.core.constants import DEFAULT_OUTPUT_DIR
+    for folder in (config_manager.get_output_dir(), DEFAULT_OUTPUT_DIR):
+        try:
+            os.makedirs(folder, exist_ok=True)
+            return str(folder)
+        except OSError as exc:
+            app_logger.warning(f"Export folder {folder}: {exc}")
+    return os.path.expanduser("~")
+
+
 def _notify_windows_shell_file(path: str) -> None:
     """Tell Windows Explorer to immediately refresh the file icon & generate a video thumbnail."""
     if sys.platform != "win32" or not path:
@@ -247,7 +262,6 @@ class EditorWindow(QMainWindow):
     _genSegment = Signal(int, int, object)      # run, index, segment dict (P3-1)
     _genStage = Signal(int, str)                # run, "script"
     _promptPlanReady = Signal(object)
-    _voxProgress = Signal(float, str)
 
     def __init__(self, session, config=None, prefs: Optional[EditorPrefs] = None,
                  document: Optional[EditorDocument] = None, indexer: Optional[IndexController] = None,
@@ -479,16 +493,15 @@ class EditorWindow(QMainWindow):
         self.export_panel.exportRequested.connect(self._export)
         self.export_panel.cancelRequested.connect(self._cancel_active_task)
         self.settings_panel.backToEditorRequested.connect(self._exit_settings_page)
-        self.settings_panel.keysSaved.connect(self._save_api_keys)
-        self.settings_panel.installVoxcpmRequested.connect(self._install_voxcpm)
-        self.settings_panel.cancelVoxcpmRequested.connect(self._cancel_voxcpm_install)
-        self.settings_panel.uninstallVoxcpmRequested.connect(self._uninstall_voxcpm)
-        self.settings_panel.themeChanged.connect(lambda cfg: self._apply_ui_theme(cfg, persist=True))
-        self.settings_panel.themePreviewed.connect(lambda cfg: self._apply_ui_theme(cfg, persist=False))
-        self.settings_panel.themeResetRequested.connect(self._reset_ui_theme)
-        self.settings_panel.storageRefreshRequested.connect(self._refresh_storage_report)
-        self.settings_panel.storageClearRequested.connect(self._clear_storage_data)
-        self.settings_panel.autoCleanToggled.connect(self._set_auto_clean_temp)
+        self.settings = SettingsController(
+            self.settings_panel, self.session.store, confirm=lambda t, x: self._ask_yes_no(t, x),
+            config=self.config if isinstance(self.config, dict) else None, prefs=lambda: self.prefs,
+            active_project=lambda: self.doc.project.id if self.doc.persisted else None, parent=self)
+        self.settings.message.connect(self._message)
+        self.settings.status.connect(lambda text: self.timeline.toolbar.set_status(text))
+        self.settings.themeApplied.connect(self._restyle)
+        self.settings.engineChanged.connect(self.voice_panel.refresh_clones)
+        self.settings.cachesCleared.connect(self._on_caches_cleared)
         self.timeline.toolbar.toolTriggered.connect(self._on_timeline_tool)
         self.timeline.headers.flagToggled.connect(self._on_track_flag_toggled)
         self.timeline.lanes.selectionChanged.connect(lambda _k, _i: self._sync_inspector())
@@ -525,7 +538,6 @@ class EditorWindow(QMainWindow):
         self._preview_cues = None
         self._cues_ready = False
         self._prefetch_cancel: Optional[threading.Event] = None
-        self._voxcpm_installer = None
         self._avatar_demo_timer = QTimer(self)
         self._avatar_demo_timer.setSingleShot(True)
         self._avatar_demo_timer.timeout.connect(lambda: self.preview.set_avatar_talking(False))
@@ -537,7 +549,6 @@ class EditorWindow(QMainWindow):
         self._gen: Optional[Dict[str, Any]] = None       # the running generation (P3-1)
         self._gen_run = 0
         self._init_voice_jobs(voice_jobs)
-        self._voxProgress.connect(self._on_vox_progress, Qt.ConnectionType.QueuedConnection)
         self.preview.importRequested.connect(self.browse_import)
         self.preview.replaceVideoRequested.connect(self.browse_replace_video)
         self.preview.filesDropped.connect(self.doc.import_paths)
@@ -936,8 +947,8 @@ class EditorWindow(QMainWindow):
                 self.preview.hide()
                 self.timeline.hide()
             self.left.setCurrentWidget(self.settings_panel)
-            if self.settings_panel.nav_stack.currentIndex() == 2:
-                self._refresh_storage_report()
+            self.settings.reload()
+            self.settings_panel.page_shown()
             return
 
         self._last_editor_panel = key
@@ -2079,60 +2090,6 @@ class EditorWindow(QMainWindow):
             return
         self.doc.do(timeline.delete_segment, hit_sc.segment, label="លុបឃ្លាអក្សររត់ (Delete Subtitle)")
 
-    # Settings: API Keys & VoxCPM Engine Installer ----------------------------
-    def _save_api_keys(self, gemini_key: str, groq_key: str) -> None:
-        from src.core.config import config_manager
-        config_manager.set("gemini_api_key", gemini_key)
-        config_manager.set("groq_api_key", groq_key)
-        if isinstance(self.config, dict):
-            self.config["gemini_api_key"] = gemini_key
-            self.config["groq_api_key"] = groq_key
-
-    def _on_vox_progress(self, frac: float, msg: str) -> None:
-        self.settings_panel.set_installing(True, frac, msg)
-
-    def _install_voxcpm(self) -> None:
-        from src.services.voxcpm_engine_installer import VoxCPMEngineInstaller
-        if self._voxcpm_installer is not None:
-            return
-        inst = VoxCPMEngineInstaller(
-            on_progress=lambda f, m: self._voxProgress.emit(float(f), str(m)),
-        )
-        self._voxcpm_installer = inst
-        self.settings_panel.set_installing(True, 0.02, "កំពុងចាប់ផ្តើមដំឡើង VoxCPM Engine...")
-
-        def work():
-            return inst.install()
-
-        def on_done(ok: bool):
-            self._voxcpm_installer = None
-            msg = "ដំឡើង VoxCPM Engine ជោគជ័យ ១០០%! អាចប្រើសំឡេង Clone បានហើយ។" if ok else "ការដំឡើងត្រូវបានបោះបង់។"
-            self.settings_panel.set_installing(False, 1.0 if ok else 0.0, msg)
-            self.voice_panel.refresh_clones()
-
-        def on_error(exc: Exception):
-            self._voxcpm_installer = None
-            self.settings_panel.set_installing(False, 0.0, f"ដំឡើងមិនបាន៖ {exc}")
-            self._message("error", f"ដំឡើង VoxCPM មិនបាន៖ {exc}")
-
-        call_async(work, on_done, on_error)
-
-    def _cancel_voxcpm_install(self) -> None:
-        if self._voxcpm_installer is not None:
-            self._voxcpm_installer.cancel()
-            self.settings_panel.vox_log.setText("កំពុងបោះបង់ការដំឡើង VoxCPM...")
-
-    def _uninstall_voxcpm(self) -> None:
-        if not self._ask_yes_no(
-            "លុប VoxCPM Engine",
-            "តើបងពិតជាចង់លុប VoxCPM Engine Add-on ចេញមែនទេ?",
-        ):
-            return
-        from src.services.voxcpm_engine_installer import uninstall_engine
-        uninstall_engine()
-        self.settings_panel.refresh_engine_status()
-        self.settings_panel.vox_log.setText("បានលុប VoxCPM Engine ចេញរួចរាល់។")
-
     def _add_video_overlay(self, payload: Dict[str, Any]) -> None:
         prev_ids = {str(ov.get("id") or "") for ov in (self.doc.project.ui.get("video_overlays") or [])}
         self.doc.do(
@@ -2311,12 +2268,10 @@ class EditorWindow(QMainWindow):
         if not p.segments:
             self._message("error", "មិនទាន់មានស្គ្រីបសម្រាប់នាំចេញ .SRT ទេ។")
             return
-        from src.core.constants import DEFAULT_OUTPUT_DIR
-
-        os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
-        safe_title = default_export_stem(p, str(DEFAULT_OUTPUT_DIR), ext=".srt")
+        out_dir = output_dir()
+        safe_title = default_export_stem(p, out_dir, ext=".srt")
         out_srt, _ = QFileDialog.getSaveFileName(
-            self, "នាំចេញឯកសារ .SRT", os.path.join(str(DEFAULT_OUTPUT_DIR), f"{safe_title}.srt"), "SubRip (*.srt)"
+            self, "នាំចេញឯកសារ .SRT", os.path.join(out_dir, f"{safe_title}.srt"), "SubRip (*.srt)"
         )
         if not out_srt:
             return
@@ -2649,74 +2604,6 @@ class EditorWindow(QMainWindow):
     def _remove_media(self, media_id: str) -> None:
         self.doc.do(timeline.remove_media, media_id, label="លុបវីដេអូពីមេឌៀ (Remove Media)")
 
-    # Storage & Clear Data ----------------------------------------------------
-    def _set_auto_clean_temp(self, enabled: bool) -> None:
-        from src.core.config import config_manager
-        val = bool(enabled)
-        config_manager.set("auto_clean_temp", val)
-        if isinstance(self.config, dict):
-            self.config["auto_clean_temp"] = val
-
-    def _refresh_storage_report(self, status_msg: str = "") -> None:
-        from src.services.storage_cleaner import scan_storage
-        active_id = self.doc.project.id if self.doc.persisted else None
-        projects_dir = self.session.store.root
-        projects_file = self.session.store.index_file
-
-        def work():
-            return scan_storage(active_project_id=active_id, projects_dir=projects_dir)
-
-        def on_done(report):
-            self.settings_panel.update_storage_report(report, status_msg=status_msg)
-
-        call_async(work, on_done, lambda _e: None)
-
-    def _clear_storage_data(self, categories: list) -> None:
-        cats = list(categories or [])
-        if not cats:
-            return
-        if "old_projects" in cats:
-            if not self._ask_yes_no(
-                "សម្អាតគម្រោងចាស់ៗ (Clear Old Projects)",
-                "តើបងពិតជាចង់លុបគម្រោងចាស់ៗទាំងអស់ចេញពីកុំព្យូទ័រមែនទេ?\n"
-                "(គម្រោងកំពុងបើក, API Keys, ពណ៌កម្មវិធី, សំឡេង Clone និងវីដេអូ Export មិនត្រូវបានលុបឡើយ។)",
-            ):
-                return
-        from src.services.storage_cleaner import clear_storage, scan_storage
-        active_id = self.doc.project.id if self.doc.persisted else None
-        projects_dir = self.session.store.root
-        projects_file = self.session.store.index_file
-        self.settings_panel.storage_status.setText("កំពុងសម្អាតទិន្នន័យ...")
-
-        def work():
-            res = clear_storage(
-                cats,
-                active_project_id=active_id,
-                projects_dir=projects_dir,
-                projects_file=projects_file,
-            )
-            report = scan_storage(active_project_id=active_id, projects_dir=projects_dir)
-            return res, report
-
-        def on_done(pair):
-            res, report = pair
-            if "project_caches" in cats:
-                try:
-                    self.assets.clear()
-                except Exception:
-                    pass
-                self.indexer.schedule()
-            extra = f" (គម្រោងចាស់ {res.removed_projects})" if res.removed_projects else ""
-            msg = f"បានសម្អាតជោគជ័យ៖ រំដោះទំហំបាន {res.freed_formatted} ({res.removed_files} ឯកសារ){extra}!"
-            self.settings_panel.update_storage_report(report, status_msg=msg)
-            self.timeline.toolbar.set_status(msg)
-
-        def on_err(exc: Exception):
-            self.settings_panel.storage_status.setText(f"សម្អាតមិនបាន៖ {exc}")
-            self._message("error", f"សម្អាតមិនបាន៖ {exc}")
-
-        call_async(work, on_done, on_err)
-
     def _export(self, quality: Optional[str] = None) -> None:
         p = self.doc.project
         if self._missing_ids():
@@ -2738,12 +2625,11 @@ class EditorWindow(QMainWindow):
         if self._export_dialog is not None:            # one export dialog at a time
             self._export_dialog.raise_()
             return
-        from src.core.constants import DEFAULT_OUTPUT_DIR
         from src.ui_qt.dialogs.export import ExportDialog
-        os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
-        safe_title = default_export_stem(p, str(DEFAULT_OUTPUT_DIR), ext=".mp4")
+        out_dir = output_dir()
+        safe_title = default_export_stem(p, out_dir, ext=".mp4")
         dlg = ExportDialog(
-            str(DEFAULT_OUTPUT_DIR), safe_title,
+            out_dir, safe_title,
             quality=str(quality or p.export.get("quality") or self.export_panel.current_quality() or "original"),
             aspect=timeline.aspect_of(p), burn_subs=bool(p.export.get("burn_subs", True)),
             srt=bool(p.export.get("srt", False)), length_us=timeline.timeline_length(p),
@@ -3222,10 +3108,9 @@ class EditorWindow(QMainWindow):
             return
         self.doc.do(lambda _p: restored, label="ស្ដារការកែប្រែ (Restore)")
 
-    # theme customisation -----------------------------------------------------
-    def _apply_ui_theme(self, cfg: Optional[Dict[str, Any]], persist: bool = True) -> None:
-        norm = tokens.apply_custom_theme(cfg)
-        qss.refresh_app_theme()
+    # settings page (SettingsController does the work) -------------------------
+    def _restyle(self) -> None:
+        """The theme's tokens and app sheet changed: restyle what is styled per widget."""
         self.central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
         self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
         self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
@@ -3234,27 +3119,15 @@ class EditorWindow(QMainWindow):
             f"QSplitter::handle:hover {{ background: {C('accent')}; }}"
         )
         W.retheme_tree(self)
-        self.settings_panel.sync_theme_ui(norm)
         _apply_window_branding(self)
-        if persist:
-            self.prefs.set("ui_theme", norm)
-            self.prefs.save()
 
-    def _reset_ui_theme(self) -> None:
-        norm = tokens.reset_custom_theme()
-        qss.refresh_app_theme()
-        self.central.setStyleSheet(f"#EditorRoot {{ background: {C('bg.app')}; }}")
-        self.left.setStyleSheet(f"#LeftPanel {{ background: {C('bg.panel')}; }}")
-        self.inspector_stack.setStyleSheet(f"#Inspector {{ background: {C('bg.panel')}; }}")
-        self.setStyleSheet(
-            f"QSplitter::handle {{ background: {C('border.default')}; }}"
-            f"QSplitter::handle:hover {{ background: {C('accent')}; }}"
-        )
-        W.retheme_tree(self)
-        self.settings_panel.sync_theme_ui(norm)
-        _apply_window_branding(self)
-        self.prefs.set("ui_theme", None)
-        self.prefs.save()
+    def _on_caches_cleared(self) -> None:
+        """This project's proxy, pictures and takes are gone too: make them again."""
+        try:
+            self.assets.clear()
+        except Exception:
+            pass
+        self.indexer.schedule()
 
     # prefs and closing -------------------------------------------------------
     def save_prefs(self) -> None:
@@ -3275,7 +3148,6 @@ class EditorWindow(QMainWindow):
         if self._prefetch_cancel is not None:
             self._prefetch_cancel.set()
         self._cancel_active_task()
-        self._cancel_voxcpm_install()
         self._stop_audio_preview()
         self.shortcuts.remove()
         self.indexer.cancel_all()

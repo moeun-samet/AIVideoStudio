@@ -1,7 +1,9 @@
+import copy
 import json
 import os
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any, Dict, Optional
+from src.core import atomic
 from src.core.constants import CONFIG_FILE_PATH, OUTPUT_DIR, DEFAULT_GEMINI_MODEL, DEFAULT_VOCPM_API_URL
 from src.core.paths import IS_PORTABLE, LEGACY_ROOT_DIR, is_inside_app_dir
 from src.core.logger import app_logger
@@ -58,11 +60,18 @@ def apply_editor_cutover(config: Dict[str, Any]) -> bool:
     return True
 
 
+_MISSING = object()
+
+
 class ConfigManager:
-    """Manages application configuration, reading and writing to config.json."""
+    """Manages application configuration, reading and writing to config.json.
+
+    The CTk app and the Qt app may run together on the same file, so a save writes only the
+    keys changed here since the last load or save and takes every other key from the file."""
     
     def __init__(self):
-        self._config: Dict[str, Any] = DEFAULT_CONFIG.copy()
+        self._config: Dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG)
+        self._base: Dict[str, Any] = copy.deepcopy(self._config)     # as of the last load or save
         self.load()
 
     def load(self) -> Dict[str, Any]:
@@ -71,6 +80,7 @@ class ConfigManager:
                 with open(CONFIG_FILE_PATH, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
                     self._config.update(loaded)
+                self._base = copy.deepcopy(self._config)
                 if apply_editor_cutover(self._config):
                     self.save()
                 app_logger.debug("Configuration loaded successfully from config.json")
@@ -84,14 +94,24 @@ class ConfigManager:
         if new_data:
             self._config.update(new_data)
         try:
-            CONFIG_FILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with open(CONFIG_FILE_PATH, "w", encoding="utf-8") as f:
-                json.dump(self._config, f, indent=4, ensure_ascii=False)
+            for key, value in (self._read_file() or {}).items():
+                if self._config.get(key, _MISSING) == self._base.get(key, _MISSING):
+                    self._config[key] = value                        # not changed here
+            atomic.atomic_write_json(CONFIG_FILE_PATH, self._config, indent=4)
+            self._base = copy.deepcopy(self._config)
             app_logger.info("Configuration saved successfully.")
             return True
         except Exception as e:
             app_logger.error(f"Failed to save configuration: {e}")
             return False
+
+    @staticmethod
+    def _read_file() -> Optional[Dict[str, Any]]:
+        try:
+            data = json.loads(CONFIG_FILE_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
 
     def get_output_dir(self) -> Path:
         """Absolute folder for generated audio/video. Never relative to the CWD (which is "/"

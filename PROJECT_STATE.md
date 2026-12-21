@@ -37,6 +37,7 @@
 | `src/ui_qt/panels/ai.py` | Goal & Video Purpose presets, Smart Prompt toggle + Preview Plan card, AI script controls |
 | `src/ui_qt/panels/voice.py` | Khmer Neural voice selector, speed slider, Clone tab & sample preview |
 | `src/ui_qt/panels/settings.py` | Full-Page Settings view: API keys (Groq/Gemini), custom UI theme colors, storage cleaner, VoxCPM installer |
+| `src/ui_qt/settings_controller.py` & `engine_install.py` | What Settings does, for the editor and Home: save `config.json`, key tests, theme, storage, clone engine install |
 | `src/ui_qt/wheel_guard.py` & `widgets.py` | Shared Qt controls + global `WheelScrollGuard` (blocks accidental slider/combo wheel changes) |
 | `tests/` | Automated PySide6 + unit tests (`QT_QPA_PLATFORM=offscreen`) |
 
@@ -70,6 +71,22 @@ python build_exe.py
 ---
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
+
+### 2026-12-21 — P6a-2 Settings on Home, one controller for both windows
+- **Completed (P6a-2, branch `feat/p6a-2-settings`, stacked on P6a-1):**
+  - Home has a **Settings page** (sidebar, Ctrl+2, Ctrl+,). It is the editor's Settings panel; the work moved out of `EditorWindow` into `src/ui_qt/settings_controller.py`, used by both.
+  - New **General** tab: export folder (Export and Save SRT now start there), encoder (auto / CPU, with the detected one), clone quality, TTS cache. API keys have a **test** button (`src/services/api_keys.py` lists the provider's models; a refused key, a busy service and no connection read differently).
+  - The clone engine download is one job for the app (`src/ui_qt/engine_install.py`): it goes on while moving between Home and the editor, and quitting cancels it.
+- **Fixed:**
+  - API keys and the auto-clean switch set in the Qt Settings were never written to `config.json`, so they were lost on exit.
+  - Removing the VoxCPM engine always failed (it imported a function that does not exist). A failed install was reported as "cancelled".
+  - "Clear old projects" deleted projects open in another editor and rewrote `projects.json` without its lock. Open projects are now skipped, for their caches too. On Home the action is hidden (with no project open it would mean all of them; the Projects page deletes chosen ones).
+  - `ConfigManager.save()` wrote its whole in-memory copy, so the CTk and Qt apps could undo each other's settings. It now writes only the keys changed here, and writes atomically.
+  - Primary buttons in Settings were outlines (an unscoped `background: transparent`).
+- **Tests are isolated:** `tests/conftest.py` `config_file` (autouse) sends `config.json` writes to a temp file and restores the shared config.
+- **Files:** new `src/services/api_keys.py`, `src/ui_qt/{settings_controller,engine_install}.py`, `src/ui_qt/home/settings_page.py`, `tests/test_config_manager.py` (4), `tests/test_qt_settings.py` (21); changed `src/core/config.py`, `src/services/storage_cleaner.py`, `src/ui_qt/{editor_window.py,home/window.py,panels/settings.py}`, `tests/conftest.py`, `PARITY_CHECKLIST.md`.
+- **Tests:** full suite 1073 passed (macOS, offscreen). Home -> editor -> Home with theme and key changes checked in real windows on macOS.
+- **Next:** P6a-3 Voice Clone page, P6a-4 Guide page.
 
 ### 2026-12-21 — P6a-1 Home window and Library in Qt; preview fix for saved projects
 - **PR #65 (P5-5) merged.** Phase 6a started.

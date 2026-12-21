@@ -81,3 +81,19 @@ Status values:
 ## Not in CTk Studio, new in the editor
 
 Undo/redo, the timeline (cuts, ripple, markers, In/Out, snap), WYSIWYG subtitle preview, takes and stale status, Issues popover, recovery after a crash, project lock, quick preview export.
+
+## Settings page (P6a-2)
+
+`src/ui/components/settings_tab.py` against the Settings page on Home and the editor's Settings tab (one panel, one controller).
+
+| CTk Settings | Qt | Status |
+|---|---|---|
+| Gemini and Groq keys: show, save, test, clear | API Keys: show, save, test. To clear a key, empty the field and save. The test lists the provider's models, so it generates nothing. | Yes |
+| Gemini / Groq model pick | None. The services try fast models in a fixed order and skip those that are retired or busy; the setting was only one more candidate. | Dropped |
+| Clone engine install, cancel, remove | API Keys & VoxCPM. The download goes on while moving between Home and the editor. | Yes |
+| Default speech speed, original audio level | A new project starts with the values last used in the editor (saved with voice, tone and style) | Changed |
+| TTS cache, clone quality (6 / 8 / 12 steps), encoder | General | Yes |
+| Output folder | General; Export and "Save SRT" start there | Yes |
+| Clean cache (deleted the whole output folder, exports included) | Storage: caches and temporary files only; exports are never deleted | Changed |
+| Theme | Theme: presets and five colours | Yes |
+| Editor switch (Classic Studio) | Not needed: the app starts in Qt; `--studio` still opens Classic Studio | Dropped |

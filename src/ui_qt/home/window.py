@@ -18,12 +18,13 @@ from src.ui_qt import toasts
 from src.ui_qt import widgets as W
 from src.ui_qt.document import VIDEO_EXTENSIONS, is_video_path
 from src.ui_qt.home.library_page import LibraryPage
+from src.ui_qt.home.settings_page import SettingsPage
 from src.ui_qt.theme import icons, tokens
 
 C = tokens.color
 SIDEBAR_W = 208
 NEW_TEXT = "គម្រោងថ្មី (New)"
-LIBRARY = "library"
+LIBRARY, SETTINGS = "library", "settings"
 VIDEO_FILTER = "វីដេអូ (" + " ".join(f"*{e}" for e in VIDEO_EXTENSIONS) + ")"
 
 
@@ -52,7 +53,7 @@ class HomeWindow(QMainWindow):
     videosChosen = Signal(list)               # paths: a new project with these videos
 
     def __init__(self, library: Library, library_page: Optional[LibraryPage] = None,
-                 parent: Optional[QWidget] = None):
+                 make_settings: Optional[Callable[[], SettingsPage]] = None, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle(APP_NAME)
         self.resize(1440, 900)
@@ -107,9 +108,12 @@ class HomeWindow(QMainWindow):
         self.library_page.importRequested.connect(self.browse_import)
         self.library_page.message.connect(self.show_message)
         self.add_page(LIBRARY, "film", "គម្រោង (Projects)", lambda: self.library_page)
+        self._make_settings = make_settings or (lambda: SettingsPage(library.store))
+        self.add_page(SETTINGS, "settings", "ការកំណត់ (Settings)", self._settings_page)
 
         self._shortcut(QKeySequence(QKeySequence.StandardKey.New), self.newProjectRequested.emit)
         self._shortcut(QKeySequence(QKeySequence.StandardKey.Find), self._focus_search)
+        self._shortcut(QKeySequence("Ctrl+,"), lambda: self.show_page(SETTINGS))
         self._build_menu()
         self.retheme()
         self.show_page(LIBRARY)
@@ -138,6 +142,12 @@ class HomeWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         if hasattr(page, "refresh"):
             page.refresh()
+        return page
+
+    def _settings_page(self) -> SettingsPage:
+        page = self._make_settings()
+        page.message.connect(self.show_message)
+        page.themeApplied.connect(self.apply_theme)
         return page
 
     def _focus_search(self) -> None:
@@ -199,7 +209,7 @@ class HomeWindow(QMainWindow):
                                    f" border-right: 1px solid {C('border.default')}; }}")
 
     def apply_theme(self) -> None:
-        """The editor's theme settings may have changed while this window was hidden."""
+        """The theme changed: on the Settings page, or in the editor while this was hidden."""
         self.retheme()
         W.retheme_tree(self)
 

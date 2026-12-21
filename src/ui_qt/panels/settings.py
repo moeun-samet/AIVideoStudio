@@ -1,9 +1,12 @@
-"""Settings panel (left rail 'settings' tab) with 2-tab Navbar:
+"""Settings panel (the editor's 'settings' tab and the Home window's Settings page):
   1. ពណ៌កម្មវិធី (Theme): Full-app live Color Customizer (8 curated Theme Presets +
      5 custom QColorDialog pickers for Accent, Background, Left Panel, Topbar/Timeline
      Surface, and Text & Icons + 1-click Reset Default) with automatic persistence.
   2. API & VoxCPM: Gemini & Groq API Keys management plus 1-click VoxCPM Voice Cloning
      Engine installer/uninstaller with live progress & Cancel.
+  3. ទូទៅ (General): export folder, video encoder, clone quality, TTS cache (P6a-2).
+  4. សម្អាត Data (Storage).
+The panel only shows values and emits signals; src/ui_qt/settings_controller.py acts on them.
 """
 from typing import Any, Dict, Optional
 
@@ -12,6 +15,7 @@ from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -25,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.services import api_keys
 from src.services import voxcpm_engine_installer as vox_inst
 from src.ui_qt import widgets as W
 from src.ui_qt.panels.base import Panel
@@ -34,6 +39,12 @@ C = tokens.color
 
 GEMINI_KEY_URL = "https://aistudio.google.com/app/apikey"
 GROQ_KEY_URL = "https://console.groq.com/keys"
+
+PAGES = ("theme", "api", "storage", "general")       # order in nav_stack
+TEST_TEXT, TESTING_TEXT = "សាកល្បង", "កំពុងសាក..."
+ENCODERS = (("auto", "ស្វ័យប្រវត្តិ (GPU)"), ("cpu", "CPU (x264)"))
+CLONE_STEPS = (("6", "លឿន (6)"), ("8", "មធ្យម (8)"), ("12", "ច្បាស់ (12)"))
+REMOVING_TEXT = "កំពុងលុប VoxCPM Engine..."
 
 COLOR_ROLES = (
     ("accent", "ពណ៌ចម្បង (Accent / ប៊ូតុង)", "ប៊ូតុងសំខាន់, Slider, ផ្ទាំងកំពុងជ្រើស"),
@@ -277,6 +288,10 @@ class SettingsPanel(Panel):
     storageRefreshRequested = Signal()
     storageClearRequested = Signal(list)   # list of category keys
     autoCleanToggled = Signal(bool)
+    keyTestRequested = Signal(str, str)  # provider, key as typed
+    optionChanged = Signal(str, object)  # config key, value
+    outputDirChosen = Signal(str)        # "" = the default folder
+    generalShown = Signal()
     logsRequested = Signal()             # open the logs folder (P5-5: the CTk Studio Log button)
 
     def __init__(self, config: Optional[Dict[str, Any]] = None, parent: Optional[QWidget] = None):
@@ -296,7 +311,7 @@ class SettingsPanel(Panel):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Full-page centered top 3-tab sub-navbar: ពណ៌ | API & VoxCPM | សម្អាត Data
+        # Full-page centered top sub-navbar: ពណ៌ | API & VoxCPM | ទូទៅ | សម្អាត Data
         nav_wrap = QWidget()
         nav_wrap.setObjectName("SettingsNavWrap")
         nav_wrap.setStyleSheet("#SettingsNavWrap { background: transparent; }")
@@ -305,7 +320,8 @@ class SettingsPanel(Panel):
         nav_row.setSpacing(0)
         nav_inner = QWidget()
         nav_inner.setMaximumWidth(1060)
-        nav_inner.setStyleSheet("background: transparent;")
+        nav_inner.setObjectName("SettingsNav")
+        nav_inner.setStyleSheet("#SettingsNav { background: transparent; }")
         nav_lay = QHBoxLayout(nav_inner)
         nav_lay.setContentsMargins(0, 0, 0, 0)
         nav_lay.setSpacing(0)
@@ -313,6 +329,7 @@ class SettingsPanel(Panel):
             [
                 ("theme", "ពណ៌កម្មវិធី (Theme)"),
                 ("api", "API Keys && VoxCPM"),
+                ("general", "ទូទៅ (General)"),
                 ("storage", "សម្អាត Data (Storage)"),
             ],
             value="theme",
@@ -331,6 +348,7 @@ class SettingsPanel(Panel):
         self.nav_stack.addWidget(self._build_theme_page())
         self.nav_stack.addWidget(self._build_api_page())
         self.nav_stack.addWidget(self._build_storage_page())
+        self.nav_stack.addWidget(self._build_general_page())
         outer.addWidget(self.nav_stack, 1)
 
         if config is not None:
@@ -351,7 +369,8 @@ class SettingsPanel(Panel):
         h_lay.setSpacing(0)
         center = QWidget()
         center.setMaximumWidth(1060)
-        center.setStyleSheet("background: transparent;")
+        center.setObjectName("SettingsCenter")    # by name: a bare rule would also strip the buttons
+        center.setStyleSheet("#SettingsCenter { background: transparent; }")
         lay = QVBoxLayout(center)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(14)
@@ -501,6 +520,8 @@ class SettingsPanel(Panel):
         self.gemini_eye.setCursor(Qt.CursorShape.PointingHandCursor)
         self.gemini_eye.toggled.connect(lambda on: self._toggle_echo(self.gemini_input, self.gemini_eye, on))
         g_row.addWidget(self.gemini_eye)
+        self.gemini_test = self._key_test_button(api_keys.GEMINI, self.gemini_input)
+        g_row.addWidget(self.gemini_test)
         al.addLayout(g_row)
 
         q_hdr = QHBoxLayout()
@@ -530,6 +551,8 @@ class SettingsPanel(Panel):
         self.groq_eye.setCursor(Qt.CursorShape.PointingHandCursor)
         self.groq_eye.toggled.connect(lambda on: self._toggle_echo(self.groq_input, self.groq_eye, on))
         q_row.addWidget(self.groq_eye)
+        self.groq_test = self._key_test_button(api_keys.GROQ, self.groq_input)
+        q_row.addWidget(self.groq_test)
         al.addLayout(q_row)
 
         self.save_keys_btn = W.primary_button("រក្សាទុក API Keys (Save)", height=36)
@@ -600,6 +623,95 @@ class SettingsPanel(Panel):
         lay.addStretch(1)
         return scroll
 
+    def _key_test_button(self, provider: str, edit: QLineEdit) -> QPushButton:
+        b = W.secondary_button(TEST_TEXT, height=34)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.clicked.connect(lambda: self.keyTestRequested.emit(provider, edit.text()))
+        return b
+
+    def set_key_testing(self, provider: str, on: bool) -> None:
+        b = self.gemini_test if provider == api_keys.GEMINI else self.groq_test
+        b.setEnabled(not on)
+        b.setText(TESTING_TEXT if on else TEST_TEXT)
+
+    def show_keys_status(self, ok: bool, text: str) -> None:
+        role = "status.ready.fg" if ok else "danger.fg"
+        self.keys_status.setProperty("_theme_fg", role)
+        self.keys_status.setStyleSheet(f"color: {C(role)}; background: transparent;")
+        self.keys_status.setText(text)
+
+    # ------------------------------------------------------------------ Page: General (P6a-2)
+    def _build_general_page(self) -> QScrollArea:
+        scroll, lay = self._make_page_scroll()
+
+        folder_card, fl = self._make_section_card()
+        fl.addWidget(W.label("ថតរក្សាទុកវីដេអូ Export", tokens.TYPE_SIZE["list"], 600, "text.primary"))
+        fl.addWidget(self._hint("ផ្ទាំង Export ចាប់ផ្តើមពីថតនេះ។ អ្នកអាចប្តូរថតនៅពេល Export ម្តងៗ។"))
+        self.output_dir_lbl = W.elided_label("", tokens.TYPE_SIZE["body"], 500, "text.primary")
+        self.output_pick_btn = W.secondary_button("ជ្រើសថត...", height=32)
+        self.output_pick_btn.clicked.connect(self._pick_output_dir)
+        self.output_reset_btn = W.ghost_button("ថតដើម", height=32)
+        self.output_reset_btn.clicked.connect(lambda: self.outputDirChosen.emit(""))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self.output_dir_lbl, 1)
+        row.addWidget(self.output_pick_btn)
+        row.addWidget(self.output_reset_btn)
+        fl.addLayout(row)
+        lay.addWidget(folder_card)
+
+        render_card, rl = self._make_section_card()
+        self.encoder_seg = W.Segmented(ENCODERS, value="auto", height=34)
+        self.encoder_seg.changed.connect(lambda v: self.optionChanged.emit("hw_accel", v))
+        self.encoder_lbl = self._hint("")
+        self.encoder_lbl.hide()
+        rl.addLayout(self._option_row("កម្មវិធីបម្លែងវីដេអូ (Encoder)",
+                                      "GPU លឿនជាង។ ប្រើ CPU ប្រសិនបើ Export មានបញ្ហា។", self.encoder_seg))
+        rl.addWidget(self.encoder_lbl)
+        self.steps_seg = W.Segmented(CLONE_STEPS, value="8", height=34)
+        self.steps_seg.changed.connect(lambda v: self.optionChanged.emit("voxcpm_steps", int(v)))
+        rl.addLayout(self._option_row("គុណភាពសំឡេង Clone",
+                                      "ច្បាស់ជាង = បង្កើតយូរជាង។ ប្រើចំពោះសំឡេងដែលបង្កើតថ្មីប៉ុណ្ណោះ។",
+                                      self.steps_seg))
+        self.tts_cache_chk = QCheckBox("ប្រើសំឡេងដែលបានបង្កើតរួចឡើងវិញ (TTS Cache)")
+        self.tts_cache_chk.setChecked(True)
+        self.tts_cache_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tts_cache_chk.toggled.connect(lambda on: self.optionChanged.emit("tts_cache_enabled", bool(on)))
+        rl.addWidget(self.tts_cache_chk)
+        lay.addWidget(render_card)
+        lay.addStretch(1)
+        return scroll
+
+    @staticmethod
+    def _hint(text: str) -> QLabel:
+        lbl = W.label(text, tokens.TYPE_SIZE["meta"], 400, "text.secondary")
+        lbl.setWordWrap(True)
+        return lbl
+
+    def _option_row(self, title: str, hint: str, control: QWidget) -> QHBoxLayout:
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(W.label(title, tokens.TYPE_SIZE["body"], 600, "text.primary"))
+        col.addWidget(self._hint(hint))
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        row.addLayout(col, 1)
+        row.addWidget(control)
+        return row
+
+    def _pick_output_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "ជ្រើសថតរក្សាទុកវីដេអូ", self.output_dir_lbl.full_text)
+        if path:
+            self.outputDirChosen.emit(path)
+
+    def set_output_dir(self, path: str) -> None:
+        self.output_dir_lbl.set_full_text(path)
+
+    def set_encoder(self, label: str) -> None:
+        """What "auto" uses on this computer."""
+        self.encoder_lbl.setText(f"កុំព្យូទ័រនេះ៖ {label}")
+        self.encoder_lbl.setVisible(bool(label))
+
     # ------------------------------------------------------------------ Page 3: Storage & Clear Data
     def _build_storage_page(self) -> QScrollArea:
         scroll, lay = self._make_page_scroll()
@@ -616,6 +728,7 @@ class SettingsPanel(Panel):
         info_col.setSpacing(4)
         info_col.addWidget(W.label("ទំហំទិន្នន័យសរុប (PC Storage)", tokens.TYPE_SIZE["meta"], 600, "text.secondary"))
         self.storage_total_lbl = W.label("កំពុងគណនា...", 24, 700, "text.primary", mono=True)
+        self.storage_total_lbl.setObjectName("StorageTotal")
         info_col.addWidget(self.storage_total_lbl)
         self.storage_files_lbl = W.label("0 ឯកសារ", tokens.TYPE_SIZE["meta"], 400, "text.tertiary")
         info_col.addWidget(self.storage_files_lbl)
@@ -708,6 +821,7 @@ class SettingsPanel(Panel):
         self.storage_summary_card.setStyleSheet(
             f"#StorageSummaryCard {{ background: {C('bg.input')}; border: 1px solid {C('border.strong')};"
             f" border-radius: {tokens.RADIUS['card']}px; }}"
+            "#StorageTotal { font-size: 24px; }"      # the app sheet's size beats setFont
         )
 
     def update_storage_report(self, report, status_msg: str = "") -> None:
@@ -726,10 +840,22 @@ class SettingsPanel(Panel):
 
     # ------------------------------------------------------------------ Theme actions & live sync
     def _on_nav_changed(self, key: str) -> None:
-        idx = {"theme": 0, "api": 1, "storage": 2}.get(key, 0)
-        self.nav_stack.setCurrentIndex(idx)
-        if key == "storage":
+        self.nav_stack.setCurrentIndex(PAGES.index(key) if key in PAGES else 0)
+        self.page_shown()
+
+    def page(self) -> str:
+        return PAGES[self.nav_stack.currentIndex()]
+
+    def show_page(self, key: str) -> None:
+        self.nav_seg.set_value(key)
+        self._on_nav_changed(key)
+
+    def page_shown(self) -> None:
+        """The visible tab asks for what it measures (also when the whole page is shown again)."""
+        if self.page() == "storage":
             self.storageRefreshRequested.emit()
+        elif self.page() == "general":
+            self.generalShown.emit()
 
     def select_preset(self, preset_id: str) -> None:
         preset = tokens.get_theme_preset(preset_id)
@@ -824,11 +950,16 @@ class SettingsPanel(Panel):
 
     # ------------------------------------------------------------------ Config & VoxCPM
     def load_config(self, cfg: Dict[str, Any]) -> None:
-        self.gemini_input.setText(str(cfg.get("gemini_api_key") or ""))
-        self.groq_input.setText(str(cfg.get("groq_api_key") or ""))
-        self.auto_clean_chk.blockSignals(True)
-        self.auto_clean_chk.setChecked(bool(cfg.get("auto_clean_temp", True)))
-        self.auto_clean_chk.blockSignals(False)
+        for edit, key in ((self.gemini_input, "gemini_api_key"), (self.groq_input, "groq_api_key")):
+            if not edit.isModified():                  # keep a key being typed
+                edit.setText(str(cfg.get(key) or ""))
+        for chk, key in ((self.auto_clean_chk, "auto_clean_temp"), (self.tts_cache_chk, "tts_cache_enabled")):
+            chk.blockSignals(True)
+            chk.setChecked(bool(cfg.get(key, True)))
+            chk.blockSignals(False)
+        self.encoder_seg.set_value("cpu" if str(cfg.get("hw_accel", "auto")).lower() == "cpu" else "auto")
+        steps = int(cfg.get("voxcpm_steps", 8) or 8)
+        self.steps_seg.set_value(str(min((6, 8, 12), key=lambda n: abs(n - steps))))
 
     def refresh_engine_status(self) -> None:
         loc = vox_inst.resolve_engine()
@@ -859,6 +990,18 @@ class SettingsPanel(Panel):
         if not active:
             self.refresh_engine_status()
 
+    def set_uninstalling(self) -> None:
+        self.install_btn.setEnabled(False)
+        self.uninstall_btn.hide()
+        self.vox_log.setText(REMOVING_TEXT)
+
+    def set_home(self) -> None:
+        """On the Home window: no editor to go back to, and no "old projects" (with no project
+        open that would be all of them; the Projects page deletes the chosen ones)."""
+        self.back_btn.hide()
+        self.clear_deep_btn.hide()
+        self.storage_rows["old_projects"].hide()
+
     def _toggle_echo(self, edit: QLineEdit, btn: QPushButton, show: bool) -> None:
         edit.setEchoMode(QLineEdit.EchoMode.Normal if show else QLineEdit.EchoMode.Password)
         btn.setText("លាក់" if show else "បង្ហាញ")
@@ -866,5 +1009,6 @@ class SettingsPanel(Panel):
     def _on_save_keys(self) -> None:
         g = self.gemini_input.text().strip()
         q = self.groq_input.text().strip()
-        self.keysSaved.emit(g, q)
-        self.keys_status.setText("បានរក្សាទុក API Keys ជោគជ័យ!")
+        self.gemini_input.setText(g)
+        self.groq_input.setText(q)
+        self.keysSaved.emit(g, q)             # the controller reports back: show_keys_status

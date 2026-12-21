@@ -1,4 +1,6 @@
 """Shared test setup: repo root on sys.path, fixture loading and golden-file helpers."""
+import copy
+import itertools
 import json
 import os
 import sys
@@ -20,6 +22,8 @@ GOLDEN = Path(__file__).resolve().parent / "golden"
 # Only do this when a behaviour change is intended, and say so in the PR.
 UPDATE_GOLDEN = os.environ.get("UPDATE_GOLDEN") == "1"
 
+_config_names = itertools.count()
+
 
 @pytest.fixture(autouse=True)
 def delete_qt_windows():
@@ -39,6 +43,23 @@ def delete_qt_windows():
         w.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
+
+
+@pytest.fixture(autouse=True)
+def config_file(monkeypatch, tmp_path_factory):
+    """config.json is the developer's own (API keys): tests save to a throwaway file instead,
+    and what they change in the shared config object is put back."""
+    from src.core import config
+    folder = tmp_path_factory.getbasetemp() / "config"
+    path = folder / f"{next(_config_names)}.json"
+    monkeypatch.setattr(config, "CONFIG_FILE_PATH", path)
+    manager = config.config_manager
+    before, base = copy.deepcopy(manager.config), copy.deepcopy(manager._base)
+    yield path
+    if manager.config != before:
+        manager.config.clear()
+        manager.config.update(before)
+    manager._base = base
 
 
 @pytest.fixture(autouse=True)

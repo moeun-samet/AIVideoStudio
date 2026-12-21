@@ -4,7 +4,8 @@ Measures and safely frees disk space consumed by:
 - TTS audio caches (`Cache/tts_cache`, `Cache/ref_cache`)
 - Per-project regenerable caches (`projects/<id>/cache` proxies/sprites & `projects/<id>/audio`)
 - Temporary staging files & rotated logs (`%TEMP%/aivs_*`, `Cache/export_fonts`, `Logs/`)
-- Inactive old project folders (`projects/<id>` excluding the currently open project)
+- Inactive old project folders (`projects/<id>` excluding every project open in an editor,
+  in this process or another one)
 
 Never touches user API keys (`config.json`), custom theme (`editor_prefs.json`),
 Voice Clone profiles/samples (`voice_profiles.json`, `voices/`), source videos,
@@ -14,16 +15,14 @@ No Qt or Tk imports here.
 """
 from __future__ import annotations
 
-import json
-import os
-import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple
 
-from src.core import paths
+from src.core import atomic, paths, project_store
+from src.core.logger import app_logger
 
 
 def format_bytes(num_bytes: int) -> str:
@@ -143,6 +142,14 @@ def _clear_dir_contents(folder: Path) -> Tuple[int, int, int]:
     return freed, removed, skipped
 
 
+def _is_open(project_dir: Path, active_project_id: Optional[str]) -> bool:
+    """Open in this window, or locked by a live editor (any process)."""
+    if active_project_id and project_dir.name == active_project_id:
+        return True
+    info = atomic.read_lock(project_dir / project_store.LOCK_FILE)
+    return info is not None and not atomic.lock_is_stale(info, None, time.time())
+
+
 def _iter_temp_items(temp_dir: Path):
     if not temp_dir.is_dir():
         return []
@@ -223,14 +230,14 @@ def scan_storage(
         file_count=tmp_files + ef_c + lg_c,
     )
 
-    # 4. Old inactive projects (excluding currently open active_project_id)
+    # 4. Old inactive projects (excluding every project open in an editor)
     op_bytes, op_files = 0, 0
     old_count = 0
     if p_dir.is_dir():
         for proj in p_dir.iterdir():
             if not proj.is_dir():
                 continue
-            if active_project_id and proj.name == active_project_id:
+            if _is_open(proj, active_project_id):
                 continue
             pb, pc = _dir_stats(proj)
             op_bytes += pb
@@ -321,7 +328,7 @@ def clear_storage(
         for proj in list(p_dir.iterdir()):
             if not proj.is_dir():
                 continue
-            if active_project_id and proj.name == active_project_id:
+            if _is_open(proj, active_project_id):
                 continue
             f, r, s = _remove_path(proj)
             res.freed_bytes += f
@@ -332,16 +339,17 @@ def clear_storage(
                 res.removed_projects += 1
         if removed_ids and p_file.is_file():
             try:
-                raw = json.loads(p_file.read_text(encoding="utf-8"))
-                if isinstance(raw, list):
-                    kept = [rec for rec in raw if str((rec or {}).get("id") or "") not in removed_ids]
-                    p_file.write_text(json.dumps(kept, ensure_ascii=False, indent=2), encoding="utf-8")
-            except Exception:
-                pass
+                project_store.update_index(
+                    p_file, lambda recs: [r for r in recs if str(r.get("id") or "") not in removed_ids])
+            except (project_store.ProjectStoreError, OSError) as exc:
+                app_logger.warning(f"Storage cleaner: could not update the library index: {exc}")
 
     if "project_caches" in cats and p_dir.is_dir():
         for proj in list(p_dir.iterdir()):
             if not proj.is_dir():
+                continue
+            # this window's project is refreshed by the caller; another editor's is left alone
+            if proj.name != active_project_id and _is_open(proj, None):
                 continue
             for sub in ("cache", "audio"):
                 f, r, s = _clear_dir_contents(proj / sub)

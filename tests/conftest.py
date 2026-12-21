@@ -63,6 +63,19 @@ def config_file(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def voice_files(monkeypatch, tmp_path_factory):
+    """The same for cloned voices: tests start without any and never touch the developer's."""
+    from src.core import voice_manager as vm
+    folder = tmp_path_factory.getbasetemp() / "voices" / str(next(_config_names))
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(vm, "VOICE_PROFILES_FILE", folder / "voice_profiles.json")
+    monkeypatch.setattr(vm, "VOICES_STORAGE_DIR", folder)
+    monkeypatch.setattr(vm.voice_manager, "profiles", [])
+    monkeypatch.setattr(vm.voice_manager, "_stamp", None)
+    return folder
+
+
+@pytest.fixture(autouse=True)
 def no_background_indexing(monkeypatch):
     """Editor windows in tests do not index their (fake) media in the background; the
     indexing tests pass their own IndexController."""

@@ -648,9 +648,10 @@ def test_edge_tts_never_mixes_surrogate_voice_and_preview_audio_toggles_cleanly(
     with pytest.raises(VoCPMTTSError):
         svc._synthesize_standard_tts("សួស្ដី", str(tmp_path / "out.wav"), "piseth", 1.0, lambda _m: None)
 
-    # 2. _prepare_playable_wav returns native PCM WAV + exact duration for both WAV and MP3 files
+    # 2. playable_wav returns native PCM WAV + exact duration for both WAV and MP3 files
     mp3_p = str(mp3_tone(tmp_path / "clip.mp3", hz=330, duration_s=0.8))
-    wav_out, dur_s = EditorWindow._prepare_playable_wav(mp3_p)
+    from src.ui_qt.player.sample import playable_wav
+    wav_out, dur_s = playable_wav(mp3_p)
     assert wav_out.endswith(".wav") and dur_s >= 0.7
 
     # 3. VoicePanel Preview button toggles cleanly into Stop while playing & shows Now-Playing bar on Standard tab!

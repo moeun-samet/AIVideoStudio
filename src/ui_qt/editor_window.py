@@ -20,10 +20,11 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBo
 from src.__version__ import APP_NAME
 from src.core import segment_status as ss
 from src.core import subtitle_style
-from src.core import timecode, timeline
+from src.core import takes, timecode, timeline
 from src.core.logger import app_logger
 from src.core.media_info import fingerprint as media_fingerprint
 from src.core.project_store import Autosaver
+from src.services import clone_voices
 from src.services import media_indexer as mi
 from src.services import subtitle_renderer
 from src.ui_qt import indexing
@@ -51,6 +52,7 @@ from src.ui_qt.panels.subtitle import SubtitlePanel
 from src.ui_qt.panels.voice import VoicePanel
 from src.ui_qt.player import edl as preview_edl
 from src.ui_qt.player import preview_graph
+from src.ui_qt.player.sample import SamplePlayer
 from src.ui_qt.narration_preview import NarrationPreview
 from src.ui_qt.subtitle_preview import SubtitlePreview
 from src.ui_qt.prefs import EditorPrefs
@@ -192,6 +194,21 @@ def default_export_stem(project: timeline.Project, out_dir: Optional[str] = None
             idx += 1
         return cand
     return stem
+
+
+def saved_voice(voice: Dict[str, Any]) -> Dict[str, Any]:
+    """The last used voice, usable by the take engine. Before P6a-3 a Classic Studio clone
+    default was kept as the standard voice "cloned", which speaks as Piseth."""
+    if clone_voices.is_clone(voice):
+        return clone_voices.resolve(voice, clone_profiles())
+    if voice.get("voice_id") in takes.STANDARD_VOICES:
+        return dict(voice)
+    return {"engine": "edge", "voice_id": "piseth", "label": ""}
+
+
+def clone_profiles() -> List[Dict[str, Any]]:
+    from src.core.voice_manager import voice_manager
+    return voice_manager.get_all()
 
 
 def output_dir() -> str:
@@ -522,11 +539,9 @@ class EditorWindow(QMainWindow):
         self.timeline.lanes.videoTrimmed.connect(self._on_timeline_video_trimmed)
         self.timeline.lanes.deleteSelectedRequested.connect(lambda: self._on_timeline_tool("delete"))
         self.timeline.lanes.contextActionRequested.connect(self._show_timeline_context_menu)
-        self._sound_player = None
+        self._sample = SamplePlayer(self)   # voice samples
+        self._sample.finished.connect(self._on_sound_finished)
         self._last_preview_wav: Optional[str] = None
-        self._sound_end_timer = QTimer(self)
-        self._sound_end_timer.setSingleShot(True)
-        self._sound_end_timer.timeout.connect(self._on_sound_finished)
         self._has_user_edits = False
         self._cancel_event: Optional[threading.Event] = None
         from src.services.export_jobs import ExportQueue
@@ -594,6 +609,7 @@ class EditorWindow(QMainWindow):
         self.indexer.progressChanged.connect(self.media_panel.update_row)
         self._restore_user_defaults()
         _apply_window_branding(self)
+        self._repair_clone_voices()
         self._check_missing_media()         # plan 3.6 step 1: gone files are marked missing
         self.refresh()
         self.indexer.schedule()             # an opened project may still need its derived files
@@ -621,7 +637,7 @@ class EditorWindow(QMainWindow):
             return
         q = p.copy()
         if isinstance(saved.get("default_voice"), dict):
-            q.settings["default_voice"] = dict(saved["default_voice"])
+            q.settings["default_voice"] = saved_voice(saved["default_voice"])
         if saved.get("default_speed") is not None:
             q.settings["default_speed"] = float(saved["default_speed"])
         if saved.get("default_pitch"):
@@ -646,6 +662,12 @@ class EditorWindow(QMainWindow):
             if "gain" in orig:
                 tr.gain = float(orig["gain"])
         self.doc.stack.apply_system(q)
+
+    def _repair_clone_voices(self) -> None:
+        """Projects saved before P6a-3 name a clone in a way the take engine cannot use."""
+        profiles = clone_profiles()
+        if clone_voices.repair_project(self.doc.project, profiles) is not self.doc.project:
+            self.doc.apply_system(clone_voices.repair_project, profiles)
 
     def _collect_user_defaults(self) -> Dict[str, Any]:
         p = self.doc.project
@@ -1034,7 +1056,7 @@ class EditorWindow(QMainWindow):
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
             return
         v_info = self.doc.project.settings.get("default_voice") or {}
-        if v_info.get("engine") in ("clone", "voxcpm") or not self.doc.project.segments:
+        if clone_voices.is_clone(v_info) or not self.doc.project.segments:
             return
         self._prefetch_timer.start()
 
@@ -1045,7 +1067,7 @@ class EditorWindow(QMainWindow):
             return
         p = self.doc.project
         v_info = p.settings.get("default_voice") or {}
-        if v_info.get("engine") in ("clone", "voxcpm"):
+        if clone_voices.is_clone(v_info):
             return
         texts = [str(s.text or "").strip() for s in p.segments if str(s.text or "").strip()]
         if not texts:
@@ -2280,125 +2302,31 @@ class EditorWindow(QMainWindow):
 
     # Clone voice inline builder / reference playback / delete ----------------
     def _create_clone_voice(self, voice_name: str, src_path: str, gender: str, prompt_txt: str) -> None:
-        from src.core.voice_manager import voice_manager
-
         if not src_path or not os.path.isfile(src_path):
             self._message("error", "រកមិនឃើញឯកសារសំឡេងដែលបានជ្រើសទេ។")
             return
-        ext = os.path.splitext(src_path)[1].lower()
-        temp_wav = None
-        use_path = src_path
         try:
-            # If user picked a video file, extract clean mono 24kHz WAV (max 20s) for cloning
-            if ext in (".mp4", ".mov", ".mkv", ".webm", ".avi"):
-                import subprocess
-                from src.utils.ffmpeg_utils import get_ffmpeg_binary
-                from src.utils.platform_utils import no_window_flags
-                temp_wav = os.path.join(tempfile.gettempdir(), f"aivs_clone_extract_{os.getpid()}.wav")
-                subprocess.run(
-                    [get_ffmpeg_binary(), "-y", "-i", src_path, "-vn", "-t", "20", "-ac", "1", "-ar", "24000", temp_wav],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=no_window_flags(),
-                    check=True,
-                    timeout=60,
-                )
-                use_path = temp_wav
-
-            prof = voice_manager.add_voice(
-                name=voice_name,
-                source_file_path=use_path,
-                gender=gender,
-                prompt_text=prompt_txt,
-            )
+            prof = clone_voices.add_clone(voice_name, src_path, gender, prompt_txt)
             pid = str(prof["id"])
-            g_code = "female" if ("ស្រី" in gender or "female" in gender.lower()) else "male"
             self.voice_panel.refresh_clones(select_id=pid)
             self.voice_panel.clear_clone_builder(f"បានបន្ថែមសំឡេង Clone «{prof['name']}» ជោគជ័យ!")
             self.voice_panel._switch_to_tab("clone")
-            self._set_voice({"engine": "clone", "voice_id": pid, "label": prof["name"], "gender": g_code})
+            self._set_voice(clone_voices.voice_for(prof))
             self.voice_panel.status_label.setText(f"បានបន្ថែមសំឡេង Clone «{prof['name']}» ({gender}) ជោគជ័យ!")
         except Exception as exc:
             self._message("error", f"បន្ថែមសំឡេង Clone មិនបាន៖ {exc}")
-        finally:
-            if temp_wav and os.path.isfile(temp_wav):
-                try:
-                    os.remove(temp_wav)
-                except OSError:
-                    pass
-
-    def _ensure_sound_player(self):
-        # libmpv (audio only), else QtMultimedia when installed: src/ui_qt/player/sound.py
-        if self._sound_player is None:
-            from src.ui_qt.player.sound import SoundPlayer
-            self._sound_player = SoundPlayer(self)
-            self._sound_player.finished.connect(self._on_sound_finished)
-        return self._sound_player
 
     def _on_sound_finished(self) -> None:
-        self._sound_end_timer.stop()
         self.voice_panel.set_playing_audio(False)
         self.preview.set_avatar_talking(False)
 
     def _stop_audio_preview(self) -> None:
-        self._sound_end_timer.stop()
-        if sys.platform == "win32":
-            try:
-                import winsound
-                winsound.PlaySound(None, winsound.SND_PURGE)
-            except Exception:
-                pass
-        if self._sound_player is not None:
-            try:
-                self._sound_player.stop()
-            except Exception:
-                pass
+        self._sample.stop()
         self._avatar_demo_timer.stop()
         self.preview.set_avatar_talking(False)
         self.voice_panel.set_playing_audio(False)
         self.voice_panel.status_label.setText("បានឈប់ចាក់សំឡេង។")
         self.voice_panel.builder_status.setText("បានឈប់ចាក់សំឡេង។")
-
-    @staticmethod
-    def _prepare_playable_wav(path: str) -> tuple[str, float]:
-        """Return a native Windows PCM WAV path + exact duration_s (converting non-WAV audio via FFmpeg)."""
-        import hashlib
-        import subprocess
-        import wave
-
-        abs_p = os.path.abspath(str(path))
-        if abs_p.lower().endswith(".wav"):
-            try:
-                with wave.open(abs_p, "rb") as w:
-                    rate = w.getframerate()
-                    if rate > 0 and w.getsampwidth() == 2:
-                        return abs_p, max(0.3, w.getnframes() / float(rate))
-            except Exception:
-                pass
-        # Convert non-WAV (MP3/M4A/OGG/MP4) to a cached PCM WAV for instant native winsound playback
-        st = os.stat(abs_p)
-        sig = hashlib.sha256(f"{abs_p}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:16]
-        wav_out = os.path.join(tempfile.gettempdir(), f"aivs_play_{sig}.wav")
-        if not (os.path.isfile(wav_out) and os.path.getsize(wav_out) > 1000):
-            from src.utils.ffmpeg_utils import get_ffmpeg_binary
-            from src.utils.platform_utils import no_window_flags
-            subprocess.run(
-                [get_ffmpeg_binary(), "-y", "-hide_banner", "-loglevel", "error",
-                 "-i", abs_p, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", wav_out],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=no_window_flags(),
-                check=True,
-                timeout=30,
-            )
-        dur_s = 3.5
-        try:
-            with wave.open(wav_out, "rb") as w:
-                if w.getframerate() > 0:
-                    dur_s = max(0.3, w.getnframes() / float(w.getframerate()))
-        except Exception:
-            pass
-        return wav_out, dur_s
 
     def _play_audio_path(self, path: str, display_name: str = "", voice_id: str = "") -> None:
         if not path or not os.path.isfile(str(path)):
@@ -2406,21 +2334,10 @@ class EditorWindow(QMainWindow):
             return
         try:
             disp = display_name or os.path.basename(str(path))
-            if sys.platform == "win32":
-                import winsound
-                self._sound_end_timer.stop()
-                winsound.PlaySound(None, winsound.SND_PURGE)
-                wav_path, dur_s = self._prepare_playable_wav(path)
-                winsound.PlaySound(
-                    wav_path,
-                    winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
-                )
-                self._sound_end_timer.start(int(round(dur_s * 1000)) + 180)
-                if (self.doc.project.ui.get("avatar") or {}).get("enabled"):
-                    self.preview.set_avatar_talking(True)
-                    self._avatar_demo_timer.start(int(round(dur_s * 1000)) + 100)
-            else:
-                self._ensure_sound_player().play(str(path))
+            dur_s = self._sample.play(str(path))
+            if dur_s and (self.doc.project.ui.get("avatar") or {}).get("enabled"):
+                self.preview.set_avatar_talking(True)
+                self._avatar_demo_timer.start(int(round(dur_s * 1000)) + 100)
             self.voice_panel.set_playing_audio(True, disp, voice_id)
             msg = f"កំពុងចាក់សំឡេង៖ {disp}"
             self.voice_panel.status_label.setText(msg)
@@ -2454,7 +2371,6 @@ class EditorWindow(QMainWindow):
         self.voice_panel.status_label.setText("បានលុបសំឡេង Clone រួចរាល់។")
 
     def _preview_voice(self, voice: Dict[str, Any], speed: float, pitch: str, custom_text: str = "") -> None:
-        engine = str(voice.get("engine") or "edge")
         vid = str(voice.get("voice_id") or "piseth")
         label = str(voice.get("label") or ("ពិសិដ្ឋ" if vid == "piseth" else "ស្រីមុំ"))
         sample_text = custom_text or (
@@ -2489,8 +2405,10 @@ class EditorWindow(QMainWindow):
             tts = VoCPMTTSService()
             out_path = os.path.join(tempfile.gettempdir(), f"aivs_qt_preview_{vid}_{int(_time.time() * 1000)}.wav")
             info: Dict[str, Any] = {}
-            if engine == "clone":
+            if clone_voices.is_clone(voice):
                 prof = next((p for p in voice_manager.get_all() if str(p.get("id")) == vid), None)
+                if prof is None and os.path.isfile(str(voice.get("ref_path") or "")):
+                    prof = {"file_path": voice["ref_path"], "prompt_text": voice.get("prompt_text")}
                 if not prof:
                     raise RuntimeError("រកមិនឃើញសំឡេង Clone នេះទេ។")
                 tts.synthesize(
@@ -2724,7 +2642,7 @@ class EditorWindow(QMainWindow):
 
         self.topbar.export.setEnabled(False)
         self.export_panel.set_exporting(True)
-        is_clone_voice = v_info.get("engine") in ("clone", "voxcpm")
+        is_clone_voice = clone_voices.is_clone(v_info)
         start_msg = (
             f"កំពុងផលិតសំឡេង Clone ({vlabel}) និងនាំចេញវីដេអូ MP4..."
             if is_clone_voice
@@ -2784,7 +2702,7 @@ class EditorWindow(QMainWindow):
                 if has_avatar
                 else staged_final
             )
-            is_clone = v_info.get("engine") in ("clone", "voxcpm")
+            is_clone = clone_voices.is_clone(v_info)
             eff_vid = vid
             eff_vlabel = vlabel
             if not is_clone:
@@ -3158,8 +3076,7 @@ class EditorWindow(QMainWindow):
             self.narration_preview.close()
         if getattr(self, "subtitle_preview", None) is not None:
             self.subtitle_preview.close()
-        if self._sound_player is not None:
-            self._sound_player.shutdown()
+        self._sample.shutdown()
         if self.player is not None:
             view = self.player_view
             self.player.shutdown(before_terminate=view.release if view is not None else lambda: None)

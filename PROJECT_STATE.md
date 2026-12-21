@@ -74,6 +74,12 @@ packaging/build_macos.sh                                               # macOS (
 
 ## 5. Session Log (Append-Only — Add Newest Entry at Top)
 
+### 2026-12-21 — Old build files removed
+- **Completed (branch `chore/remove-legacy-build-files`):** deleted `legacy/` and `scripts/legacy/` (the pre-1.0 onefile build and the CustomTkinter setup wizard), approved by the user. Nothing used them; `packaging/` is the only build pipeline. They stay in git history (last commit with them: 0e64a7c).
+- **Kept:** `src/core/paths.py` still copies user data from installs made with the old wizard.
+- **Tests:** full suite 1056 passed (macOS, offscreen).
+- **Next:** features from plan 7.9, when the user picks one. `docs/BUILDING.md` (the user's uncommitted edits) still mentions these folders and the Intel build.
+
 ### 2026-12-21 — P6b-2 Dependencies and packaging without the old UI (Phase 6b complete)
 - **Completed (P6b-2, branch `refactor/p6b-2-dependencies`, stacked on P6b-1, PR #70):** customtkinter, OpenCV, Pillow (runtime) and Tcl/Tk are out of requirements, the spec, the notices and the installers. `requirements-qt.txt` is gone: `requirements.txt` has PySide6-Essentials and python-mpv, `requirements-build.txt` has pytest-qt and Pillow (icons, tests).
   - **Fix:** `setup_windows11.bat` never installed PySide6, so a new source setup on Windows could not start the Qt app. It also installs PySide6-Addons, for the Qt player used when libmpv was not built.

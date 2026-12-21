@@ -12,6 +12,9 @@ PlayerController (plan 5.1, 5.2): the editor's side of libmpv.
   at the next tick, so scrubbing runs as fast as mpv seeks.
 - `set_source(url)` loads the preview EDL. While playing, a changed EDL waits for 250 ms
   without edits, then reloads at the current position.
+- `wait_for_output()` holds the first load until `output_ready()`: mpv drops the video of a
+  file loaded before the view's render context exists, and a saved project loads its source
+  while the window is still being built.
 - `set_muted` / `set_volume` carry the original audio's mute and gain (P2-7). The gain is
   linear, as export applies it; mpv's `volume` is cubic, so the cube root is sent.
 - `set_subtitles(path)` shows the preview ASS (P4-1): `sub-add <file> select` once per
@@ -76,6 +79,8 @@ class PlayerController(QObject):
         self._pending: Optional[int] = None   # scrub target waiting for the seek in flight
         self._queued_url: Optional[str] = None
         self._closed = False
+        self._output_ready = True
+        self._held = False              # `url` is waiting for the video output
         self._muted = False             # mpv starts unmuted at volume 100
         self._volume = 100.0
         # narration (P3-5): an external audio track mixed with the source by lavfi-complex
@@ -356,7 +361,7 @@ class PlayerController(QObject):
                 if self.graph:
                     self._set_graph("")
                 self.mpv.command("stop")
-            self._file_ready = False
+            self._file_ready = self._held = False
             self._narr_id = self._narr_path = None
             self._sub_id = self._sub_path = None
             self.url = None
@@ -374,7 +379,24 @@ class PlayerController(QObject):
         self._inflight = 0
         self._target_us = at
         self._eof = False
-        self.mpv.loadfile(url, "replace", start=f"{at / US:.6f}", pause="no" if self._playing else "yes")
+        if self._output_ready:
+            self._load_file()
+        else:
+            self._held = True
+
+    def _load_file(self) -> None:
+        self._held = False
+        self.mpv.loadfile(self.url, "replace", start=f"{self._target_us / US:.6f}",
+                          pause="no" if self._playing else "yes")
+
+    def wait_for_output(self) -> None:
+        self._output_ready = False
+
+    def output_ready(self) -> None:
+        """The view can draw (or never will, and the sound plays alone): load what waits."""
+        self._output_ready = True
+        if self._held and self.url is not None and not self._closed:
+            self._load_file()
 
     def seek(self, us: int, exact: bool = True) -> None:
         if not self.loaded:

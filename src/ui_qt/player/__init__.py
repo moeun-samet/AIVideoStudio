@@ -19,8 +19,12 @@ def create(parent=None) -> Tuple[Optional[object], Optional[object], str]:
     from src.utils.libmpv import LibmpvMissing
     try:
         mpv = create_mpv()
-        controller = PlayerController(mpv, parent)
-        return controller, MpvView(mpv), ""
+        mpv.pause = True             # mpv starts unpaused: a project must not play by itself on open
+        controller, view = PlayerController(mpv, parent), MpvView(mpv)
+        controller.wait_for_output()
+        view.ready.connect(controller.output_ready)
+        view.failed.connect(lambda _reason: controller.output_ready())
+        return controller, view, ""
     except (LibmpvMissing, OSError):
         pass
     try:

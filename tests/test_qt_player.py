@@ -553,3 +553,56 @@ def test_the_view_renders_mpv_upright_through_the_opengl_render_api(tmp_path):
     top, bottom = (QColor(out[k]) for k in ("top", "bottom"))     # YUV round trip: within a step
     assert top.blue() > 240 and top.red() < 16 and top.green() < 16, out
     assert bottom.red() > 240 and bottom.blue() < 16 and bottom.green() < 16, out
+
+
+# ------------------------------------------------------------------ loading before the view can draw
+def loads(mpv):
+    return [(c[1], c[2]["start"], c[2]["pause"]) for c in mpv.calls if c[0] == "loadfile"]
+
+
+def test_the_first_load_waits_for_the_video_output(qapp):
+    """A saved project sets its source while the window is built. mpv drops the video of a
+    file loaded before the render context exists (black preview; unloaded without sound)."""
+    mpv = FakeMpv()
+    ctl = PlayerController(mpv)
+    ctl.wait_for_output()
+    ctl.set_source("edl://a")
+    ctl.set_source("edl://b")
+    ctl.seek(2_000_000)
+    assert loads(mpv) == [] and ctl.loaded
+    ctl.output_ready()
+    assert loads(mpv) == [("edl://b", "2.000000", "yes")]
+    ctl.output_ready()                                        # a new GL context: nothing waits
+    assert len(loads(mpv)) == 1
+    ctl.set_source("edl://c")
+    assert [u for u, *_ in loads(mpv)] == ["edl://b", "edl://c"]
+    ctl.shutdown()
+
+
+def test_a_source_removed_while_waiting_is_not_loaded(qapp):
+    mpv = FakeMpv()
+    ctl = PlayerController(mpv)
+    ctl.wait_for_output()
+    ctl.set_source("edl://a")
+    ctl.set_source(None)
+    ctl.output_ready()
+    assert loads(mpv) == []
+    ctl.shutdown()
+
+
+def test_the_view_releases_the_load_when_ready_or_failed(qapp, monkeypatch):
+    from src.ui_qt import player as player_pkg
+    from src.ui_qt.player import controller as controller_mod
+    monkeypatch.setattr(player_pkg, "HEADLESS", ())
+    for signal, args in (("ready", ()), ("failed", ("no OpenGL",))):
+        mpv = FakeMpv()
+        mpv.report = lambda *_a: None                         # nothing observes yet
+        monkeypatch.setattr(controller_mod, "create_mpv", lambda: mpv)
+        ctl, view, problem = player_pkg.create()
+        assert problem == "" and mpv.calls[0] == ("pause", True)      # never plays by itself
+        ctl.set_source("edl://a")
+        assert loads(mpv) == []
+        getattr(view, signal).emit(*args)
+        assert len(loads(mpv)) == 1
+        ctl.shutdown()
+        view.deleteLater()

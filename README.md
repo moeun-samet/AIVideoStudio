@@ -27,9 +27,10 @@
    - រចនាបថពេញលេញលើ Figma (3 Pages: Design Tokens, Editor Workspace, Panels & Flows):
      https://www.figma.com/design/qEisCm82McaTdayC5Ed1fk
 
-### Studio និង Editor ថ្មី (Cut-over, Phase 5)
-- ចុច **Studio** នៅរបារចំហៀង (ឬ Ctrl+1 / Ctrl+N) ឬ **កែក្នុង Studio** ក្នុងបណ្ណាល័យ ដើម្បីបើកគម្រោងក្នុង Editor ថ្មី (`AIVideoStudio --editor [--project <id>]`)។
-- Studio ចាស់ (Classic) នៅមានសម្រាប់មួយ Release: ប៊ូតុង **បើកក្នុង Studio ចាស់ (Classic)** លើកាតគម្រោង ឬបិទ Settings > "Studio បើកក្នុង Editor ថ្មី"។
+### ទំព័រដើម និង Editor (Phase 6a)
+- កម្មវិធីបើកលើ **ទំព័រដើម (Home)**៖ គម្រោង (Ctrl+1), សំឡេង Clone (Ctrl+2), ការកំណត់ (Ctrl+3), មគ្គុទ្ទេសក៍ (Ctrl+4)។ **គម្រោងថ្មី** (Ctrl+N) ឬចុចលើគម្រោង ដើម្បីបើក Editor។ លើ macOS ប្រើ ⌘ ជំនួស Ctrl។
+- របៀបប្រើជាជំហានៗ និងផ្លូវកាត់ក្តារចុចទាំងអស់ នៅក្នុងទំព័រ **មគ្គុទ្ទេសក៍ (Guide)**។
+- Studio ចាស់ (Classic) នៅបើកបានដោយ `AIVideoStudio --studio` រហូតដល់ Phase 6b។
 - បញ្ជីប្រៀបធៀបមុខងារ៖ [`docs/editor-redesign/PARITY_CHECKLIST.md`](docs/editor-redesign/PARITY_CHECKLIST.md)។
 
 ---
@@ -61,6 +62,7 @@ suport/
 │   └── ui_qt/
 │       ├── app.py / editor_window.py    # PySide6 Studio Shell, Timeline & Dock Navigation
 │       ├── wheel_guard.py / widgets.py  # Custom Widgets, WheelScrollGuard & Theme Engine
+│       ├── home/                        # Home Window: Projects, Voices, Settings, Guide
 │       └── panels/                      # Media, AI, Voice, Edit, Export, Full-Page Settings
 └── tests/                               # Pytest Unit & Headless Qt UI Verification Suite
 ```

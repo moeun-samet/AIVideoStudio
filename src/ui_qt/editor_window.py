@@ -75,6 +75,8 @@ DEFAULT_H_SIZES = [336, 1440 - L["rail.w"] - 336, 0]
 DEFAULT_V_SIZES = [900 - L["topbar.h"] - (L["timeline.h"] + 28), L["timeline.h"] + 28]
 LATER_TEXT = "ផ្ទាំងនេះនឹងមានក្នុងកំណែ Editor បន្ទាប់។ សូមប្រើ Studio សម្រាប់ពេលនេះ។"
 EXPORT_LATER = "ការនាំចេញពី Editor ថ្មីនឹងមកដល់ក្នុងកំណែបន្ទាប់។ សូមប្រើ Studio ដើម្បីនាំចេញ។"
+LEAVE_TITLE = "ត្រឡប់ទៅគម្រោង (Projects)"
+LEAVE_TEXT = "ការងារកំពុងដំណើរការ។ ត្រឡប់ទៅគម្រោងនឹងបញ្ឈប់វា។ បន្តទេ?"
 VIDEO_FILTER = "វីដេអូ (" + " ".join(f"*{e}" for e in VIDEO_EXTENSIONS) + ")"
 
 
@@ -239,6 +241,7 @@ def _sizes(value, count: int, default):
 
 
 class EditorWindow(QMainWindow):
+    projectsRequested = Signal()                # top bar: back to Home (P6a-1)
     _processProgress = Signal(int, str)
     _exportStep = Signal(int, str)
     _genSegment = Signal(int, int, object)      # run, index, segment dict (P3-1)
@@ -252,6 +255,7 @@ class EditorWindow(QMainWindow):
                  subtitle_preview=None, parent=None):
         super().__init__(parent)
         install_wheel_guard()
+        self._closed = False
         self.session = session
         if config is None:
             from src.core.config import config_manager
@@ -396,7 +400,7 @@ class EditorWindow(QMainWindow):
         self.topbar.undoRequested.connect(self.doc.undo)
         self.topbar.redoRequested.connect(self.doc.redo)
         self.topbar.aspectChosen.connect(self._set_aspect)
-        self.topbar.projectsRequested.connect(self.close)
+        self.topbar.projectsRequested.connect(self._leave_to_projects)
         self.topbar.exportRequested.connect(self._export)
         self.media_panel.importRequested.connect(self.browse_import)
         self.media_panel.replaceRequested.connect(self.browse_replace_video)
@@ -3060,11 +3064,14 @@ class EditorWindow(QMainWindow):
             self.export_panel.export_btn.setEnabled(self.doc.has_media)
 
         def on_done(result):
+            if self._closed:             # the app went back to Home meanwhile
+                return
             res, ready = result
             finish_ui()
             if res.encoder:
                 self._last_encoder = res.encoder
             self._update_export_summary()
+            self.doc.apply_system(timeline.set_last_output, res.output)      # the Library shows it (P6a-1)
             self.ai_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
             self.export_panel.status_label.setText(f"នាំចេញជោគជ័យ៖ {os.path.basename(res.output)}")
             if self._export_dialog is not None:
@@ -3074,6 +3081,8 @@ class EditorWindow(QMainWindow):
                                    time.monotonic() - started, ready.get("thumbnail"))
 
         def on_error(exc: Exception):
+            if self._closed:
+                return
             finish_ui()
             cancelled = isinstance(exc, InterruptedError) or cancel_ev.is_set() or "បោះបង់" in str(exc)
             text = "បានបោះបង់ការនាំចេញវីដេអូ។" if cancelled else f"នាំចេញមិនបាន៖ {exc}"
@@ -3105,19 +3114,16 @@ class EditorWindow(QMainWindow):
         return box.exec()
 
     def _ask_yes_no(self, title: str, text: str) -> bool:
-        from src.ui_qt.theme import fonts as _fonts
-        box = QMessageBox(
-            QMessageBox.Icon.Question,
-            title,
-            text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            self,
-        )
-        km_f = _fonts.ui_font(tokens.TYPE_SIZE["body"], 400)
-        box.setFont(km_f)
-        for child in box.findChildren(QWidget):
-            child.setFont(km_f)
-        return box.exec() == QMessageBox.StandardButton.Yes
+        from src.ui_qt.dialogs.confirm import ask_yes_no
+        return ask_yes_no(self, title, text)
+
+    def _leave_to_projects(self) -> None:
+        """Back to Home (P6a-1); the shell closes this window. Closing stops running work, so
+        ask first."""
+        if (self._gen is not None or self._cancel_event is not None) and not self._ask_yes_no(
+                LEAVE_TITLE, LEAVE_TEXT):
+            return
+        self.projectsRequested.emit()
 
     # relink (P2-8, plan 3.6) ------------------------------------------------------
     def _missing_ids(self) -> List[str]:
@@ -3263,6 +3269,7 @@ class EditorWindow(QMainWindow):
         self.prefs.save()
 
     def closeEvent(self, event) -> None:
+        self._closed = True
         self._autosave_timer.stop()
         self._prefetch_timer.stop()
         if self._prefetch_cancel is not None:

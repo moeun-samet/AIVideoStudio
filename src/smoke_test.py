@@ -21,7 +21,7 @@ REQUIRED_MODULES = [
     "src.core.paths", "src.core.constants", "src.core.config", "src.core.logger",
     "src.core.voice_manager", "src.core.project_manager", "src.core.licences",
     "src.core.timecode", "src.core.timeline", "src.core.commands", "src.core.atomic",
-    "src.core.project_store",
+    "src.core.project_store", "src.core.library",
     "src.core.takes",
     "src.core.media_info",
     "src.core.migrate_v1", "src.core.segment_status",

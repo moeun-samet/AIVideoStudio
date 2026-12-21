@@ -58,6 +58,11 @@ def call_async(fn: Callable[[], Any], on_done: Callable[[Any], None],
     (pool or QThreadPool.globalInstance()).start(_Job(fn, relay))
 
 
+def pending() -> int:
+    """Jobs whose result has not been delivered yet."""
+    return len(_live)
+
+
 def is_gui_thread() -> bool:
     from PySide6.QtCore import QCoreApplication
     app = QCoreApplication.instance()

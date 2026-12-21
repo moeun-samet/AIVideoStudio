@@ -1038,6 +1038,13 @@ def set_export_options(p: Project, aspect: Optional[str] = None, **options) -> P
     return q
 
 
+def set_last_output(p: Project, path: str) -> Project:
+    """The video the last export wrote; the Library shows the project as exported."""
+    q = p.copy()
+    q.export["last_output"] = str(path)
+    return q
+
+
 CATEGORIES = ("General", "Education", "Tutorial", "Technology", "Khmer", "Entertainment", "Work")
 VOICE_BOOSTS = (1.0, 1.25, 1.5)
 

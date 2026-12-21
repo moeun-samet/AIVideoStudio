@@ -1,5 +1,7 @@
 """
-Qt editor process: `main.py --editor [--project <id>]`.
+The Qt app. Without arguments it starts on the Home window (Library); `main.py --editor
+[--project <id>]` starts in the editor, on that project or a new one (ui_qt/shell.py switches
+between the two).
 
 Opening a project migrates it to v2 if needed, takes its `.lock` (a second editor on the
 same project is refused), then loads it. The lock is released when the app quits.
@@ -14,12 +16,12 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from src.__version__ import APP_NAME
 from src.core.logger import app_logger
-from src.core.project_store import ProjectCorrupt, ProjectLocked, ProjectStore
+from src.core.project_store import ProjectCorrupt, ProjectLocked, ProjectStore, index_entry
 from src.core.timeline import Project
 
 EXIT_OK, EXIT_USAGE, EXIT_LOCKED, EXIT_MISSING = 0, 2, 3, 4
 
-USAGE = "usage: AIVideoStudio --editor [--project <id>]"
+USAGE = "usage: AIVideoStudio --editor [--project <id>]   (no arguments: the Home window)"
 LOCKED_TITLE = "បើកគម្រោងមិនបាន"
 LOCKED_TEXT = "គម្រោងនេះកំពុងបើកនៅក្នុង Editor ផ្សេង (pid {pid} · {host})។ សូមបិទវាសិនបើក ហើយព្យាយាមម្តងទៀត។"
 MISSING_TEXT = "រកមិនឃើញគម្រោង ឬឯកសារគម្រោងខូច៖\n{error}"
@@ -32,10 +34,11 @@ class UsageError(ValueError):
 @dataclass(frozen=True)
 class EditorArgs:
     project_id: Optional[str] = None
+    home: bool = False
 
 
 def parse_editor_args(argv: List[str]) -> EditorArgs:
-    """Arguments after the program name. `--editor` itself is ignored."""
+    """Arguments after the program name. None at all: the Home window."""
     args = [a for a in argv if a != "--editor"]
     project_id = None
     i = 0
@@ -53,7 +56,7 @@ def parse_editor_args(argv: List[str]) -> EditorArgs:
             i += 1
         else:
             raise UsageError(f"unknown argument: {a}")
-    return EditorArgs(project_id)
+    return EditorArgs(project_id, home=not argv)
 
 
 def _default_migrate(project_id: str, store: ProjectStore) -> None:
@@ -86,6 +89,9 @@ class EditorSession:
             self.store.release_lock(project_id)
             raise
         self.project, self.load_source = result.project, result.source
+        rec = index_entry(self.store.index_file, project_id)
+        if rec and rec.get("category"):          # the Library may have moved it (P6a-1)
+            self.project.category = str(rec["category"])
         return result.project
 
     def close(self) -> None:
@@ -114,8 +120,8 @@ def run_editor(argv: List[str], store: Optional[ProjectStore] = None,
                show_error: Callable[[str, str], None] = _show_error,
                migrate: Callable[[str, ProjectStore], None] = _default_migrate,
                exec_app: bool = True):
-    """Start the editor. Returns the exit code, or (when exec_app is False, for tests) the
-    tuple (code, window or None, session)."""
+    """Start the app on Home or in the editor. Returns the exit code, or (when exec_app is
+    False, for tests) the tuple (code, window or None, session)."""
     try:
         args = parse_editor_args(argv)
     except UsageError as exc:
@@ -123,25 +129,26 @@ def run_editor(argv: List[str], store: Optional[ProjectStore] = None,
         return EXIT_USAGE if exec_app else (EXIT_USAGE, None, None)
 
     app = create_app([sys.argv[0]])
-    session = EditorSession(store or ProjectStore(), migrate=migrate)
-    if args.project_id:
+    from src.ui_qt.shell import AppShell
+    shell = AppShell(store or ProjectStore(), migrate, parent=app)
+    if args.home:
+        window = shell.show_home()
+    elif args.project_id:
         try:
-            session.open(args.project_id)
+            window = shell.open_project(args.project_id)
         except ProjectLocked as exc:
             app_logger.warning(str(exc))
             show_error(LOCKED_TITLE, LOCKED_TEXT.format(pid=exc.info.get("pid", "?"),
                                                         host=exc.info.get("host", "?")))
-            return EXIT_LOCKED if exec_app else (EXIT_LOCKED, None, session)
+            return EXIT_LOCKED if exec_app else (EXIT_LOCKED, None, None)
         except ProjectCorrupt as exc:
             app_logger.error(str(exc))
             show_error(LOCKED_TITLE, MISSING_TEXT.format(error=exc))
-            return EXIT_MISSING if exec_app else (EXIT_MISSING, None, session)
-
-    from src.ui_qt.editor_window import EditorWindow
-    window = EditorWindow(session)
-    app.aboutToQuit.connect(session.close)
-    window.show()
-    app_logger.info(f"Editor started; project: {args.project_id or 'none'}")
+            return EXIT_MISSING if exec_app else (EXIT_MISSING, None, None)
+    else:
+        window = shell.new_project()
+    session = shell.session
+    app_logger.info(f"Started on {'Home' if args.home else 'the editor'}; project: {args.project_id or 'none'}")
     if not exec_app:
         return EXIT_OK, window, session
     return app.exec()
